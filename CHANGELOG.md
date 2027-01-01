@@ -11,6 +11,7 @@ What changed for people who use Bloodman. The notes of a release are its part of
 - **Updates on a Mac:** the Linux machine for containers starts again with the new version by itself, unless something runs in it.
 - **Images for another processor:** `--platform linux/amd64` runs and builds x86-64 images on a Mac with Apple silicon, in an emulator. On Linux it works in both directions, with the emulator from your distribution.
 - **For agents:** `bloodman guide` has the documentation in the program. Failures say what was found and which command helps, and `bloodman --json` prints answers and failures as JSON.
+- **Upgrades:** `bloodman upgrade` gets the newest release, on Linux and on a Mac. To come to 0.2.0 itself, run the install command again, or `brew upgrade bloodman` on a Mac.
 - **Kubernetes and Nomad:** tested as the runtime of both. See [Use it under Kubernetes and Nomad](docs/kubernetes.md).
 
 ## [0.1.2]

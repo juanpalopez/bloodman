@@ -1,0 +1,136 @@
+/// Moves this program to the newest release. On Linux the release's own install script does the work, which
+/// knows what the new version needs, and on a Mac Homebrew does.
+namespace bloodman
+
+priv const RELEASES: str = "https://github.com/juanpalopez/bloodman/releases"
+priv const INSTALL_GUIDE: str = "bloodman guide install"
+
+@derive(std.Json)
+struct UpgradeRow {
+    /// What is installed now.
+    version: str = ""
+    latest: str = ""
+    upgraded: bool = false
+}
+
+/// The three numbers of a version such as 0.2.0, and nothing for any other text.
+pub fn version_numbers(text: str) -> Option<[u64; 3]> {
+    let parts = text.split(".")
+    if parts.len() != 3 { return .None }
+    let out = [0u64; 3]
+    for i in 0..3 {
+        if parts[i] == "" || parts[i].len() > 9 { return .None }
+        for b in std.bytes.of_str(parts[i]) { if b < 48 || b > 57 { return .None } }
+        out[i] = std.num.parse_u64(parts[i]) ?? 0
+    }
+    .Some(out)
+}
+
+/// Whether version `a` came after version `b`.
+pub fn is_newer(a: str, b: str) -> bool {
+    let (Some(x), Some(y)) = (version_numbers(a), version_numbers(b)) else { return false }
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+/// The version in the address of a release's page, which ends in /tag/v0.2.0.
+pub fn version_at(address: str) -> Option<str> {
+    let parts = address.trim().split("/tag/v")
+    if parts.len() != 2 || version_numbers(parts[1]) is .None { return .None }
+    .Some(parts[1].clone())
+}
+
+/// The digest of `file` in a SHA256SUMS.
+pub fn listed_digest(sums: str, file: str) -> str {
+    for l in sums.split("\n") { if l.len() > 66 && l[64..] == "  $file" { return l[..64].clone() } }
+    ""
+}
+
+/// Homebrew's directory, for a program that it installed.
+pub fn homebrew_of(own: str) -> Option<str> {
+    let parts = own.split("/Cellar/bloodman/")
+    if parts.len() == 2 { .Some(parts[0].clone()) } else { .None }
+}
+
+priv fn get_release(words: Vec<str>) -> Told needs { System } fails { Trouble } {
+    // Never over plain HTTP, not even after a redirect.
+    let t = run_tool(joined(joined(curl_words(), ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--connect-timeout", "20"]), words))?
+    if t.code != 0 { fail problem("download_failed", "cannot reach Bloodman's releases: ${t.err}") }
+    t
+}
+
+/// The page of the latest release has its version in its address. Asking so needs no login and has no low limit.
+priv fn latest_version() -> str needs { System } fails { Trouble } {
+    let t = get_release(["-I", "-o", "/dev/null", "-w", "%{url_effective}", "$RELEASES/latest"])?
+    let address = std.text.from_utf8_lossy(t.out.view_of())
+    version_at(address) ?? fail problem("download_failed", "$address names no version of Bloodman")
+}
+
+/// Runs `argv` with its output on ours for errors, because the answer of this command goes to the other.
+/// Settings meant for the install script do not reach it: it has to replace this very program.
+priv fn run_shown(argv: Vec<str>, more: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let env = [e.to_str() ?? "" for e in std.os.environ_bytes()]
+    env = joined([v.clone() for v in env if !v.starts_with("BLOODMAN_")], more)
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            move_fd(2, 1)?
+            exec_now(argv[0], argv, env)?
+        } catch { Trouble { what } => say(2, what) }
+        exit_now(127)
+    }
+    wait_for(pid)?
+}
+
+/// Answers where the new program is.
+priv fn upgrade_on_mac(own: str) -> str needs { System } fails { Trouble } {
+    let Some(prefix) = homebrew_of(own) else { fail problem("not_upgradable", "$own did not come from Homebrew, so upgrade it the way you installed it", [INSTALL_GUIDE]) }
+    let brew = "$prefix/bin/brew"
+    // Homebrew looks for new versions only once a day by itself.
+    if run_shown([brew.clone(), "update"], [])? != 0 { fail problem("upgrade_failed", "brew update failed; see above") }
+    if run_shown([brew.clone(), "upgrade", "juanpalopez/tap/bloodman"], ["HOMEBREW_NO_AUTO_UPDATE=1"])? != 0 { fail problem("upgrade_failed", "brew upgrade failed; see above") }
+    "$prefix/bin/bloodman"
+}
+
+priv fn upgrade_on_linux(own: str, latest: str, packages: bool) -> str needs { System } fails { Trouble } {
+    if last_part(own) != "bloodman" { fail problem("not_upgradable", "this program is $own, and only one with the name bloodman can be upgraded", [INSTALL_GUIDE]) }
+    let base = "$RELEASES/download/v$latest"
+    let sums = get_release(["$base/SHA256SUMS"])?
+    let script = get_release(["$base/install.sh"])?
+    let want = listed_digest(std.text.from_utf8_lossy(sums.out.view_of()), "install.sh")
+    if want == "" || digest_of(script.out.view_of()) != "sha256:$want" { fail problem("download_failed", "the download of install.sh is damaged; nothing was changed") }
+    let dir = own[..own.len() - "/bloodman".len()].clone()
+    let argv: Vec<str> = ["/bin/sh", "-c", std.text.from_utf8_lossy(script.out.view_of()), "install.sh"]
+    if !packages { argv.push("--no-packages") }
+    let code = run_shown(argv, ["BLOODMAN_VERSION=$latest", "BLOODMAN_INSTALL_DIR=${if dir == "" { "/" } else { dir }}"])?
+    if code != 0 { fail problem("upgrade_failed", "the install script of version $latest failed; see above") }
+    own.clone()
+}
+
+/// `bloodman upgrade`: the newest release in place of this program. Never an older one.
+pub fn upgrade_command(v: Voice, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "check no-packages", "", "", 99)?
+    if !w.rest.is_empty() { fail misuse("upgrade always takes the newest version, so \"${w.rest[0]}\" has no place here") }
+    let latest = latest_version()?
+    let row = UpgradeRow { version: VERSION.clone(), latest: latest.clone() }
+    if !is_newer(latest, VERSION) {
+        out(if v.json { "${std.json.encode(row)}\n" } else { "bloodman $VERSION is up to date\n" })
+        return
+    }
+    if w.has("check") {
+        out(if v.json { "${std.json.encode(row)}\n" } else { "bloodman $latest is out, and this is $VERSION; get it with: bloodman upgrade\n" })
+        return
+    }
+    std.sys.Stdio.eprintln("Upgrading bloodman $VERSION to $latest")
+    let found = own_program()?
+    let own = std.sys.Fs.resolve(found) catch { std.sys.IoError { kind, .. } => fail trouble("find the file of this program: $kind") }
+    let program = if std.os.target() is .MacOs { upgrade_on_mac(own)? } else { upgrade_on_linux(own, latest, !w.has("no-packages"))? }
+    let now = must_run([program.clone(), "--version"])?.trim().clone()
+    if now != "bloodman version $latest" && now != "{\"version\":\"$latest\"}" {
+        let why = if std.os.target() is .MacOs { "; Homebrew gets a release a little later than GitHub, so try again soon" } else { "" }
+        fail problem("upgrade_failed", "$program says \"$now\" after the upgrade, not $latest$why")
+    }
+    row.version = latest.clone()
+    row.upgraded = true
+    out(if v.json { "${std.json.encode(row)}\n" } else { "bloodman is now $latest\n" })
+}

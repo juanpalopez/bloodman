@@ -110,6 +110,7 @@ pub fn guide_for(call: str) -> str {
         "sandbox" => "guide commands sandbox",
         "mcp" | "skill" | "guide" => "guide commands agents",
         "machine" => "guide commands machine",
+        "upgrade" => "guide commands upgrade",
         "pull" | "images" | "rmi" | "builder" | "tag" | "push" | "login" | "logout" => "guide commands image",
         "ps" | "start" | "restart" | "stop" | "kill" | "rm" | "logs" | "exec" | "top" | "wait" | "inspect" | "pause" | "unpause" | "events" => "guide commands container",
         _ => "guide",
@@ -217,7 +218,7 @@ pub fn unknown_word(kind: str, what: str, word: str, known: Vec<str>, next: Vec<
     }
 }
 
-pub const COMMANDS: str = "pull images rmi build builder tag push login logout run create start ps logs inspect top wait exec stop kill rm restart network volume pause unpause events compose sandbox mcp skill guide oci"
+pub const COMMANDS: str = "pull images rmi build builder tag push login logout run create start ps logs inspect top wait exec stop kill rm restart network volume pause unpause events compose sandbox mcp skill guide upgrade oci"
 
 pub fn unknown_command(word: str) -> Trouble {
     unknown_word("unknown_command", "unknown command \"$word\"; see bloodman --help", word, COMMANDS.split(" "), ["bloodman guide commands"])

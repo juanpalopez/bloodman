@@ -66,6 +66,7 @@ jobs:
       - run: blood test
       - run: blood build -o out/bloodman --target aarch64-apple-macosx
       - run: out/bloodman --version
+      - run: bash e2e/upgrade-mac.sh out/bloodman
 
   e2e:
     name: ${{ matrix.test }}
@@ -73,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [engine, answers, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad, platform]
+        test: [engine, answers, upgrade, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad, platform]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

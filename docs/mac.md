@@ -32,7 +32,7 @@ You rarely need to think about it. It starts with the first command that needs i
 
 A new size counts from the next start, so stop a running machine first.
 
-After an update of Bloodman, the next command starts the machine again with the new version. While a container runs, it leaves the machine alone. Run `bloodman machine stop` when its containers may end.
+After [an upgrade](install.md#upgrade) of Bloodman, the next command starts the machine again with the new version. While a container runs, it leaves the machine alone. Run `bloodman machine stop` when its containers may end.
 
 The first start downloads Alpine Linux, checks the kernel's files against digests in Bloodman's source, and installs the rest from Alpine's signed packages.
 
