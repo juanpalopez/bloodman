@@ -223,7 +223,12 @@ pub fn print_log(path: str, at: u64) -> u64 needs { System } fails { Trouble } {
 
 /// Starts a keeper that does not belong to this terminal, and waits until the container runs.
 pub fn keep_apart(e: Engine, mut c: Container) needs { System } fails { Trouble } {
-    if std.os.target() is .MacOs { keep_apart_on_mac(e, c)?; return }
+    if std.os.target() is .MacOs {
+        keep_apart_on_mac(e, c)?
+        // The keeper is a program of its own there, and wrote down who it is. Without that the sandbox would not count as running.
+        if read_container(e, c.id) is .Some(now) { c = now.clone() }
+        return
+    }
     let (ours, theirs) = pipe_pair()?
     if fork_now()? == 0 {
         close_fd(ours)

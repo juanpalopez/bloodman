@@ -108,13 +108,15 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
     defer close_fd(fd)
     let f = Frames { fd }
     // Callers take the first free line, so the later ones are mostly idle and need not look as often.
-    let idle = if last_part(line).ends_with("p1") || last_part(line).ends_with("p2") || last_part(line).ends_with("p3") { 50 } else { 300 }
+    let first = last_part(line).ends_with("p1") || last_part(line).ends_with("p2") || last_part(line).ends_with("p3")
+    let quiet = std.time.Timer.start()
     while true {
         if wait_fd([fd], [1], -1)[0] & 1 == 0 || !f.fill() {
             // Nobody is there. What the last caller left half sent means nothing any more.
             f.buf = []
             f.at = 0
-            std.time.sleep(std.time.millis(idle))
+            // Seldom when nobody came for a while, to spare the battery.
+            std.time.sleep(std.time.millis(if !first { 500 } else if quiet.elapsed_ms() < 30_000 { 50 } else { 150 }))
             continue
         }
         while f.next() is .Some((letter, body)) {
@@ -134,6 +136,7 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
             if !heard { continue }
             let _ = send_frame(fd, 'H', std.bytes.of_str(r.nonce))
             run_request(mut f, r) catch { Trouble { what } => { let _ = send_frame(fd, 'F', std.bytes.of_str(what)) } }
+            quiet = std.time.Timer.start()
         }
     }
 }

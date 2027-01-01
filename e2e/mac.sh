@@ -5,7 +5,10 @@
 set -u
 B=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 export BLOODMAN_DATA=${BLOODMAN_DATA:-$HOME/.bloodman-test}
-mkdir -p "$BLOODMAN_DATA"; T=$(cd "$BLOODMAN_DATA" && pwd -P)/work; rm -rf "$T"; mkdir -p "$T"
+mkdir -p "$BLOODMAN_DATA"
+# A machine that runs already would go on with the directory that is deleted here.
+"$B" machine stop
+T=$(cd "$BLOODMAN_DATA" && pwd -P)/work; rm -rf "$T"; mkdir -p "$T"
 PORT=${PORT:-18080}
 # A host to allow, and words of its first page.
 WEB=${WEB:-example.com}; WORDS=${WORDS:-Example Domain}
@@ -63,7 +66,7 @@ containers() {
   is "input of exec" "xyz" "$(printf xyz | "$B" exec -i web cat)"
   check "the same port twice" "listen on port" "$("$B" run --rm -p "$PORT:80" nginx:alpine 2>&1)"
   check "and the first still answers" "Welcome to nginx" "$(curl -s --noproxy '*' --max-time 20 "http://127.0.0.1:$PORT/")"
-  python3 -m http.server --bind 0.0.0.0 $((PORT + 1)) >/dev/null 2>&1 & local other=$!
+  python3 -m http.server --directory "$T/a dir" --bind 0.0.0.0 $((PORT + 1)) >/dev/null 2>&1 & local other=$!
   sleep 1
   check "a port that the Mac uses" "cannot be opened" "$("$B" run --rm -p "$((PORT + 1)):80" alpine true 2>&1)"
   check "a container reaches the Mac" "Directory listing" "$("$B" run --rm alpine wget -qO- "http://host.docker.internal:$((PORT + 1))/" 2>&1)"
@@ -96,7 +99,7 @@ lifecycle() {
 
 sandbox() {
   local w="$T/project"; mkdir -p "$w"; cd "$w"
-  git init -q .; git config user.email t@example.com; git config user.name t; echo one > a; git add a; git commit -qm one
+  git init -q .; git config user.email t@example.com; git config user.name t; echo one > a; git add a; git commit -qm one; git config core.hooksPath Hooks
   ready
   local small="--memory 1g --cpus 2"
   check "a sandbox runs" "Linux" "$("$B" sandbox run --rm $small alpine uname -a 2>&1)"
@@ -117,16 +120,18 @@ sandbox() {
   # its own, and the lower layer is attacked right through the shared directory.
   "$B" exec box sh -c 'git config core.fsmonitor "touch /tmp/owned"; echo bad > .git/hooks/post-commit; git add b; git commit -qm two' 2>&1
   is "a commit in the sandbox stays there" "one" "$(git log --format=%s)"
-  "$B" exec box sh -c 'mkdir -p /raw && mount -t 9p -o trans=virtio,version=9p2000.L workspace /raw && cd /raw || exit
+  # A bind mount leaves out the layer. The share itself cannot be mounted a second time.
+  is "the shared directory without the layer" "in" "$("$B" exec box sh -c 'mkdir -p /raw && mount --bind "$PWD" /raw && cd /raw && [ -f .git/HEAD ] && ! grep -q "touch /tmp/owned" .git/config && echo in' 2>&1)"
+  "$B" exec box sh -c 'cd /raw || exit
     echo bad >> .git/config; echo bad > .git/hooks/x; rm -f .git/HEAD; mv .git gone; chmod 777 .git/config
-    ln .git/config second && echo bad >> second; mkdir .GIT/hooks/y; echo bad > .Git/config.worktree' >/dev/null 2>&1
-  is "Git's data cannot be changed" "clean" "$(grep -rq bad .git && echo config; [ -e .git/hooks/x ] && echo hook; [ -e .git/hooks/y ] && echo dir; [ -e second ] && echo link; [ -e .git/config.worktree ] && echo worktree; [ -f .git/HEAD ] || echo head; git status >/dev/null || echo broken; echo clean)"
+    ln .git/config second && echo bad >> second; mkdir .GIT/hooks/y; mkdir hooks; echo bad > hooks/pre-commit; echo bad > .Git/config.worktree' >/dev/null 2>&1
+  is "Git's data cannot be changed" "clean" "$(grep -qx bad .git/config && echo config; [ -e .git/hooks/x ] && echo hook; [ -e .git/hooks/y ] && echo dir; [ -e Hooks ] && echo planted; [ -e second ] && echo link; [ -e .git/config.worktree ] && echo worktree; [ -f .git/HEAD ] || echo head; git status >/dev/null || echo broken; echo clean)"
   is "a link does not lead out" "no" "$(echo secret > "$T/secret"; "$B" exec box sh -c "ln -s '$T/secret' out; cat out 2>/dev/null || echo no")"
 
   is "stop and start keep the disk" "kept" "$("$B" exec box sh -c 'echo kept > /root/f'; "$B" stop box >/dev/null; "$B" start box >/dev/null; "$B" exec box cat /root/f)"
   check "the machine is not needed" "Linux" "$("$B" machine stop; "$B" exec box uname)"
   is "rm" "box" "$("$B" rm -f box)"
-  is "nothing is left running" "" "$(pgrep -fl "$T/../containers" | head -3)"
+  is "nothing is left running" "" "$(pgrep -fl "${T%/work}/containers" | head -3)"
   cd /
 }
 

@@ -34,6 +34,9 @@ pub fn any_case(path: str) -> str {
     for b in std.bytes.of_str(path) {
         let word = std.text.from_utf8_lossy([b])
         if b >= 128 { if !out.ends_with("[^/]+") { out = "$out[^/]+" } }
+        // Two letters have a third form that the disk takes for the same.
+        else if word.lower() == "k" { out = "$out([kK]|\u{212A})" }
+        else if word.lower() == "s" { out = "$out([sS]|\u{017F})" }
         else if word.lower() != word.upper() { out = "$out[${word.lower()}${word.upper()}]" }
         else if word == "/" || word == "-" || word == "_" || (b >= '0' && b <= '9') { out = "$out$word" }
         else if word == "." { out = "$out[.]" }

@@ -19,10 +19,11 @@ test "a proxy on the Mac has another address in the machine" {
 test "the rules protect Git's data in every spelling" {
     assert any_case("/w/.git") == "/[wW]/[.][gG][iI][tT]"
     assert any_case("/a b\"ü") == "/[aA][^/][bB][^/][^/]+"
+    assert any_case("/ks") == "/([kK]|\u{212A})([sS]|\u{017F})"
     let g = GitPlaces {}
     g.lock("sub/.git")
     let rules = fence_rules(Fence { qemu: "/q", program: "/p", box: "/b", read: [], workspace: "/w", read_only: false, git: g })
     let allow = rules.find("(subpath \"/w\")")?
-    for word in ["(deny file-link)", "(deny file-write* (subpath \"/w/sub/.git\"))", "(deny file-write* (literal \"/w/sub\"))", "[sS][uU][bB]/[.][gG][iI][tT](/|$)"] { assert rules.find(word)? > allow }
+    for word in ["(deny file-link)", "(deny file-write* (subpath \"/w/sub/.git\"))", "(deny file-write* (literal \"/w/sub\"))", "([sS]|\u{017F})[uU][bB]/[.][gG][iI][tT](/|$)"] { assert rules.find(word)? > allow }
     assert !fence_rules(Fence { qemu: "/q", program: "/p", box: "/b", read: [], workspace: "/w", read_only: true, git: GitPlaces {} }).contains("file-write* (subpath \"/w\")")
 }

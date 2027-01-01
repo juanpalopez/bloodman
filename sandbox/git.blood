@@ -13,7 +13,8 @@ pub struct GitPlaces {
     pub locked: Vec<str> = []
     /// The directories on the way there, which may not move, or another could take their place.
     pub pinned: Vec<str> = []
-    /// Directories for hooks that are named but missing, so there is nothing to lock.
+    /// Directories for hooks that are named but missing, so there is nothing to lock. Not on a Mac,
+    /// whose rules also hold for a name that nothing has yet.
     pub missing: Vec<str> = []
 }
 
@@ -91,9 +92,9 @@ priv fn lock_named(mut g: GitPlaces, root: str, tree: str, store: str, text: str
         if kind == "hooks" {
             // Husky points to a directory of its own, which calls the hooks beside it.
             if last_part(place) == "_" && parent(place) != "" { place = parent(place); there = std.sys.Fs.exists("$root/$place") ?? false }
-            if there { g.lock(place) } else { g.missing.push(place.clone()) }
+            if there || on_mac() { g.lock(place) } else { g.missing.push(place.clone()) }
         } else if kind == "include" {
-            if there { g.lock(place) } else { g.missing.push(place.clone()) }
+            if there || on_mac() { g.lock(place) } else { g.missing.push(place.clone()) }
         } else if there && !(std.sys.Fs.exists("$root/$place/.git") ?? false) {
             // A module that is not here yet: whoever puts a .git there decides what Git runs.
             g.lock(place)
@@ -118,11 +119,14 @@ pub fn git_mounts(root: str, at: str, g: GitPlaces) -> Vec<Mount> {
     out
 }
 
+/// What was protected when the sandbox started.
+pub fn locked_git(e: Engine, c: Container) -> Vec<str> needs { System } { [l.clone() for l in (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")] }
+
 /// Warns of Git data that came to be in the sandbox, which Git would trust like any other.
-pub fn warn_of_new_git(e: Engine, c: Container) needs { System } {
+/// `old` is what `locked_git` said before the sandbox ended, because one with `--rm` takes its files along.
+pub fn warn_of_new_git(c: Container, old: Vec<str>) needs { System } {
     let .Some(s) = c.wishes.sandbox else { return }
     if s.workspace == "" || s.read_only || s.share_git { return }
-    let old = (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
     let now = find_git(s.workspace) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
     for p in now.locked {
         if last_part(p).lower() == ".git" && !old.contains(p) {

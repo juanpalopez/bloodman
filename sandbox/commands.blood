@@ -120,8 +120,9 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     let command = if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }
     let tty = terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
     let code = try run_inside(e, c, request_for(c, s, command, [], "", "", tty), true)
+    let old = locked_git(e, c)
     stop_container(e, c, 10)?
-    warn_of_new_git(e, c)
+    warn_of_new_git(c, old)
     if !w.has("rm") { std.sys.Stdio.eprintln("bloodman: the sandbox is stopped and keeps its files; bloodman start ${id[..12]} goes on with it, bloodman rm ${id[..12]} deletes it") }
     code?
 }

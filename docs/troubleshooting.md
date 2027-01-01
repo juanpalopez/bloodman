@@ -33,6 +33,10 @@ The Mac program needs its Linux half beside it. Install both again, from the sam
 
 The directory is outside of what the virtual machine sees. [Your files](mac.md#your-files) shows how to share it.
 
+### A directory given with `--share` is empty or old inside
+
+It was deleted and made again while the virtual machine ran. Run `bloodman machine stop`, and the next command finds the new one.
+
 ### The machine does not start
 
 `bloodman machine status` shows where its files are. The last lines of `log` in that directory say what went wrong. If the disk is damaged, `bloodman machine rm --force` makes a new one, and deletes its images, containers and volumes.
