@@ -4,6 +4,8 @@
 V=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1"); HERE=$(cd "$(dirname "$0")" && pwd -P)
 BOX=$(cd "$(mktemp -d /tmp/bloodman-agent.XXXX)" && pwd -P); chmod 755 "$BOX"; mkdir "$BOX/work" "$BOX/root"
 export BLOODMAN_DATA=$BOX/data
+# Whoever used sudo to run this doesn't count: the tests say themselves who the person is.
+unset SUDO_UID SUDO_GID
 MAC=; [ "$(uname)" = Darwin ] && MAC=1
 [ -n "$MAC" ] || chown 1000:1000 "$BOX/work"
 "$V" pull alpine >/dev/null 2>&1 || { echo "cannot pull alpine"; exit 1; }
