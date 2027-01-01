@@ -133,6 +133,8 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     save_container(e, c)?
     if ready >= 0 { say(ready, "ok"); close_fd(ready) }
 
+    // Wakes the loop when the container ends, which its closed pipes may tell a moment too early.
+    let life = process_fd(pid) ?? -1
     let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
     defer { signals.close() ?? () }
     let saved: Option<[u32; 16]> = if attached && w.tty { raw_terminal(0) } else { .None }
@@ -145,6 +147,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
         // After the end there may still be output in the pipes, but nothing to wait for.
         let fds: Vec<i32> = [out, err, if typing { 0 } else { -1 }]
         for (door, _) in doors { fds.push(door) }
+        fds.push(life)
         let has = wait_fd(fds, [1u32 for _ in fds], if over is .None { 200 } else { 0 })
         if attached && w.tty {
             let now = terminal_size(0)

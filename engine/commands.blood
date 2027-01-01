@@ -227,6 +227,8 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
             if !w.has("force") { fail trouble("$word runs; stop it first, or use rm --force") }
             stop_container(e, c, 0)?
         }
+        // A keeper whose container has just ended still writes that down, and would bring the files back.
+        for _ in 0..500 { if !keeper_lives(c) { break }; std.time.sleep(std.time.millis(10)) }
         clean_up(e, c)
         remove_box(e, c.id)
         out("$word\n")
