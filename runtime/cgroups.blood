@@ -7,6 +7,12 @@ priv const CGROUPS: str = "/sys/fs/cgroup"
 /// True when the one tree of version 2 is what this machine uses.
 pub fn cgroup_two() -> bool needs { System } { std.sys.Fs.exists("$CGROUPS/cgroup.controllers") ?? false }
 
+/// True when this process is root only in a user namespace, and the machine still says no to it.
+pub fn in_user_ns() -> bool needs { System } {
+    let words = [w.clone() for w in (std.sys.Fs.read_text("/proc/self/uid_map") ?? "").trim().split(" ") if w != ""]
+    !(words.len() == 3 && words[0] == "0" && words[1] == "0" && words[2] == "4294967295")
+}
+
 /// The trees of version 1, by the names of their directories. Empty on version 2.
 priv fn old_trees() -> Vec<str> needs { System } {
     if cgroup_two() { return [] }
@@ -254,6 +260,8 @@ pub fn limit_cgroup(path: str, r: Resources) needs { System } fails { Trouble } 
     let two = cgroup_two()
     for (tree, file, value) in cgroup_writes(r, two) {
         let dir = if two { "$CGROUPS$path" } else { "$CGROUPS/$tree$path" }
+        // A user may not be given every controller.
+        if in_user_ns() && !(std.sys.Fs.exists("$dir/$file") ?? false) { continue }
         // On version 1, memory and memory with swap must never cross, so the order depends on
         // whether the limit goes up or down: a refused write gets a second chance after the next.
         if two || !file.starts_with("memory.limit") {

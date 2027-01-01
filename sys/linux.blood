@@ -645,7 +645,8 @@ pub fn take_terminal(fd: i32) needs { System } fails { Trouble } {
 
 /// Runs the caller's own program from a sealed copy in memory, unless it already does. A container
 /// can reach the file of a program that enters it (CVE-2019-5736); this one it can only read.
-pub fn run_sealed(argv: Vec<str>) needs { System } fails { Trouble } {
+/// `more` is added to its environment.
+pub fn run_sealed(argv: Vec<str>, more: Vec<str> = []) needs { System } fails { Trouble } {
     let own = open_fd("/proc/self/exe", O_RDONLY)?
     defer close_fd(own)
     // F_GET_SEALS, and the four seals: no seal more, no shrinking, no growing, no writing.
@@ -659,6 +660,7 @@ pub fn run_sealed(argv: Vec<str>) needs { System } fails { Trouble } {
     }
     let _ = told("seal the copy", try Linux.c_fcntl(copy, 1033, 15))?
     let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
+    for w in more { env.push(w.clone()) }
     exec_now("/proc/self/fd/$copy", argv, env)?
 }
 

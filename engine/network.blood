@@ -18,8 +18,8 @@ pub fn free_address(taken: Vec<str>) -> str fails { Trouble } {
     fail trouble("all addresses for containers are in use")
 }
 
-priv fn make_bridge() needs { System } fails { Trouble } {
-    if !(std.sys.Fs.exists("/sys/class/net/$BRIDGE") ?? false) {
+priv fn make_bridge(e: Engine) needs { System } fails { Trouble } {
+    if !has_interface(BRIDGE) {
         let _ = must_run(["ip", "link", "add", BRIDGE.clone(), "type", "bridge"])?
         let _ = must_run(["ip", "addr", "add", "$SUBNET.0.1/16", "dev", BRIDGE.clone()])?
         let _ = must_run(["ip", "link", "set", BRIDGE.clone(), "up"])?
@@ -37,27 +37,22 @@ priv fn make_bridge() needs { System } fails { Trouble } {
     ] {
         let words = rule.split(" ")
         let rest = words.slice(1, words.len())
-        if run_tool(joined("iptables -w -t ${words[0]} -C".split(" "), rest))?.code != 0 { let _ = must_run(joined("iptables -w -t ${words[0]} -I".split(" "), rest))? }
+        // The usual place of the lock is not for users.
+        let tool = if e.net == "" { "iptables" } else { "env XTABLES_LOCKFILE=${e.data}/run/xtables.lock iptables" }
+        if run_tool(joined("$tool -w -t ${words[0]} -C".split(" "), rest))?.code != 0 { let _ = must_run(joined("$tool -w -t ${words[0]} -I".split(" "), rest))? }
     }
 }
 
-/// Gives the container whose first process is `pid` the address `ip`.
-pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System } fails { Trouble } {
-    let lock = take_lock(e)?
-    defer close_fd(lock)
-    make_bridge()?
-    let name = cable(id)
-    let _ = must_run("ip link add $name type veth peer name eth0 netns $pid".split(" "))?
-    let _ = must_run("ip link set $name master $BRIDGE up".split(" "))?
-    let ns = open_fd("/proc/$pid/ns/net", O_RDONLY)?
-    defer close_fd(ns)
+/// Does `work` in the network of the bridge, in a process of its own when that is another one.
+priv fn at_bridge(e: Engine, net: str, work: () -> Result<(), Trouble>) needs { System } fails { Trouble } {
+    if net == "" { return work()? }
     let (read_err, err) = pipe_pair()?
     let helper = fork_now()?
     if helper == 0 {
         let code: i32 = 1
         try {
-            setns(ns, CLONE_NEWNET, "net")?
-            let _ = must_run("ip -batch -".split(" "), "addr add $ip/16 dev eth0\nlink set eth0 up\nroute add default via $SUBNET.0.1\n")?
+            join_net(net)?
+            work()?
             code = 0
         } catch { Trouble { what } => say(err, what) }
         exit_now(code)
@@ -68,10 +63,28 @@ pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System }
     if wait_for(helper)? != 0 { fail trouble("connect the container to the network: $said") }
 }
 
-/// Takes the cable away, in case the end of the container did not.
-pub fn disconnect_container(id: str) needs { System } {
+/// Gives the container whose first process is `pid` the address `ip`.
+pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System } fails { Trouble } {
+    let lock = take_lock(e)?
+    defer close_fd(lock)
     let name = cable(id)
-    if std.sys.Fs.exists("/sys/class/net/$name") ?? false { let _ = try run_tool("ip link del $name".split(" ")) }
+    if e.net != "" { open_uplink(e.data)? }
+    at_bridge(e, e.net) { =>
+        try {
+            make_bridge(e)?
+            let _ = must_run("ip link add $name type veth peer name eth0 netns $pid".split(" "))?
+            let _ = must_run("ip link set $name master $BRIDGE up".split(" "))?
+        }
+    }?
+    at_bridge(e, "/proc/$pid/ns/net") { =>
+        try { let _ = must_run("ip -batch -".split(" "), "addr add $ip/16 dev eth0\nlink set eth0 up\nroute add default via $SUBNET.0.1\n")? }
+    }?
+}
+
+/// Takes the cable away, in case the end of the container did not.
+pub fn disconnect_container(e: Engine, id: str) needs { System } {
+    let name = cable(id)
+    let _ = try at_bridge(e, e.net) { => try { if has_interface(name) { let _ = run_tool("ip link del $name".split(" "))? } } }
 }
 
 /// The name servers of the machine, without those that answer only on the machine itself.
@@ -108,7 +121,7 @@ pub fn address_bits(text: str) -> u32 fails { Trouble } {
 /// Starts to listen, for `relay` to answer.
 pub fn listen_on(p: Port) -> i32 needs { System } fails { Trouble } {
     std.os.into_raw(move std.sys.Net.listen(.v4(std.sys.Ipv4Addr.from_bits(p.address), p.outside), std.sys.ListenOptions {}) catch {
-        std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind"),
+        std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind${if p.outside < 1024 && in_user_ns() { "; without root, ports start at 1024 unless the setting net.ipv4.ip_unprivileged_port_start says otherwise" } else { "" }}"),
     })
 }
 

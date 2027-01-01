@@ -153,18 +153,18 @@ priv fn enter_cgroup(spec: Spec, r: Record) -> bool needs { System } fails { Tro
     let made = r.scope || make_cgroup(r.cgroup)
     let joined: Result<(), Trouble> = if r.scope { .Ok(()) } else if made { try join_cgroup(r.cgroup, r.pid) } else { .Err(trouble("make the cgroup ${r.cgroup}: permission denied")) }
     if joined is .Err(e) {
-        if (std.os.current_euid() ?? 0) != 0 { return false }
+        if (std.os.current_euid() ?? 0) != 0 || in_user_ns() { return false }
         fail trouble(e.what)
     }
     limit_cgroup(r.cgroup, res)?
     let rules = res.devices.clone()
     rules.append_move(usual_devices())
-    limit_devices(r.cgroup, rules) catch { Trouble { what } => if !r.user_ns { fail trouble(what) } }
+    limit_devices(r.cgroup, rules) catch { Trouble { what } => if !r.user_ns && !in_user_ns() { fail trouble(what) } }
     true
 }
 
 /// Tells the kernel which users of the machine the container's users are.
-priv fn write_maps(pid: i32, l: LinuxPart) needs { System } fails { Trouble } {
+pub fn write_maps(pid: i32, l: LinuxPart) needs { System } fails { Trouble } {
     let me = std.os.current_euid() ?? 0
     for (all, file, tool) in [(l.uids.clone(), "uid_map", "newuidmap"), (l.gids.clone(), "gid_map", "newgidmap")] {
         if all.is_empty() { continue }

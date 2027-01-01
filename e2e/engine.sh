@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs containers with Bloodman's own engine and checks what they do.
-# usage: e2e/engine.sh out/bloodman    (as root, with access to Docker Hub)
+# usage: e2e/engine.sh out/bloodman    (as root, or as a user with numbers in /etc/subuid; with access to Docker Hub)
 V=$(realpath "$1")
 export BLOODMAN_DATA=${BLOODMAN_DATA:-$(mktemp -d /tmp/bloodman-engine.XXXX)}
 pass=0; all=0
@@ -21,7 +21,9 @@ check "environment and directory" "b /usr" "$("$V" run --rm -e A=b -w /usr alpin
 check "user by name" "uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)" "$("$V" run --rm -u nobody alpine id)"
 check "no power for other users" "CapEff:	0000000000000000" "$("$V" run --rm -u nobody alpine grep CapEff /proc/self/status)"
 check "its own processes only" 1 "$("$V" run --rm alpine sh -c 'echo $$')"
-check "memory limit" 67108864 "$("$V" run --rm -m 64m alpine sh -c 'cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null')"
+# A user gets limits only from cgroup v2 and a systemd of their own.
+LIMITS=yes; [ "$(id -u)" = 0 ] || [ -e /sys/fs/cgroup/cgroup.controllers -a -e "/run/user/$(id -u)/bus" ] || LIMITS=
+[ -z "$LIMITS" ] || check "memory limit" 67108864 "$("$V" run --rm -m 64m alpine sh -c 'cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null')"
 check "read-only root" "Read-only file system" "$("$V" run --rm --read-only alpine touch /x 2>&1 | sed 's/.*: //')"
 check "terminal" "/dev/pts/0" "$(script -qec "$V run --rm -it alpine tty" /dev/null </dev/null | tr -d '\r')"
 
@@ -65,15 +67,21 @@ print(one(0), one(0))')"
 "$V" rm -f echo >/dev/null
 check "the port is free again" 0 "$(ss -ltn | grep -c 127.0.0.1:18777)"
 check "nobody else may enter the data" 700 "$(stat -c %a "$BLOODMAN_DATA")"
+if [ "$(id -u)" = 0 ]; then
 python3 -I -c "import socket,time; s=socket.create_server(('', 18778)); time.sleep(20)" & HERE=$!; sleep 0.5
 ip netns add bmnear; ip link add bmnear0 type veth peer name eth0 netns bmnear; ip addr add 10.214.77.1/24 dev bmnear0; ip link set bmnear0 up
 ip -n bmnear addr add 10.214.77.2/24 dev eth0; ip -n bmnear link set eth0 up; ip -n bmnear route add default via 10.214.77.1
 check "a neighbour reaches the machine, but no port that is not published" "open closed" "$(ip netns exec bmnear timeout 2 bash -c "echo >/dev/tcp/10.214.77.1/18778" 2>/dev/null && echo open || echo closed) $(ip netns exec bmnear timeout 2 bash -c "echo >/dev/tcp/$ip/80" 2>/dev/null && echo open || echo closed)"
 ip link del bmnear0; ip netns del bmnear; kill $HERE
+else
+  check "a user's network holds no ports of the machine" closed "$("$V" run --rm alpine sh -c 'nc -w 1 10.213.0.1 18080 </dev/null >/dev/null 2>&1 && echo open || echo closed')"
+  check "root in a container is the user outside" "$(id -u)" "$("$V" run --rm -v "$BLOODMAN_DATA/share:/s" alpine touch /s/mine; stat -c %u "$BLOODMAN_DATA/share/mine")"
+  check "another user in it is nobody the machine knows" "$(($(sed -n "s/^$(id -un):\([0-9]*\):.*/\1/p" /etc/subuid) + 999))" "$("$V" run -d --name other -u 1000 alpine sleep 20 >/dev/null; ps -o uid= -p "$("$V" top other | awk 'NR == 2 { print $1 }')" | tr -d ' '; "$V" rm -f other >/dev/null)"
+fi
 "$V" run -d --name quiet -e TOKEN=hush-hush alpine sleep 60 >/dev/null; "$V" exec -e TOKEN=hush-hush quiet sh -c 'sleep 2; echo $TOKEN' >"$BLOODMAN_DATA/told" & sleep 1
 check "secrets do not show in the list of processes" 0 "$(ps -eo args | grep -v "sh -c" | grep -c 'TOKEN=hush-hus[h]')"; wait $!
 check "but arrive" "hush-hush hush-hush" "$(cat "$BLOODMAN_DATA/told") $("$V" exec quiet sh -c 'echo $TOKEN')"; "$V" rm -f quiet >/dev/null
-check "exec leaves the person's terminal alone" 0 "$(script -qec "$V exec -u 1234 web true; stat -c %u \$(tty)" /dev/null </dev/null | tr -d '\r' | tail -1)"
+check "exec leaves the person's terminal alone" "$(id -u)" "$(script -qec "$V exec -u 1234 web true; stat -c %u \$(tty)" /dev/null </dev/null | tr -d '\r' | tail -1)"
 "$V" exec web touch /mark
 check "stop" "web" "$("$V" stop -t 1 web)"
 check "status after stop" "exited (137)" "$("$V" ps -a | grep -o 'exited ([0-9?]*)')"

@@ -72,7 +72,10 @@ priv fn bits_of(list: str) -> Vec<u64> {
 }
 
 priv fn ask_systemd(method: str, rest: Vec<str>) -> Told needs { System } fails { Trouble } {
-    let words: Vec<str> = ["busctl", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", MANAGER.clone(), method.clone()]
+    let words: Vec<str> = ["busctl"]
+    // A user's containers belong to the user's own systemd.
+    if in_user_ns() || (std.os.current_euid() ?? 0) != 0 { words.push("--user") }
+    words.append_move(["call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", MANAGER.clone(), method.clone()])
     words.append_move(rest.clone())
     run_tool(words)?
 }
@@ -109,6 +112,19 @@ pub fn start_scope(path: str, id: str, pid: i32, r: Resources) needs { System } 
         if !(std.sys.Fs.exists("/proc/$pid") ?? false) { fail trouble("the container's process ended before systemd made $unit") }
     }
     fail trouble("systemd did not make $unit within 15 seconds")
+}
+
+/// Asks the user's own systemd for the scope `unit` around the process, and answers its path.
+pub fn start_user_scope(unit: str, pid: i32) -> str needs { System } fails { Trouble } {
+    let words = "ssa(sv)a(sa(sv)) $unit fail 3 PIDs au 1 $pid Delegate b true CollectMode s inactive-or-failed 0".split(" ")
+    let told = ask_systemd("StartTransientUnit", words)?
+    if told.code != 0 { fail trouble("systemd does not make $unit: ${told.err}") }
+    for _ in 0..1000 {
+        let now = (std.sys.Fs.read_text("/proc/$pid/cgroup") ?? "").trim().clone()
+        if now.starts_with("0::") && now.ends_with("/$unit") { return now[3..].clone() }
+        std.time.sleep(std.time.millis(2))
+    }
+    fail trouble("systemd did not make $unit within 2 seconds")
 }
 
 /// Tells systemd of new limits, or it would put back the old ones.

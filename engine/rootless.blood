@@ -1,0 +1,243 @@
+/// Running without root. A user may not mount or make networks on the machine, but may in a *user
+/// namespace*, where they are root and nobody else. All containers of a user share one, next to one
+/// set of mounts and one network for the bridge. A small process, the holder, keeps them alive.
+///
+/// Commands join the user namespace and the mounts, and stay in the network of the machine: so they
+/// listen on ports and reach the internet as the user would.
+namespace bloodman
+
+/// The interface that leads from the bridge's network to the outside, through `pasta`.
+priv const UPLINK: str = "bmup0"
+
+/// These tell the program, started again inside, for which data directory, and which cgroup it may put
+/// containers in. They count only in a user namespace, so they give nobody anything.
+pub const INSIDE: str = "BLOODMAN_INSIDE"
+pub const INSIDE_GROUP: str = "BLOODMAN_INSIDE_GROUP"
+
+/// The engine of a user, in whose namespaces this process is already.
+pub fn engine_inside(data: str, group: str) -> Engine {
+    Engine { setup: Setup { root: "$data/run/engine" }, data: data.clone(), group: group.clone(), net: "$data/run/net" }
+}
+
+pub fn is_root() -> bool needs { System } { (std.os.current_euid() ?? 0) == 0 }
+
+/// Where a user's images and containers live unless told otherwise.
+pub fn own_data() -> str needs { System } fails { Trouble } {
+    let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if base.starts_with("/") { return "$base/bloodman" }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { fail trouble("there is no HOME to keep images and containers in; say where with --data DIR") }
+    "$home/.local/share/bloodman"
+}
+
+/// Becomes root in the namespaces of this user's containers, which are made at the first use.
+pub fn go_inside(data: str) needs { System } fails { Trouble } {
+    let lock = open_fd("$data/holder.lock", O_RDWR | O_CREAT)?
+    lock_fd(lock)?
+    defer close_fd(lock)
+    let holder = find_holder(data)
+    if holder is .None {
+        // The holder may be gone while containers run on. Their keepers are in the same namespaces.
+        let .Some(keeper) = find_keeper(data) else {
+            let pid = start_holder(data)?
+            join_holder(pid)?
+            return
+        }
+        join_holder(keeper)?
+        save_holder(data, fork_holder("$data/run/net")?)?
+        return
+    }
+    join_holder(holder ?? 0)?
+}
+
+/// Numbers of processes are used again, also after a restart of the machine.
+priv fn mark_of(pid: i32) -> str needs { System } {
+    let .Some((state, began)) = process_facts(pid) else { return "" }
+    if state == "Z" || state == "X" { return "" }
+    "$pid $began ${(std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "").trim()}"
+}
+
+priv fn save_holder(data: str, pid: i32) needs { System } fails { Trouble } { save_text("$data/holder", mark_of(pid))? }
+
+priv fn find_holder(data: str) -> Option<i32> needs { System } {
+    let text = std.sys.Fs.read_text("$data/holder") ?? ""
+    let pid = (std.num.parse_u64(text.split(" ")[0]) ?? 0).to_i32()
+    if pid > 0 && mark_of(pid) == text { .Some(pid) } else { .None }
+}
+
+priv fn find_keeper(data: str) -> Option<i32> needs { System } {
+    for c in all_containers(Engine { setup: Setup {}, data: data.clone() }) {
+        // Only one that is inside a user namespace: this process is not yet.
+        let theirs = std.sys.Fs.read_link("/proc/${c.keeper}/ns/user") ?? ""
+        if keeper_lives(c) && theirs != "" && theirs != (std.sys.Fs.read_link("/proc/self/ns/user") ?? "") { return .Some(c.keeper) }
+    }
+    .None
+}
+
+priv fn join_holder(pid: i32) needs { System } fails { Trouble } {
+    let user = open_fd("/proc/$pid/ns/user", O_RDONLY)?
+    defer close_fd(user)
+    let files = open_fd("/proc/$pid/ns/mnt", O_RDONLY)?
+    defer close_fd(files)
+    let here = where_now()
+    setns(user, CLONE_NEWUSER, "user")?
+    become(0, 0, .None)?
+    setns(files, CLONE_NEWNS, "mount")?
+    // Joining mounts leads to their root directory.
+    if here != "" { chdir(here)? }
+    // The kernel took this away with the change of rights, and with it the files in /proc/self.
+    let _ = control("own its files in /proc", 4, 1)?
+}
+
+/// The numbers a user may use besides their own, from /etc/subuid or /etc/subgid: `(first, how many)`.
+pub fn spare_numbers(text: str, name: str, uid: u32) -> Option<(u64, u64)> {
+    for line in text.split("\n") {
+        let f = line.trim().split(":")
+        if f.len() != 3 || (f[0] != name && f[0] != "$uid") { continue }
+        let first = std.num.parse_u64(f[1]) ?? 0
+        let many = std.num.parse_u64(f[2]) ?? 0
+        if first > 0 && many > 0 { return .Some((first, many)) }
+    }
+    .None
+}
+
+priv fn own_maps() -> LinuxPart needs { System } fails { Trouble } {
+    let uid = std.os.current_euid() ?? 0
+    let gid = number(must_run(["id", "-g"])?.trim(), "group")?.to_u32()
+    let name = must_run(["id", "-un"])?.trim().clone()
+    let l = LinuxPart {}
+    l.uids.push(IdRange { inside: 0, outside: uid, size: 1 })
+    l.gids.push(IdRange { inside: 0, outside: gid, size: 1 })
+    for file in ["/etc/subuid", "/etc/subgid"] {
+        let .Some((first, many)) = spare_numbers(std.sys.Fs.read_text(file) ?? "", name, uid) else {
+            fail trouble("without root, containers need numbers for their users, and $file has none for $name. Let an administrator run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $name (with numbers that no other user has), or use sudo bloodman")
+        }
+        let map = IdRange { inside: 1, outside: first.to_u32(), size: many.to_u32() }
+        if file == "/etc/subuid" { l.uids.push(map) } else { l.gids.push(map) }
+    }
+    l
+}
+
+/// Makes the namespaces, and a process that does nothing but keep them.
+priv fn start_holder(data: str) -> i32 needs { System } fails { Trouble } {
+    let maps = own_maps()?
+    for tool in ["newuidmap", "newgidmap"] {
+        let _ = find_program(tool, ["PATH=${std.sys.Env.var("PATH") ?? ""}"]) catch { Trouble { .. } => fail trouble("without root, containers need the program $tool; install the package uidmap or shadow-utils, or use sudo bloodman") }
+    }
+    let (ours, theirs) = socket_pair()?
+    defer close_fd(ours)
+    let helper = fork_now()?
+    if helper == 0 {
+        close_fd(ours)
+        try {
+            unshare(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET) catch { Trouble { what } => fail trouble("$what; this machine does not let users make namespaces") }
+            say(theirs, "map")
+            if hear(theirs) != "ok" { exit_now(1) }
+            become(0, 0, .None)?
+            // What the machine mounts later still shows here, and nothing of this shows there.
+            mount("", "/", "", MS_REC | MS_SLAVE, "")?
+            // The sockets and states of containers are of use only as long as these namespaces.
+            mount("bloodman", "$data/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=700")?
+            save_text("$data/run/net", "")?
+            mount("/proc/self/ns/net", "$data/run/net", "", MS_BIND, "")?
+            raise_loopback()?
+            say(theirs, "pid ${fork_holder("")?}")
+        } catch { Trouble { what } => say(theirs, "error $what") }
+        exit_now(0)
+    }
+    close_fd(theirs)
+    let first = hear(ours)
+    let last = first.clone()
+    if first == "map" {
+        write_maps(helper, maps) catch { Trouble { what } => { let _ = try signal_to(helper, SIGKILL); let _ = try wait_for(helper); fail trouble(what) } }
+        say(ours, "ok")
+        last = hear(ours)
+    }
+    let _ = wait_for(helper)?
+    if !last.starts_with("pid ") {
+        if (std.sys.Fs.read_text("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") ?? "").trim() == "1" {
+            fail trouble("${last.replace("error ", "")}. AppArmor lets only programs with a profile make user namespaces on this machine; the page on running without root has a profile for bloodman")
+        }
+        fail trouble(if last == "" { "the process that keeps the namespaces ended without a word" } else { last.replace("error ", "") })
+    }
+    let pid = (std.num.parse_u64(last[4..]) ?? 0).to_i32()
+    save_holder(data, pid)?
+    pid
+}
+
+/// Starts the holder in the namespaces this process is in, and in the network `net` if one is named.
+priv fn fork_holder(net: str) -> i32 needs { System } fails { Trouble } {
+    let pid = fork_now()?
+    if pid > 0 { return pid }
+    try {
+        if net != "" { join_net(net)? }
+        new_session()
+        show_as("bloodman holder")
+        chdir("/")?
+        // Whoever reads what this command prints must not wait for the holder too.
+        let nothing = open_fd("/dev/null", O_RDWR)?
+        for i in 0..3 { move_fd(nothing, i.to_i32())? }
+        for f in std.sys.Fs.list("/proc/self/fd") ?? [] {
+            let n = (std.num.parse_u64(f.name) ?? 0).to_i32()
+            if n > 2 { close_fd(n) }
+        }
+    } catch { Trouble { .. } => exit_now(1) }
+    while true { std.time.sleep(std.time.millis(3_600_000)) }
+    0
+}
+
+pub fn join_net(net: str) needs { System } fails { Trouble } {
+    let fd = open_fd(net, O_RDONLY)?
+    defer close_fd(fd)
+    setns(fd, CLONE_NEWNET, "network")?
+}
+
+/// Whether the network that the process `who` is in has an interface of this name. What /sys says is
+/// of the network it was mounted in.
+pub fn has_interface(name: str, who: str = "self") -> bool needs { System } {
+    for line in (std.sys.Fs.read_text("/proc/$who/net/dev") ?? "").split("\n") { if line.trim().starts_with("$name:") { return true } }
+    false
+}
+
+/// Connects the bridge's network to the outside. `pasta` opens each connection again as an ordinary
+/// program of the user. Nothing of this machine that listens only on 127.0.0.1 can be reached.
+pub fn open_uplink(data: str) needs { System } fails { Trouble } {
+    let .Some(holder) = find_holder(data) else { fail trouble("the process that keeps the network of the containers is gone") }
+    if has_interface(UPLINK, "$holder") { return }
+    let told = run_tool("pasta --config-net --ns-ifname $UPLINK -t none -u none -T none -U none --no-map-gw --quiet --netns /proc/$holder/ns/net".split(" ")) catch {
+        Trouble { .. } => fail trouble("without root, the network of containers needs the program pasta; install the package passt, or use --network none or --network host"),
+    }
+    if told.code != 0 || !has_interface(UPLINK, "$holder") {
+        let why = [l.clone() for l in told.err.split("\n") if !l.contains("syslog")]
+        fail trouble("pasta does not connect the containers to the outside: ${std.text.join(why, "; ")}")
+    }
+}
+
+/// Gets a cgroup from the user's own systemd, which is the only way to limits without root. Answers
+/// where containers may go, or nothing.
+pub fn own_group() -> str needs { System } {
+    if !cgroup_two() { return "" }
+    let uid = std.os.current_euid() ?? 0
+    let bus = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? ""
+    if bus == "" && !(std.sys.Fs.exists("/run/user/$uid/bus") ?? false) { return "" }
+    try {
+        let id = new_id()?
+        let unit = "bloodman-${id[..12]}.scope"
+        let path = start_user_scope(unit, my_pid())?
+        // Limits work only for groups below one without processes of its own.
+        make_dirs("/sys/fs/cgroup$path/keeper")?
+        put_file("/sys/fs/cgroup$path/keeper/cgroup.procs", "${my_pid()}")?
+        path
+    } catch { Trouble { .. } => "" }
+}
+
+/// Says so when a limit that was asked for cannot be set.
+pub fn warn_of_limits(e: Engine, w: Wishes) needs { System } {
+    if !in_user_ns() { return }
+    let have = if e.group == "" { [] } else { (std.sys.Fs.read_text("/sys/fs/cgroup${e.group}/cgroup.controllers") ?? "").trim().split(" ") }
+    for (option, asked, controller) in [("--memory", w.memory is .Some(_), "memory"), ("--cpus", w.cpus != "", "cpu")] {
+        if asked && !have.contains(controller) {
+            std.sys.Stdio.eprintln("bloodman: careful: $option has no effect here, because without root it needs cgroup version 2 and a session of systemd that passes on \"$controller\"")
+        }
+    }
+}
