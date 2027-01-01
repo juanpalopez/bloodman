@@ -77,6 +77,9 @@ containers() {
   kill $other
   is "stop frees the port" "web 7" "$("$B" stop web) $(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$PORT/"; echo $?)"
   check "start again" "Welcome to nginx" "$("$B" start web >/dev/null; curl -s --noproxy '*' --retry 5 --retry-all-errors --max-time 20 "http://127.0.0.1:$PORT/")"
+  # QEMU keeps the file of a connection for a while after its end, and more than 1024 open files once stopped the machine for good.
+  seq 2000 | xargs -P 20 -I{} curl -s --noproxy '*' --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/" 2>/dev/null
+  check "answers after many connections" "Welcome to nginx" "$(curl -s --noproxy '*' --retry 20 --retry-delay 2 --retry-all-errors --max-time 5 "http://127.0.0.1:$PORT/")"
   is "rm" "web" "$("$B" rm -f web)"
 
 }
