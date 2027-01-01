@@ -6,7 +6,7 @@ priv const DATA: str = "/var/lib/bloodman"
 /// The options of `run` and `create`, which a Mac reads too before it passes them on.
 /// `from-mac` is for the Mac to give: the directories of the volumes are its own.
 pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged from-mac"
-pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label"
+pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label file"
 pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
 
 /// The engine for these options. It needs root, because it mounts and makes networks.
@@ -37,8 +37,8 @@ pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "quiet json", "", "q=quiet", 99)?
-    if w.has("json") { out("${std.json.encode([image_row(i) for i in all_images(e.data)])}\n"); return }
+    let w = split_words(args, "quiet json yaml", "", "q=quiet", 99)?
+    if as_data(w) { print_data(w, std.json.encode([image_row(i) for i in all_images(e.data)]))?; return }
     if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}DOWNLOAD\n") }
     for i in all_images(e.data) {
         let id = i.id[7..19].clone()
@@ -59,7 +59,7 @@ pub fn pass_on(mut env: Vec<str>, word: str) needs { System } {
 }
 
 pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { System } fails { Trouble } {
-    let w = split_words(args, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+    let w = run_words(args, RUN_FLAGS, RUN_VALUES, RUN_SHORT, false)?
     if w.rest.is_empty() { fail trouble("run: which image?") }
     let name = w.get("name")
     if name != "" { check_id(name)? }
@@ -180,11 +180,8 @@ pub fn wait_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "all quiet json", "", "a=all q=quiet", 99)?
-    if w.has("json") {
-        out("${container_rows(e, w.has("all"))}\n")
-        return
-    }
+    let w = split_words(args, "all quiet json yaml", "", "a=all q=quiet", 99)?
+    if as_data(w) { print_data(w, container_rows(e, w.has("all")))?; return }
     if !w.has("quiet") { out("${pad("ID", 14)}${pad("IMAGE", 38)}${pad("COMMAND", 26)}${pad("STATUS", 14)}${pad("KIND", 11)}${pad("PORTS", 22)}NAME\n") }
     print_rows(e, w.has("all"), w.has("quiet"))
 }
@@ -254,11 +251,11 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
 }
 
 pub fn inspect_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "", "", "", 99)?
+    let w = split_words(args, "yaml", "", "", 99)?
     for word in w.rest {
         let text = if (try find_container(e, word)).ok() is .Some(c) { std.json.encode(c) } else if find_image(e.data, parse_image(word)?) is .Some(i) { std.json.encode(i) } else {
             fail trouble("there is no container or image $word")
         }
-        out("${std.json.format_pretty(text) ?? ""}\n")
+        if w.has("yaml") { print_data(w, text)? } else { out("${std.json.format_pretty(text) ?? ""}\n") }
     }
 }

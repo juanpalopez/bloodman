@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.29"
     entry: "bloodman.main"
-    deps: []
+    deps: [Dep { name: "yaml", source: .Blood }]
     ffi: Ffi {
         // The calls a container is made of. They are declared in sys/linux.blood.
         symbols: [

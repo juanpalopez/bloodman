@@ -26,7 +26,7 @@ Each data directory has its own images, containers and volumes.
 | Command | What it does |
 | --- | --- |
 | `pull IMAGE ...` | Download images, or newer versions of them |
-| `images [-q] [--json]` | List the images here. `-q` prints only their IDs. |
+| `images [-q] [--json or --yaml]` | List the images here. `-q` prints only their IDs. |
 | `rmi IMAGE ...` | Delete images. Layers that a container still uses stay. |
 
 ## run and create
@@ -63,12 +63,13 @@ Each data directory has its own images, containers and volumes.
 | `--init` | Put a small first process before the program, which passes on signals and clears up ended processes |
 | `-l`, `--label K=V` | A note of your own, shown by `inspect` |
 | `--security-opt no-new-privileges` | Keep programs from gaining rights. The only value it takes. |
+| `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md). `-` reads the input. |
 
 ## Container commands
 
 | Command | What it does |
 | --- | --- |
-| `ps [-a] [-q] [--json]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
+| `ps [-a] [-q] [--json or --yaml]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
 | `start [-a] NAME ...` | Start stopped containers again, in the background. `-a` stays with one and prints its output. |
 | `restart [-t SECONDS] NAME ...` | Stop them and start them again |
 | `stop [-t SECONDS] NAME ...` | Ask the program to end, and end it after 10 seconds or `-t` |
@@ -78,7 +79,7 @@ Each data directory has its own images, containers and volumes.
 | `exec [OPTIONS] NAME COMMAND ...` | Run another command inside |
 | `top NAME` | List the processes inside |
 | `wait NAME ...` | Wait until they end, and print their exit codes |
-| `inspect NAME` or `inspect IMAGE` | Print all that is known, as JSON |
+| `inspect [--yaml] NAME` or `inspect [--yaml] IMAGE` | Print all that is known, as JSON or YAML |
 | `pause NAME ...`, `unpause NAME ...` | Freeze the processes, and let them go on |
 
 `exec` takes `-i`, `-t`, `-e`, `-w` and `-u` as `run` does. For containers it also takes `-d`; for sandboxes it doesn't.
@@ -89,7 +90,7 @@ Each data directory has its own images, containers and volumes.
 | --- | --- |
 | `sandbox run [OPTIONS] IMAGE [COMMAND ...]` | Make a sandbox and run a command in it |
 | `sandbox allow NAME HOST ...` | Let it reach more hosts, at once |
-| `sandbox log [--json] NAME` | What it reached, and what it was refused |
+| `sandbox log [--json or --yaml] NAME` | What it reached, and what it was refused |
 | `sandbox help` | Print this list |
 
 | Option of `sandbox run` | Meaning |
@@ -103,6 +104,7 @@ Each data directory has its own images, containers and volumes.
 | `--memory SIZE` | By default half of the machine's, and at most 4 GB. At least `256m`. |
 | `--cpus N` | A whole number. By default all, and at most 4. |
 | `--kernel FILE` | The kernel to boot. By default the newest in `/boot` that has modules. |
+| `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md#sandboxes). `-` reads the input. |
 
 `dev` stands for these hosts:
 
@@ -135,7 +137,9 @@ dl-cdn.alpinelinux.org  cdn.alpinelinux.org
 
 ### JSON
 
-`ps`, `images` and `sandbox log` print one JSON array with `--json`. `inspect` always prints JSON.
+`ps`, `images` and `sandbox log` print one JSON array with `--json`. `inspect` always prints JSON, unless you ask for YAML.
+
+With `--yaml`, all four print the same facts as YAML. `inspect --yaml` prints one document for each name.
 
 | Command | Fields of each entry |
 | --- | --- |

@@ -15,8 +15,10 @@ priv const SANDBOX_HELP: str = """
              --key NAME             anthropic, openai, or NAME=HOST,HEADER,VARIABLE: the key stays out here,
                                     and is added to what the sandbox sends to that API
              --memory 4g, --cpus N, --kernel FILE
+             --file FILE            takes these from a YAML or JSON file; options here go before it
            bloodman sandbox allow NAME HOST ...   lets a sandbox reach more, at once
-           bloodman sandbox log [--json] NAME     what it reached, and what it was refused
+           bloodman sandbox log [--json|--yaml] NAME
+                                    what it reached, and what it was refused
 
     ps, logs, exec, stop, start, rm and inspect work for sandboxes as they do for containers.
     """
@@ -36,9 +38,9 @@ pub fn sandbox_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails 
             0
         }
         "log" => {
-            let w = split_words(more, "json", "", "", 99)?
+            let w = split_words(more, "json yaml", "", "", 99)?
             let text = std.sys.Fs.read_text("${box_of(e, find_container(e, w.id()?)?.id)}/proxy.log") ?? ""
-            out(if w.has("json") { "${std.json.encode(reach_rows(text))}\n" } else { text })
+            if as_data(w) { print_data(w, std.json.encode(reach_rows(text)))? } else { out(text) }
             0
         }
         "help" | "--help" | "-h" => { out("$SANDBOX_HELP\n"); 0 }
@@ -65,9 +67,9 @@ pub fn read_workspace(word: str) -> (str, bool) needs { System } fails { Trouble
 }
 
 priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
-    let w = split_words(
-        args, "detach rm interactive tty share-git", "name env workspace allow key workdir user memory cpus kernel label owner",
-        "d=detach i=interactive t=tty e=env w=workdir u=user m=memory l=label", 1,
+    let w = run_words(
+        args, "detach rm interactive tty share-git", "name env workspace allow key workdir user memory cpus kernel label owner file",
+        "d=detach i=interactive t=tty e=env w=workdir u=user m=memory l=label", true,
     )?
     if w.rest.is_empty() { fail trouble("sandbox run: which image?") }
     if !(std.os.target() is .MacOs) { for tool in [qemu_name(), "qemu-img", "mkfs.ext4"] {

@@ -131,6 +131,10 @@ Two cases are only reported, not prevented:
 - **The sandbox makes a new Git repository in the project.** When it stops, Bloodman names it. Don't use Git there before you have looked at its `.git/config` and `.git/hooks`.
 - **Your settings name a hook directory that doesn't exist.** Bloodman warns at the start, because the sandbox could create it. On a Mac this is prevented too.
 
+## Keep the settings in a file
+
+`bloodman sandbox run --file agent.yaml` reads the image, the command, the directory to share and the allowed hosts from a file. See [Describe it in a file](files.md#sandboxes).
+
 ## Size it
 
 `--memory` is half of your machine's memory by default, and at most 4 GB. `--cpus` is all of them, and at most 4. The disk can grow to 64 GB and takes only the space it uses.

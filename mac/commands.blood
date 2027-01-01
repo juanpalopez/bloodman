@@ -43,7 +43,7 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
         "sandbox" => sandbox_command(e, more)?,
         "mcp" => mcp_command(e, more)?,
         "run" | "create" => {
-            let w = split_words(more, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+            let w = run_words(more, RUN_FLAGS, RUN_VALUES, RUN_SHORT, false)?
             for c in all_containers(e) { if w.get("name") != "" && c.name == w.get("name") { fail trouble("there is a sandbox ${c.name} already; remove it with bloodman rm ${c.name}") } }
             let attached = name == "run" && !w.has("detach")
             let tty = attached && w.has("tty") && has_terminal()
@@ -51,12 +51,12 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
         }
         "exec" => mac_exec(e, more)?,
         "ps" => {
-            let w = split_words(more, "all quiet json only-containers", "", "a=all q=quiet", 99)?
-            if w.has("json") && !w.has("only-containers") {
+            let w = split_words(more, "all quiet json yaml only-containers", "", "a=all q=quiet", 99)?
+            if as_data(w) && !w.has("only-containers") {
                 // The list of the machine and the one from here make one.
                 let asked: Vec<str> = [own_program()?, "--data", e.data.clone(), "ps", "--json", "--only-containers"]
                 if w.has("all") { asked.push("--all") }
-                out("${one_list(must_run(asked)?, container_rows(e, w.has("all")))}\n")
+                print_data(w, one_list(must_run(asked)?, container_rows(e, w.has("all"))))?
                 return 0
             }
             if w.has("only-containers") { return in_machine(e, [x.clone() for x in top.rest if x != "--only-containers"], false, false, false)? }

@@ -20,6 +20,7 @@ pub const HELP: str = """
           --cap-add C, --cap-drop C, --read-only, --security-opt no-new-privileges
           --env-file FILE, --tmpfs DIR, --add-host NAME:IP, --dns IP, --ulimit nofile=N:M
           --device /dev/X, --privileged, --init, --label K=V
+          --file FILE              takes these from a YAML or JSON file; options here go before it
       create (the same, without starting it), start [-a] NAME ...
       ps [-a] [-q], logs [-f] NAME, inspect NAME, top NAME, wait NAME ...
       exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME COMMAND ...
@@ -33,7 +34,7 @@ pub const HELP: str = """
     For agents that use Bloodman themselves:
       mcp --workspace DIR ...  sandboxes as tools, within limits that you set; see bloodman mcp --help
       skill                    what an agent should know, as a skill file
-      ps, images and sandbox log print JSON with --json, as inspect always does
+      ps, images and sandbox log print JSON with --json, as inspect always does, and all four YAML with --yaml
 
     For Docker, containerd and Podman:
       oci COMMAND ...          the command line of runc; see bloodman oci --help

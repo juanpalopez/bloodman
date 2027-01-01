@@ -122,6 +122,16 @@ A name without a registry means Docker Hub, and one without a tag means `latest`
 
 Bloodman can't build or push images yet. Build with another tool, push to a registry, and pull from there.
 
+## Keep the options in a file
+
+A long command is easier to keep as a file, in the words that Compose uses for a service:
+
+```bash
+sudo bloodman run -d --file web.yaml
+```
+
+[Describe it in a file](files.md) lists what can be in it.
+
 ## After a restart
 
 Bloodman has no daemon, so nothing restarts containers when the machine reboots or a program crashes. Use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.

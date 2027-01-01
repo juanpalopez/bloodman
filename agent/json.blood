@@ -1,6 +1,15 @@
 /// What `--json` prints: the same facts as the tables, with names that stay the same.
 namespace bloodman
 
+/// Whether the answer is for a program, and so as JSON or YAML.
+pub fn as_data(w: Words) -> bool { w.has("json") || w.has("yaml") }
+
+/// Prints `json` as it was asked for.
+pub fn print_data(w: Words, json: str) needs { System } fails { Trouble } {
+    if w.has("json") && w.has("yaml") { fail trouble("choose one of --json and --yaml") }
+    out(if w.has("yaml") { yaml_of(json)? } else { "$json\n" })
+}
+
 /// `text` as JSON writes it, with its quotes.
 pub fn json_text(text: str) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
