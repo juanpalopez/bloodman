@@ -8,7 +8,7 @@ Package {
         // The calls a container is made of. They are declared in sys/linux.blood.
         symbols: [
             "fork", "_exit", "waitpid", "kill", "getpid", "getppid", "getuid", "getgid", "signal", "setsid", "_NSGetExecutablePath",
-            "unshare", "setns", "mount", "umount2", "pivot_root", "chroot", "chdir", "fchdir",
+            "unshare", "setns", "mount", "umount2", "pivot_root", "chroot", "clock_settime", "chdir", "fchdir",
             "sethostname", "setdomainname", "umask",
             "setresuid", "setresgid", "setgroups", "capset", "prctl", "setrlimit",
             "mknod", "mkdirat", "rmdir", "chmod", "lchown", "fchown", "symlink", "link", "sync", "ftruncate", "reboot", "flock", "splice", "shutdown", "lsetxattr", "getcwd",

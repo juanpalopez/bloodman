@@ -54,7 +54,7 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
     save_text("/etc/hosts", "127.0.0.1\tlocalhost ${facts.hostname}\n::1\tlocalhost\n$PROXY_ADDRESS\t$PROXY_HOST\n")?
     raise_loopback()?
     set_address("eth0", address_bits("10.0.2.15")?, 0xffffff00)?
-    if facts.machine is .Some(m) { join_mac(m)? }
+    if facts.machine is .Some(m) { join_mac(m)? } else if fork_now()? == 0 { keep_time() }
 
     let lines = find_lines()
     if lines.is_empty() { fail trouble("there are no lines to the machine") }
@@ -65,6 +65,17 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
         if reap_one(true) is .Some((pid, _)) {
             for i in 0..workers.len() { if workers[i].0 == pid { workers[i] = (start_worker(workers[i].1)?, workers[i].1.clone()) } }
         }
+    }
+}
+
+/// Sets the clock to the hardware's, which QEMU answers with the time outside. The sandbox's own clock
+/// stands still while the machine around it sleeps, as a laptop does.
+priv fn keep_time() needs { System } {
+    while true {
+        let there = (std.num.parse_u64((std.sys.Fs.read_text("/sys/class/rtc/rtc0/since_epoch") ?? "").trim()) ?? 0).to_i64()
+        let apart = there - std.time.wall_ns() / 1_000_000_000
+        if there > 0 && (apart > 1 || apart < -1) { let _ = try set_clock(there) }
+        std.time.sleep(std.time.millis(5000))
     }
 }
 

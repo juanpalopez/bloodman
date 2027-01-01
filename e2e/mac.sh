@@ -174,6 +174,10 @@ sandbox() {
   check "the log of both" "deny example.org:80" "$("$B" sandbox log box)"
   check "allow while it runs" "allow example.org:80" "$("$B" sandbox allow box example.org; "$B" exec box wget -T 20 -qO- http://example.org/ >/dev/null 2>&1; "$B" sandbox log box)"
 
+  "$B" exec box date -s @1700000000 >/dev/null; sleep 7
+  local apart=$(($("$B" exec box date +%s) - $(date +%s)))
+  is "its clock is put right, as after the Mac slept" "yes" "$([ "${apart#-}" -le 2 ] && echo yes || echo "$apart seconds apart")"
+
   # What an agent could plant in Git's data to run on the Mac. In the sandbox it goes to a layer of
   # its own, and the lower layer is attacked right through the shared directory.
   "$B" exec box sh -c 'git config core.fsmonitor "touch /tmp/owned"; echo bad > .git/hooks/post-commit; git add b; git commit -qm two' 2>&1
