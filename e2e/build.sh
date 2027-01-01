@@ -334,6 +334,15 @@ check "ADD downloads" "600 other" "$(make -t add <<<"FROM alpine
 ADD --checksum=sha256:$sum http://127.0.0.1:$((P + 2))/f /dl/" 2>&1 >/dev/null; run add sh -c 'stat -c %a /dl/f; cat /dl/f' | xargs)"
 refused "a download with another checksum" "has the digest" <<<"FROM alpine
 ADD --checksum=sha256:${sum/[0-9]/a}  http://127.0.0.1:$((P + 2))/Dockerfile /x"
+web=http://127.0.0.1:$((P + 2))/f
+narrow() { make --no-cache --network "$1" <<<"FROM alpine
+RUN --network=$2 wget -qO - $web && echo; ls /sys/class/net | xargs echo links: " | tail -4; }
+has "a RUN cannot take the network of the machine" "--network host allows" "$(narrow bridge host)"
+has "nor with --network none" "--network host allows" "$(narrow none host)"
+has "nor get a network back" "links: lo" "$(narrow none default)"
+has "with --network host it may" "other" "$(narrow host host)"
+has "ADD downloads nothing with --network none" "has no network" "$(make --network none <<<"FROM alpine
+ADD $web /x")"
 kill $WEB
 
 refused "a step that fails" "exit code 3" <<<$'FROM alpine\nRUN exit 3'
@@ -346,7 +355,18 @@ refused "an option that is not supported" "ssh" <<<$'FROM alpine\nRUN --mount=ty
 ln -s / "$B/root"; ln -s ../../../../etc "$B/up"
 has "a link out of the directory stays inside" "nothing in there" "$(make <<<$'FROM alpine\nCOPY root/etc/shadow /x' | sed 's/is not in/nothing in there/')"
 has "a link up stays inside" "nothing in there" "$(make <<<$'FROM alpine\nCOPY up/shadow /x' | sed 's/is not in/nothing in there/')"
-rm "$B/root" "$B/up"; rm -f /tmp/bloodman-escape
+rm "$B/root" "$B/up"; mkdir "$BOX/linked"; echo "hidden words" >"$BOX/hidden"; ln -s ../hidden "$BOX/linked/Dockerfile"
+out=$("$V" build "$BOX/linked" 2>&1); check "a Dockerfile that is a link is not followed out" "1 0" "$? $(grep -ci hidden <<<"$out")"
+ln -sf ../hidden "$BOX/linked/.dockerignore"; rm "$BOX/linked/Dockerfile"; echo "FROM alpine" >"$BOX/linked/real"; ln -s real "$BOX/linked/Dockerfile"
+check "but one to a file beside it is" 0 "$("$V" build "$BOX/linked" >/dev/null 2>&1; echo $?)"
+refused "a mount below /proc" "belongs to the kernel" <<<$'FROM alpine\nRUN --mount=type=tmpfs,target=/proc/sys/kernel true'
+refused "a mount below /sys" "belongs to the kernel" <<<$'FROM alpine\nRUN --mount=type=cache,target=/a/../sys/fs true'
+refused "a mount that a link leads to /proc" "belongs to the kernel" <<<$'FROM alpine\nRUN ln -s /proc/sys /p\nRUN --mount=type=tmpfs,target=/p/kernel true'
+refused "a mount that a link leads to /sys" "belongs to the kernel" <<<$'FROM alpine\nRUN ln -s /sys /p\nRUN --mount=type=bind,target=/p/kernel,source=src true'
+make -t lnk <<<$'FROM alpine\nRUN ln -s /proc /p' >/dev/null
+has "nor a volume of run" "belongs to the kernel" "$(run -v "$B:/p/sys" lnk true)"
+check "a volume in /sys that is meant" ok "$(run -v /sys/fs/cgroup:/sys/fs/cgroup:ro alpine echo ok)"
+rm -f /tmp/bloodman-escape
 make -t esc <<<$'FROM alpine\nRUN ln -s /tmp /t && ln -s ../../../../../../tmp /u && ln -s /proc/1/root/tmp /v\nCOPY f /t/bloodman-escape\nCOPY f /u/bloodman-escape2\nWORKDIR /t/made' >/dev/null
 check "links in an image lead nowhere else" $'no\nother\nother' "$([ -e /tmp/bloodman-escape ] || [ -e /tmp/bloodman-escape2 ] || [ -e /tmp/made ] || echo no; run esc cat /tmp/bloodman-escape /tmp/bloodman-escape2)"
 check "a RUN has the limits of a container" "$(run alpine grep -E 'Cap|Seccomp:|NoNew' /proc/self/status)" "$(make -t lim <<<$'FROM alpine\nRUN grep -E "Cap|Seccomp:|NoNew" /proc/self/status >/s' >/dev/null; run lim cat /s)"

@@ -50,12 +50,22 @@ test "the rules of .dockerignore" {
     for path in ["sub/a.log", "x.log", "docs", "docs/keep.md", "a/tmp"] { assert !is_ignored(r, path) }
 }
 
+test "a RUN only narrows the network" {
+    assert step_network("bridge", "")? == "bridge"
+    assert step_network("bridge", "none")? == "none"
+    assert step_network("none", "default")? == "none"
+    assert step_network("none", "bridge")? == "none"
+    assert step_network("host", "bridge")? == "bridge"
+    assert step_network("host", "host")? == "host"
+    for given in ["none", "bridge"] { assert (try step_network(given, "host")).is_err() }
+}
+
 test "options of mounts, secrets, ports and times" {
     let m = parse_mount("type=cache,target=x/../y,mode=0700,sharing=locked", "/w")?
     assert m.kind == "cache" && m.alone && m.mode == .Some(0o700)
     assert !m.target.contains("..")
     assert parse_mount("type=secret,id=k", "/")?.target == "/run/secrets/k"
-    for bad in ["type=ssh", "type=cache", "type=tmpfs,target=/", "type=bind,target=/a:b", "target=/x,why=1"] { assert (try parse_mount(bad, "/")).is_err() }
+    for bad in ["type=ssh", "type=cache", "type=tmpfs,target=/", "type=bind,target=/a:b", "target=/x,why=1", "type=tmpfs,target=/proc/sys", "type=cache,target=/x/../sys"] { assert (try parse_mount(bad, "/")).is_err() }
     assert parse_secret("id=a,src=/f")?.file == "/f"
     assert parse_secret("id=a")?.env == "a"
     assert (try parse_secret("src=/f")).is_err()

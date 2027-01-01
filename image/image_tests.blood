@@ -63,6 +63,8 @@ test "a password goes only to a safe address" {
     assert safe_realm("https://r.test", "https://auth.test/t")
     assert !safe_realm("https://r.test", "http://auth.test/t")
     assert safe_realm("http://localhost:5", "http://localhost:6/t")
+    assert safe_realm("http://localhost:5", "http://127.0.0.1")
+    for far in ["http://auth.test/t", "http://localhost.test/t", "http://localhost:6@auth.test/t", "http://localhost?@auth.test/", "http://127.0.0.1:80\\.test/"] { assert !safe_realm("http://localhost:5", far) }
 }
 
 test "the registry a person means" {

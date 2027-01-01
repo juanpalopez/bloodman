@@ -49,7 +49,7 @@ priv fn Registry.refused(r: Registry, what: str, code: str) -> Trouble needs { S
     if code == "401" || code == "403" { return trouble("${r.name.full}: $host does not let you push there; see bloodman login $host") }
     let said = std.text.from_utf8_lossy(std.sys.Fs.read("${r.box}/answer") ?? []).replace("\n", " ")
     let end = said.floor_char_boundary(std.num.min<u64>(said.len(), 300))
-    trouble("${r.name.full}: the registry answered $what with status $code ${said[..end].trim()}")
+    trouble("${r.name.full}: the registry answered $what with status $code ${one_line(said[..end].trim())}")
 }
 
 /// The address the registry gave for an upload, written out.
@@ -59,7 +59,7 @@ pub fn upload_address(base: str, location: str) -> str fails { Trouble } {
     // A registry behind a proxy may not know that it is reached by https.
     let plain = base.replace("https://", "http://")
     if base.starts_with("https://") && location.starts_with("$plain/") { return "$base${location[plain.len()..]}" }
-    if !location.starts_with("https://") && !location.starts_with("$base/") { fail trouble("the registry wants the layer sent to $location, which is not safe") }
+    if !location.starts_with("https://") && !location.starts_with("$base/") { fail trouble("the registry wants the layer sent to ${one_line(location)}, which is not safe") }
     location.clone()
 }
 

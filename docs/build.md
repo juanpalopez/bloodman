@@ -77,9 +77,13 @@ Logins that `docker login` saved in `~/.docker/config.json` work too, for the us
 
 ## What a build may do
 
-Each `RUN` is a container with the same limits as `bloodman run` gives it. It sees the image so far, and not your machine's files. `COPY` and `ADD` read only the directory you name, and links that lead out of it are not followed out.
+Each `RUN` is a container with the same limits as `bloodman run` gives it. It sees the image so far, and not your machine's files. `COPY` and `ADD` read only the directory you name, and links that lead out of it are not followed out. The same holds for the `Dockerfile` in it; one that you name with `--file` can be anywhere.
 
-A `RUN` can reach the network, as in Docker. `--network none` turns that off. [Security and limits](security.md) applies to builds as well: don't build Dockerfiles you don't trust on a machine that matters.
+A `RUN` can reach the network, as in Docker. `--network none` turns that off. A Dockerfile can only ask for less: `RUN --network=none` always works, and `RUN --network=host` only when you build with `--network host`.
+
+`ADD` of a web address is fetched by Bloodman itself, so from your machine's network, as Docker does. It can reach what your machine can reach, such as a server on `localhost`. With `--network none` it is refused.
+
+[Security and limits](security.md) applies to builds as well: don't build Dockerfiles you don't trust on a machine that matters.
 
 ## What is supported
 

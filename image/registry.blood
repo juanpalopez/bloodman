@@ -116,7 +116,7 @@ pub struct Registry {
 /// Starts to talk about the image `name`. `rights` is `pull`, or `pull,push`.
 pub fn open_registry(data: str, name: ImageName, box: str, rights: str) -> Registry {
     let h = name.host
-    let local = h == "localhost" || h.starts_with("localhost:") || h == "127.0.0.1" || h.starts_with("127.0.0.1:")
+    let local = is_local(h)
     Registry { base: "${if local { "http" } else { "https" }}://$h", name: name.clone(), data: data.clone(), scopes: ["repository:${name.repo}:$rights"], box: box.clone() }
 }
 
@@ -146,8 +146,23 @@ pub fn challenge_part(header: str, key: str) -> str {
     rest[..rest.find("\"") ?? rest.len()].clone()
 }
 
-/// Whether a login may be sent to `realm`. Only a registry on this machine may ask for it without encryption.
-pub fn safe_realm(base: str, realm: str) -> bool { realm.starts_with("https://") || (base.starts_with("http://") && realm.starts_with("http://")) }
+/// Whether a login may be sent to `realm`. Only a registry on this machine may ask for it
+/// without encryption, and only for a place on this machine.
+pub fn safe_realm(base: str, realm: str) -> bool {
+    if realm.starts_with("https://") { return true }
+    if !base.starts_with("http://") || !realm.starts_with("http://") { return false }
+    let rest = realm[7..]
+    is_local(rest[..rest.find("/") ?? rest.len()])
+}
+
+/// Whether `host`, with or without a port, is this machine.
+priv fn is_local(host: str) -> bool {
+    for name in ["localhost", "127.0.0.1"] {
+        if host == name { return true }
+        if host.starts_with("$name:") { return (std.num.parse_u64(host[name.len() + 1..]) ?? 0) > 0 }
+    }
+    false
+}
 
 /// Gets a token the way the registry's refusal says to.
 pub fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {

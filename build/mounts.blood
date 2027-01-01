@@ -80,6 +80,7 @@ pub fn parse_mount(text: str, cwd: str) -> RunMount fails { Trouble } {
     if m.target != "" {
         m.target = "/${std.text.join(path_parts(if m.target.starts_with("/") { m.target.clone() } else { "$cwd/${m.target}" }), "/")}"
         if m.target == "/" || m.target.contains(":") { fail trouble("--mount: \"${m.target}\" cannot be a target") }
+        for top in ["/proc", "/sys"] { if m.target == top || m.target.starts_with("$top/") { fail trouble("--mount: \"${m.target}\" cannot be a target, because $top belongs to the kernel") } }
     }
     m
 }

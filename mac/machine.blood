@@ -246,6 +246,9 @@ pub fn last_words(log: str) -> str needs { System } {
     if last == "" { "see $log" } else { last }
 }
 
+/// The commands that may talk to a registry.
+priv const REGISTRY_COMMANDS: str = "pull push build run create make-disk"
+
 /// Runs this program's Linux half in the machine, as if it had been started here.
 pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bool, more: Vec<str> = []) -> i32 needs { System } fails { Trouble } {
     need_machine(e)?
@@ -253,8 +256,8 @@ pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bo
     if tty { env.push("TERM=${std.sys.Env.var("TERM") ?? "xterm-256color"}") }
     // Logins to registries, where this Mac's Docker keeps them in a file.
     env.push("DOCKER_CONFIG=${std.sys.Env.var("DOCKER_CONFIG") ?? "${std.sys.Env.var("HOME") ?? ""}/.docker"}")
-    // And those of bloodman login. They go along with each command, and the machine does not keep them.
-    let logins = logins_text(e.data)
+    // And those of bloodman login. They go along with the commands that talk to a registry, and the machine does not keep them.
+    let logins = if REGISTRY_COMMANDS.split(" ").contains(args[0]) { logins_text(e.data) } else { "" }
     if logins != "" { env.push("$LOGINS=$logins") }
     for m in more { env.push(m.clone()) }
     for p in proxy_settings() { env.push(p.clone()) }

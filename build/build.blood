@@ -82,12 +82,24 @@ pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble
         make_dirs(place)?
     } else {
         place = std.sys.Fs.resolve(place) catch { std.sys.IoError { kind, .. } => fail trouble("open the directory $place: $kind") }
-        if file == "" { file = "$place/Dockerfile"; if !(std.sys.Fs.exists(file) ?? false) && (std.sys.Fs.exists("$place/Containerfile") ?? false) { file = "$place/Containerfile" } }
-        text = read_input(file)?
-        rules = std.sys.Fs.read_text("$file.dockerignore") ?? (std.sys.Fs.read_text("$place/.dockerignore") ?? "")
     }
     let root = open_fd("$place/.", O_RDONLY)?
     defer close_fd(root)
+    if w.rest[0] != "-" {
+        // A file that the command line does not name may be a link that somebody else made.
+        let own_rules: Option<str> = .None
+        if file == "" {
+            let name = "Dockerfile"
+            let found = read_within(root, name)?
+            if found is .None { name = "Containerfile"; found = read_within(root, name)? }
+            text = found ?? fail trouble("there is no Dockerfile in $place; name one with --file")
+            own_rules = read_within(root, "$name.dockerignore")?
+        } else {
+            text = read_input(file)?
+            own_rules = (try std.sys.Fs.read_text("$file.dockerignore")).ok()
+        }
+        rules = own_rules ?? (read_within(root, ".dockerignore")? ?? "")
+    }
 
     let d = parse_dockerfile(text)?
     let facts: Map<str, str> = Map.new()
@@ -131,6 +143,27 @@ pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble
 }
 
 priv fn check_network(word: str) fails { Trouble } { if word != "bridge" && word != "none" && word != "host" { fail trouble("the network of a build is default, none or host") } }
+
+/// The text of a file in the directory of a build, or none when there is none. A link is not followed out.
+priv fn read_within(root: i32, name: str) -> Option<str> needs { System } fails { Trouble } {
+    let fd = open_inside(root, name, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { code } => {
+        if code == std.os.ENOENT { return .None }
+        fail trouble("open $name in the directory of the build: ${why(code)}")
+    } }
+    defer close_fd(fd)
+    let facts = facts_at(fd, "") catch { std.os.Errno { code } => fail trouble("read $name: ${why(code)}") }
+    if facts.kind() != '0' { fail trouble("$name is not a file") }
+    .Some(std.sys.Fs.read_text("/proc/self/fd/$fd") catch { _ => fail trouble("cannot read $name as text") })
+}
+
+/// The network of one `RUN`. A Dockerfile can take away from what the command line gave, and never add to it.
+pub fn step_network(given: str, asked: str) -> str fails { Trouble } {
+    if asked == "" || asked == "default" { return given.clone() }
+    check_network(asked)?
+    if asked == "host" && given != "host" { fail trouble("the Dockerfile asks for the network of this machine; only bloodman build --network host allows that") }
+    if given == "none" { return "none" }
+    asked.clone()
+}
 
 priv fn Builder.say(b: Builder, text: str) needs { System } { if !b.quiet { std.sys.Stdio.eprintln(text) } }
 
@@ -491,6 +524,8 @@ priv fn copy_step(mut b: Builder, mut m: Made, s: Step, vars: Map<str, str>, sta
         }
         if add && (src.starts_with("http://") || src.starts_with("https://")) {
             if src.ends_with(".git") { fail trouble("ADD of a Git repository is not supported; clone it in a RUN, or before the build") }
+            // This program fetches it, with the network of this machine.
+            if b.network == "none" { fail trouble("ADD $src: this build has no network (--network none)") }
             make_dirs(dir)?
             let name = last_part(src.split("?")[0].split("#")[0].clone())
             if name == "" || name == "." || name == ".." || name.contains("\0") { if into { fail trouble("$src names no file, so the destination has to") }; name = "download" }
@@ -647,8 +682,7 @@ priv fn run_words(m: Made, s: Step) -> (Vec<str>, Option<str>) {
 
 priv fn run_step(mut b: Builder, mut m: Made, s: Step, vars: Map<str, str>, stage: u64) needs { System } fails { Trouble } {
     s.only_flags("mount network")?
-    let network = if s.flag("network") == "" || s.flag("network") == "default" { b.network.clone() } else { s.flag("network") }
-    check_network(network)?
+    let network = step_network(b.network, s.flag("network"))?
     let (argv, script) = run_words(m, s)
     if argv.is_empty() { fail trouble("the list is empty") }
     let parts: Vec<str> = ["run", network.clone(), m.config.config.user.clone(), m.cwd(), script.clone() ?? ""]

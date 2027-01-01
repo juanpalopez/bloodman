@@ -73,6 +73,7 @@ pub extern service Linux {
     priv fn s_listxattr(nr: i64, ...path: std.ffi.CStr, @ptr mut names: [u8], size: u64) -> i64 fails { std.os.Errno } = "syscall";
     priv fn s_getxattr(nr: i64, ...path: std.ffi.CStr, name: std.ffi.CStr, @ptr mut value: [u8], size: u64) -> i64 fails { std.os.Errno } = "syscall";
     priv fn s_statx(nr: i64, ...at: i64, path: std.ffi.CStr, flags: i64, mask: i64, @ptr mut into: [u8]) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_fstatfs(nr: i64, ...fd: i64, @ptr mut into: [u8]) -> i64 fails { std.os.Errno } = "syscall";
     priv fn c_symlink(target: std.ffi.CStr, path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "symlink";
     priv fn c_getcwd(@ptr mut buf: [u8], size: u64) -> u64 = "getcwd";
 
@@ -347,6 +348,13 @@ pub fn facts_at(at: i32, path: str) -> Facts needs { System } fails { std.os.Err
         size: std.bytes.load_u64_le(b, 40), mtime: std.bytes.load_u64_le(b, 112).to_i64(), links: std.bytes.load_u32_le(b, 16),
         inode: std.bytes.load_u64_le(b, 32), major: std.bytes.load_u32_le(b, 128).to_u64(), minor: std.bytes.load_u32_le(b, 132).to_u64(),
     }
+}
+
+/// The number that tells the type of the file system on which `fd` is.
+pub fn file_system_of(fd: i32) -> u64 needs { System } fails { Trouble } {
+    let b = [0u8; 256]
+    let _ = told("ask for the type of a file system", try Linux.s_fstatfs(if is_arm() { 44 } else { 138 }, fd.to_i64(), mut b))?
+    std.bytes.load_u64_le(b, 0)
 }
 
 /// The extended attributes of `path`, by name. None where the file system has none.
