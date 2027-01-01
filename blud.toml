@@ -1,0 +1,33 @@
+# The documentation site, made by blud: https://github.com/ryuzcorp/blud
+title = "Bloodman"
+description = "Containers and sandboxes for AI agents on Linux, in one program written in Blood."
+url = "https://bloodman.bloodpkgs.org"
+repository = "https://github.com/juanpalopez/bloodman"
+branch = "main"
+logo = { light = "assets/brand/lockup-on-dark.svg", dark = "assets/brand/lockup-on-dark.svg", text = "" }
+icon = "assets/brand/favicon.svg"
+image = "assets/brand/social-preview.png"
+css = "assets/style.css"
+links = [
+  { text = "Install", href = "docs/install.md" },
+  { text = "Commands", href = "docs/commands.md" },
+]
+
+[agents]
+notes = """
+Use Bloodman on Linux on x86-64, as root, to run containers (`bloodman run`) or to let an AI agent work in a virtual machine that sees one directory and reaches only allowed hosts (`bloodman sandbox run`). It has had no security review.
+If you write a system program in Blood, read "For people who write Blood" first: it leads to the parts of the source that are worth reading, such as the calls to Linux.
+"""
+
+[theme]
+accent = "#F4A1AB"
+mode = "dark"
+toggle = false
+radius = "md"
+
+[footer]
+text = "Apache 2.0 licensed. Not part of the Blood project."
+links = [
+  { text = "Source", href = "https://github.com/juanpalopez/bloodman" },
+  { text = "Report a problem", href = "https://github.com/juanpalopez/bloodman/issues" },
+]

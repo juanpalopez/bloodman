@@ -1,3 +1,10 @@
+---
+title: OCI runtime
+description: "Start a container from a bundle, with runc's command line."
+order: 60
+group: Use Bloodman
+---
+
 # OCI runtime
 
 `bloodman oci` starts a container from a bundle, which is a directory with a root file system and a `config.json`. This is the layer under `bloodman run`. You need it to build your own tools, or to look closely at one container.

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 164" width="640" height="164" role="img" aria-label="Checks that gave the same answer as runc: 45 of 45 under Docker, 41 of 41 under Podman, 36 of 36 under containerd" font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<rect width="640" height="164" rx="14" fill="#18171c"/>
+<rect x="24.0" y="24" width="188.0" height="116" rx="10" fill="#100f14" stroke="#36353a"/>
+<text x="42.0" y="54" font-size="18" fill="#a1a1a3" font-weight="400" text-anchor="start">Under Docker</text>
+<text x="42.0" y="98" font-size="38" font-weight="700" fill="#f8f8f8">45<tspan dx="8" font-size="18" font-weight="400" fill="#a1a1a3">of 45</tspan></text>
+<rect x="42.0" y="116" width="152.0" height="6" rx="3" fill="#36353a"/><rect x="42.0" y="116" width="152.0" height="6" rx="3" fill="#d71c2a"/>
+<rect x="226.0" y="24" width="188.0" height="116" rx="10" fill="#100f14" stroke="#36353a"/>
+<text x="244.0" y="54" font-size="18" fill="#a1a1a3" font-weight="400" text-anchor="start">Under Podman</text>
+<text x="244.0" y="98" font-size="38" font-weight="700" fill="#f8f8f8">41<tspan dx="8" font-size="18" font-weight="400" fill="#a1a1a3">of 41</tspan></text>
+<rect x="244.0" y="116" width="152.0" height="6" rx="3" fill="#36353a"/><rect x="244.0" y="116" width="152.0" height="6" rx="3" fill="#d71c2a"/>
+<rect x="428.0" y="24" width="188.0" height="116" rx="10" fill="#100f14" stroke="#36353a"/>
+<text x="446.0" y="54" font-size="18" fill="#a1a1a3" font-weight="400" text-anchor="start">Under containerd</text>
+<text x="446.0" y="98" font-size="38" font-weight="700" fill="#f8f8f8">36<tspan dx="8" font-size="18" font-weight="400" fill="#a1a1a3">of 36</tspan></text>
+<rect x="446.0" y="116" width="152.0" height="6" rx="3" fill="#36353a"/><rect x="446.0" y="116" width="152.0" height="6" rx="3" fill="#d71c2a"/>
+</svg>

@@ -1,3 +1,10 @@
+---
+title: Security and limits
+description: "What is meant to hold, and what is missing or untested."
+order: 100
+group: Know it
+---
+
 # Security and limits
 
 > [!WARNING]

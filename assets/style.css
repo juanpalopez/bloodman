@@ -1,0 +1,10 @@
+/* The look of the documentation site, on top of blud's own. docs/build.sh puts the fonts beside it. */
+@font-face{font-family:Inter;src:url(../fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(../fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root,:root[data-theme="dark"]{--font-sans:Inter,system-ui,-apple-system,sans-serif;--font-mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  --background:#100F14;--foreground:#F8F8F8;--card:#18171C;--card-foreground:#F8F8F8;--popover:#18171C;--popover-foreground:#F8F8F8;
+  --muted:#252429;--muted-foreground:#A1A1A3;--accent:#252429;--accent-foreground:#F8F8F8;--border:#36353A;--ring:#D71C2A;--link:#F4A1AB}
+/* The header already has the logo that opens the README on GitHub. */
+main p:has(> img[src*="readme-banner"]),main img[src*="readme-banner"]{display:none}
+main img{border-radius:14px}
+.top .brand img{height:26px;width:auto}

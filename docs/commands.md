@@ -1,3 +1,10 @@
+---
+title: Commands
+description: "Every command and option."
+order: 70
+group: Use Bloodman
+---
+
 # Commands
 
 Every command and option of version 0.1.0. `NAME` is a container's name, its ID, or the start of its ID.
