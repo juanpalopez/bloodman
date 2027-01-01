@@ -250,7 +250,7 @@ priv fn is_current(e: Engine) -> bool needs { System } { (std.sys.Fs.read_text("
 
 /// Whether something in the machine would end with it: a container, a command or a shell. Also when it does not say.
 priv fn is_busy(e: Engine) -> bool needs { System } {
-    let look = "pgrep -f '^(/usr/local/bin/bloodman|/bin/sh -l)' > /dev/null; [ \$? = 1 ]"
+    let look = "pgrep -f '^(/usr/local/bin/bloodman|/bin/sh -l)' > /dev/null; [ $$? = 1 ]"
     ((try run_at(e, machine_place(e), Request { args: ["/bin/sh", "-c", look], env: ["PATH=/usr/sbin:/usr/bin:/sbin:/bin"], cwd: "/" }, false)).ok() ?? 1) != 0
 }
 
