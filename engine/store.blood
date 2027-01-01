@@ -25,6 +25,17 @@ pub struct Wishes {
     pub tty: bool = false
     pub interactive: bool = false
     pub remove: bool = false
+    pub privileged: bool = false
+    /// Directories that live in memory, as `/path` or `/path:options`.
+    pub tmpfs: Vec<str> = []
+    /// As `NAME:ADDRESS`, for the container's /etc/hosts.
+    pub hosts: Vec<str> = []
+    pub dns: Vec<str> = []
+    /// As `NAME=SOFT[:HARD]`.
+    pub ulimits: Vec<str> = []
+    /// As `/dev/here[:/dev/there[:rwm]]`.
+    pub devices: Vec<str> = []
+    pub labels: Vec<str> = []
     /// Runs the command below a small first process that passes on signals and buries the dead.
     pub init: bool = false
     /// Set for a sandbox, which is a container around a virtual machine.
@@ -107,8 +118,8 @@ pub fn runs_now(e: Engine, c: Container) -> bool needs { System } {
 pub fn new_id() -> str needs { System } fails { Trouble } {
     let fd = open_fd("/dev/urandom", O_RDONLY)?
     defer close_fd(fd)
-    let b = [0u8; 16]
-    if read_fd(fd, mut b) != 16 { fail trouble("/dev/urandom gave too little") }
+    let b = [0u8; 32]
+    if read_fd(fd, mut b) != 32 { fail trouble("/dev/urandom gave too little") }
     std.enc.hex_str(b)
 }
 

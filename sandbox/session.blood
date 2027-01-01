@@ -53,6 +53,20 @@ pub fn Frames.next(mut f: Frames) -> Option<(u8, Vec<u8>)> {
     .Some((letter, body))
 }
 
+/// Connects by a short name from where the socket is, because its path may have only 108 characters.
+priv fn connect_in(dir: str, name: str) -> i32 needs { System } fails { Trouble } {
+    let back = where_now()
+    chdir(dir)?
+    defer { chdir(if back == "" { "/" } else { back.clone() }) ?? () }
+    connect_to(name)?
+}
+
+/// Where `part` starts in `all`, which has it.
+priv fn at_bytes(all: Vec<u8>, part: [u8]) -> u64 {
+    for i in 0..all.len() - part.len() + 1 { if all[i..i + part.len()] == part { return i } }
+    0
+}
+
 /// A line into the sandbox that no other command uses, and the lock that says so.
 priv fn open_line(e: Engine, c: Container) -> (i32, i32) needs { System } fails { Trouble } {
     let dir = "${box_of(e, c.id)}/run"
@@ -63,7 +77,7 @@ priv fn open_line(e: Engine, c: Container) -> (i32, i32) needs { System } fails 
             let mark = [0u8; 1]
             // Someone was cut off in the middle. The other end needs a moment to notice.
             if read_fd(lock, mut mark) > 0 { std.time.sleep(std.time.millis(400)) }
-            if (try connect_to("$dir/line$i")).ok() is .Some(fd) {
+            if (try connect_in(dir, "line$i")).ok() is .Some(fd) {
                 cut_file(lock)
                 let _ = write_fd(lock, b"x")
                 return (fd, lock)
@@ -103,7 +117,7 @@ pub fn run_inside(e: Engine, c: Container, r: Request, input: bool) -> i32 needs
             let at = (try std.text.from_utf8_lossy(f.buf).find(nonce)).ok()
             if at == .None { continue }
             // From here on everything belongs to this command.
-            for i in 0..f.buf.len() - 31 { if f.buf[i..i + 32] == std.bytes.of_str(nonce) { f.at = i + 32; break } }
+            f.at = at_bytes(f.buf, std.bytes.of_str(nonce)) + nonce.len()
             begun = true
         }
         while f.next() is .Some((letter, body)) {

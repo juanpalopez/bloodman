@@ -81,7 +81,7 @@ priv fn plan_option(mut p: MountPlan, o: str) -> bool {
 
 /// Opens the place `path` in the root `root`, making what is missing: a directory, or an empty file
 /// when `file`. Links in the image are followed, but never out of the root.
-priv fn open_place(root: i32, path: str, file: bool) -> i32 needs { System } fails { Trouble } {
+pub fn open_place(root: i32, path: str, file: bool) -> i32 needs { System } fails { Trouble } {
     let first = try open_inside(root, path, O_PATH)
     if first is .Ok(fd) { return fd }
     let words: Vec<str> = []

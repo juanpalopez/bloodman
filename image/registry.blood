@@ -290,6 +290,12 @@ pub fn all_images(data: str) -> Vec<Image> needs { System } {
 pub fn remove_image(data: str, name: ImageName, used: Vec<str>) needs { System } fails { Trouble } {
     let .Some(gone) = find_image(data, name) else { fail trouble("there is no image ${name.full}") }
     std.sys.Fs.remove(image_file(data, name.full)) catch { std.sys.IoError { kind, .. } => fail trouble("remove ${name.full}: $kind") }
+    // What was downloaded by its digest goes with the last tag of the same image.
+    let repo = name.full[..name.full.len() - name.reference.len() - 1].clone()
+    let others = [i.name.clone() for i in all_images(data) if i.id == gone.id && i.name.starts_with("$repo:")]
+    if others.is_empty() {
+        for i in all_images(data) { if i.id == gone.id && i.name.starts_with("$repo@") { std.sys.Fs.remove(image_file(data, i.name)) ?? () } }
+    }
     let keep = used.clone()
     for i in all_images(data) { for l in i.layers { keep.push(l.clone()) } }
     for l in gone.layers { if !keep.contains(l) { std.sys.Fs.remove_tree(layer_dir(data, l)) ?? () } }

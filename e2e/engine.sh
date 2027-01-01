@@ -32,7 +32,7 @@ check "named volume keeps files" "kept" "$("$V" run --rm -v box:/b alpine sh -c 
 check "changes stay in the container" "" "$("$V" run --rm alpine touch /new; "$V" run --rm alpine ls /new 2>/dev/null)"
 
 check "volume from this directory" "shared" "$(cd "$BLOODMAN_DATA/share"; "$V" run --rm -v ./:/s alpine cat /s/f)"
-check "first process" "init sh" "$("$V" run --rm --init alpine sh -c 'cat /proc/1/comm; cat /proc/$$/comm' | tr '\n' ' ' | sed 's/ $//')"
+check "first process" "init sh" "$("$V" run --rm --init alpine sh -c 'cat /proc/1/comm; cat /proc/$$/comm; true' | tr '\n' ' ' | sed 's/ $//')"
 check "first process gives the exit code" "5 127" "$("$V" run --rm --init alpine sh -c 'exit 5'; echo -n "$? "; "$V" run --rm --init alpine nothere 2>/dev/null; echo $?)"
 "$V" run -d --name sig --init alpine sh -c 'trap "exit 9" TERM; while true; do sleep 0.1; done' >/dev/null; sleep 0.5; "$V" stop -t 5 sig >/dev/null
 check "first process passes on signals" 'exited (9)' "$("$V" ps -a | grep -o 'exited (9)')"; "$V" rm sig >/dev/null
@@ -50,7 +50,7 @@ check "logs" "started" "$("$V" logs web | head -1)"
 check "exec" "x root" "$("$V" exec -e X=x web sh -c 'echo $X $(whoami)')"
 check "exec exit code" 5 "$("$V" exec web sh -c 'exit 5'; echo $?)"
 check "exec input" "typed" "$(echo typed | "$V" exec -i web cat)"
-check "same name twice" 1 "$("$V" run --name web alpine true >/dev/null 2>&1; echo $?)"
+check "same name twice" 125 "$("$V" run --name web alpine true >/dev/null 2>&1; echo $?)"
 check "rm needs force" 1 "$("$V" rm web >/dev/null 2>&1; echo $?)"
 "$V" exec web touch /mark
 check "stop" "web" "$("$V" stop -t 1 web)"

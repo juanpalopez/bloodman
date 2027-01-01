@@ -18,10 +18,13 @@ priv const HELP: str = """
           -w DIR, -u USER[:GROUP], --entrypoint PROGRAM, --hostname NAME
           --network bridge|none|host, --memory 512m, --cpus 1.5, --pids-limit N
           --cap-add C, --cap-drop C, --read-only, --security-opt no-new-privileges
-      create (the same, without starting it), start NAME ...
-      ps [-a] [-q], logs [-f] NAME, inspect NAME
+          --env-file FILE, --tmpfs DIR, --add-host NAME:IP, --dns IP, --ulimit nofile=N:M
+          --device /dev/X, --privileged, --init, --label K=V
+      create (the same, without starting it), start [-a] NAME ...
+      ps [-a] [-q], logs [-f] NAME, inspect NAME, top NAME, wait NAME ...
       exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME COMMAND ...
       stop [-t SECONDS] NAME ..., kill [-s SIGNAL] NAME ..., rm [-f] NAME ...
+      restart [-t SECONDS] NAME ...
       pause NAME ..., unpause NAME ...
 
     Sandboxes for AI agents, each in a virtual machine of its own:
@@ -187,21 +190,38 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "pull" => { pull_command(e, more)?; 0 }
         "images" => { images_command(e, more)?; 0 }
         "rmi" => { remove_image_command(e, more)?; 0 }
-        "run" => { run_sealed(all_args(args))?; run_command(e, more, false)? }
-        "create" => run_command(e, more, true)?,
-        "start" => { run_sealed(all_args(args))?; start_command(e, more)?; 0 }
+        "run" => { run_sealed(all_args(args))?; told_as_shell(try run_command(e, more, false)) }
+        "create" => told_as_shell(try run_command(e, more, true)),
+        "start" => { run_sealed(all_args(args))?; start_command(e, more)? }
+        "restart" => { run_sealed(all_args(args))?; restart_command(e, more)?; 0 }
+        "wait" => { wait_command(e, more)?; 0 }
+        "top" => {
+            let w = split_words(more, "", "", "", 1)?
+            processes(e.setup, [find_container(e, w.id()?)?.id])?
+        }
         "ps" => { ps_command(e, more)?; 0 }
         "logs" => { logs_command(e, more)?; 0 }
-        "exec" => { run_sealed(all_args(args))?; exec_by_name(e, more)? }
+        "exec" => {
+            run_sealed(all_args(args))?
+            exec_by_name(e, more) catch { Trouble { what } => {
+                std.sys.Stdio.eprintln("bloodman: $what")
+                if failure_code(what) == 125 { 1 } else { failure_code(what) }
+            } }
+        }
         "stop" => { stop_command(e, more)?; 0 }
         "kill" => { kill_command(e, more)?; 0 }
         "rm" => { remove_command(e, more)?; 0 }
         "inspect" => { inspect_command(e, more)?; 0 }
         "sandbox" => { run_sealed(all_args(args))?; sandbox_command(e, more)? }
-        "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)? }; 0 }
-        "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)? }; 0 }
+        "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)?; out("$word\n") }; 0 }
+        "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)?; out("$word\n") }; 0 }
         _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman --help"),
     }
+}
+
+/// Says what went wrong, and answers the code for a container that could not start.
+priv fn told_as_shell(done: Result<i32, Trouble>) -> i32 needs { System } {
+    match done { .Ok(n) => n, .Err(e) => { std.sys.Stdio.eprintln("bloodman: ${e.what}"); failure_code(e.what) } }
 }
 
 /// `bloodman oci ...`, or any command when the program is called bloodman-runc: the command line of runc,

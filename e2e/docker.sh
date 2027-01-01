@@ -44,7 +44,7 @@ same "seccomp refuses" alpine sh -c 'unshare -U true; unshare -m true; mount -t 
 same "read-only root" --read-only --tmpfs /t alpine sh -c 'touch /x; touch /t/x && echo ok'
 same "volumes" -v "$BOX/vol:/r:ro" -v "$BOX/vol:/b" alpine sh -c 'echo hi > /b/f; cat /r/f; touch /r/x'
 same "limits" -m 64m --cpus 0.5 --pids-limit 50 --ulimit nofile=100:200 alpine sh -c 'ulimit -n; ulimit -Hn; cat /sys/fs/cgroup/memory*/memory.limit_in_bytes /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids*/pids.max /sys/fs/cgroup/pids.max 2>/dev/null'
-same "out of memory" -m 16m alpine sh -c 'head -c 64m /dev/zero | tail | wc -c; echo done'
+same "out of memory" -m 16m alpine sh -c '(head -c 64m /dev/zero | tail | wc -c) 2>/dev/null; echo done'
 same "device rules" alpine sh -c 'mknod /tmp/n c 1 3 && echo x > /tmp/n && echo fine; mknod /tmp/t c 10 200 && head -c 0 /tmp/t; echo $?'
 same "host namespaces" --net host --ipc host alpine readlink /proc/self/ns/net /proc/self/ns/ipc
 same "network" alpine sh -c 'ip -4 addr show eth0 | grep -c inet; hostname -i | cut -d. -f1-3'

@@ -139,10 +139,11 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
     for v in w.env { add_env(mut env, v) }
     let cwd = if w.cwd != "" { w.cwd.clone() } else if c.defaults.cwd != "" { c.defaults.cwd.clone() } else { "/" }
     if !cwd.starts_with("/") { fail trouble("the working directory \"$cwd\" is not an absolute path") }
-    let caps = choose_caps(w.cap_add, w.cap_drop)?
+    let caps = choose_caps(if w.privileged { ["ALL"] } else { w.cap_add.clone() }, w.cap_drop)?
+    if w.privileged || w.cap_add.contains("ALL") { caps = held_caps(caps) }
     let plain = user.uid != 0
     let process = Process {
-        terminal: w.tty, args, env, cwd, user, no_new_privileges: w.no_new_privileges,
+        terminal: w.tty, args, env, cwd, user, no_new_privileges: w.no_new_privileges, rlimits: [parse_ulimit(l)? for l in w.ulimits],
         // Another user than root starts without them, and gets them back only from a setuid program.
         capabilities: .Some(Caps { bounding: caps.clone(), effective: if plain { [] } else { caps.clone() }, permitted: if plain { [] } else { caps.clone() } }),
     }
@@ -150,8 +151,10 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
     let box = box_of(e, c.id)
     let mounts = usual_mounts()
     if w.init {
-        let own = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("find this program: $kind") }
-        mounts.push(bound(own, INIT, true))
+        let own = std.sys.Fs.read("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("read this program: $kind") }
+        std.sys.Fs.write_atomic("$box/init", own) catch { std.sys.IoError { kind, .. } => fail trouble("copy this program: $kind") }
+        chmod("$box/init", 0o755)?
+        mounts.push(bound("$box/init", INIT, true))
     }
     for f in ["resolv.conf", "hosts", "hostname"] { mounts.push(bound("$box/$f", "/etc/$f", false)) }
     for v in w.volumes {
@@ -162,21 +165,104 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
         mounts.push(bound(source, vol.target, vol.read_only))
     }
 
+    for t in w.tmpfs {
+        let at = t.split(":")[0].clone()
+        let words = if at.len() < t.len() { t[at.len() + 1..].clone() } else { "" }
+        let more: Vec<str> = [o.clone() for o in words.split(",") if o != ""]
+        mounts.push(Mount { destination: at, kind: "tmpfs", source: "tmpfs", options: joined(["nosuid", "nodev", "noexec"], more) })
+    }
+    let rules: Vec<DeviceRule> = [DeviceRule { allow: w.privileged, access: "rwm" }]
+    let devices: Vec<Device> = if w.privileged { every_device() } else { [] }
+    for d in w.devices {
+        let (device, access) = named_device(d)?
+        rules.push(DeviceRule { allow: true, kind: device.kind.clone(), major: .Some(device.major), minor: .Some(device.minor), access })
+        devices.push(device)
+    }
+    if w.privileged {
+        for i in 0..mounts.len() {
+            if mounts[i].destination != "/sys" && mounts[i].destination != "/sys/fs/cgroup" { continue }
+            let open: Vec<str> = [o.clone() for o in mounts[i].options if o != "ro"]
+            mounts[i].options = open
+        }
+    }
+
     let kinds: Vec<str> = ["pid", "ipc", "uts", "mount", "cgroup"]
     if w.network != "host" { kinds.push("network") }
     Spec {
         process: .Some(process), root: .Some(Root { path: rootfs.clone(), readonly: w.read_only }), hostname: w.hostname.clone(), mounts,
         linux: LinuxPart {
-            namespaces: [Namespace { kind: k.clone() } for k in kinds], cgroup: "/bloodman/${c.id}",
+            namespaces: [Namespace { kind: k.clone() } for k in kinds], cgroup: "/bloodman/${c.id}", devices,
             resources: .Some(Resources {
-                devices: [DeviceRule { allow: false, access: "rwm" }], memory: .Some(Memory { limit: w.memory, swap: w.memory }),
+                devices: rules, memory: .Some(Memory { limit: w.memory, swap: w.memory }),
                 cpu: if w.cpus == "" { .None } else { .Some(Cpu { quota: .Some(parse_cpus(w.cpus)?), period: .Some(100_000) }) },
                 pids: .Some(Pids { limit: .Some(w.pids) }),
             }),
             sysctl: if w.network == "host" { Map.new() } else { ports_for_all() },
-            seccomp: .Some(usual_seccomp()), masked: usual_masked(), read_only: usual_read_only(),
+            seccomp: if w.privileged { .None } else { .Some(usual_seccomp()) },
+            masked: if w.privileged { [] } else { usual_masked() }, read_only: if w.privileged { [] } else { usual_read_only() },
         },
     }
+}
+
+/// Those of `caps` that this process has itself, and so can pass on.
+priv fn held_caps(caps: Vec<str>) -> Vec<str> needs { System } {
+    let own: u64 = 0
+    for l in (std.sys.Fs.read_text("/proc/self/status") ?? "").split("\n") { if l.starts_with("CapPrm:") { own = std.num.parse_u64_radix(l[7..].trim(), 16) ?? 0 } }
+    let out: Vec<str> = []
+    for i in 0..CAPS.len() { if own & (1u64 << i) != 0 && caps.contains("CAP_${CAPS[i]}") { out.push("CAP_${CAPS[i]}") } }
+    out
+}
+
+priv fn limit_value(t: str) -> u64 fails { Trouble } { if t == "-1" || t == "unlimited" { 0xffffffffffffffff } else { number(t, "limit")? } }
+
+/// Reads `NAME=SOFT[:HARD]`.
+pub fn parse_ulimit(word: str) -> Rlimit fails { Trouble } {
+    let p = word.split("=")
+    if p.len() != 2 || p[0] == "" { fail trouble("\"$word\" should look like nofile=1024:4096") }
+    let n = p[1].split(":")
+    let soft = limit_value(n[0])?
+    let hard = if n.len() > 1 { limit_value(n[1])? } else { soft }
+    if soft > hard { fail trouble("\"$word\": the first number cannot be more than the second") }
+    Rlimit { kind: "RLIMIT_${p[0].upper()}", soft, hard }
+}
+
+/// The line in /etc/hosts for `NAME:ADDRESS`.
+pub fn hosts_line(word: str) -> str fails { Trouble } {
+    let p = word.split(":")
+    if p.len() != 2 || p[0] == "" || p[0].contains(" ") || p[0].contains("\n") { fail trouble("\"$word\" should look like name:1.2.3.4") }
+    let _ = address_bits(p[1])?
+    "${p[1]}\t${p[0]}\n"
+}
+
+/// The device of `/dev/here[:/dev/there[:rwm]]`, and what may be done with it.
+priv fn named_device(word: str) -> (Device, str) needs { System } fails { Trouble } {
+    let p = word.split(":")
+    let facts = must_run(["stat", "-L", "-c", "%F|%Hr|%Lr|%a|%u|%g", p[0].clone()])?.trim().split("|")
+    if !facts[0].contains("special") { fail trouble("${p[0]} is not a device") }
+    let access = if p.len() > 2 { p[2].clone() } else { "rwm" }
+    for x in std.bytes.of_str(access) { if x != 'r' && x != 'w' && x != 'm' { fail trouble("\"$word\": what may be done with a device is some of rwm") } }
+    (Device {
+        path: if p.len() > 1 { p[1].clone() } else { p[0].clone() }, kind: if facts[0].starts_with("block") { "b" } else { "c" },
+        major: number(facts[1], "device")?.to_i64(), minor: number(facts[2], "device")?.to_i64(), mode: .Some(0o666), uid: .Some(0), gid: .Some(0),
+    }, access)
+}
+
+/// All devices of the machine, for a privileged container.
+priv fn every_device() -> Vec<Device> needs { System } {
+    let out: Vec<Device> = []
+    for (dir, kind) in [("char", "c"), ("block", "b")] {
+        for f in std.sys.Fs.list("/sys/dev/$dir") ?? [] {
+            let facts = (std.sys.Fs.read_text("/sys/dev/$dir/${f.name}/uevent") ?? "").split("\n")
+            let name = ""
+            for l in facts { if l.starts_with("DEVNAME=") { name = l[8..].clone() } }
+            let p = f.name.split(":")
+            if name == "" || name.contains("..") || p.len() != 2 || !(std.sys.Fs.exists("/dev/$name") ?? false) { continue }
+            // The container has its own of these.
+            if "null zero full random urandom tty ptmx console".split(" ").contains(name) { continue }
+            out.push(Device { path: "/dev/$name", kind: kind.clone(), major: (std.num.parse_u64(p[0]) ?? 0).to_i64(), minor: (std.num.parse_u64(p[1]) ?? 0).to_i64(), mode: .Some(0o600), uid: .Some(0), gid: .Some(0) })
+        }
+    }
+    out
 }
 
 /// Lets any user in the container listen on ports below 1024, as Docker does.

@@ -48,11 +48,17 @@ priv fn build_container(e: Engine, c: Container) -> Spec needs { System } fails 
     let w = c.wishes
     let rootfs = mount_files(e, c)?
     let hosts = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n${if c.ip == "" { "127.0.0.1" } else { c.ip.clone() }}\t${w.hostname}\n"
+    for h in w.hosts { hosts.push(hosts_line(h)?) }
     save_text("$box/hosts", hosts)?
     save_text("$box/hostname", "${w.hostname}\n")?
     let resolver = std.sys.Fs.read_text("/etc/resolv.conf") ?? ""
-    save_text("$box/resolv.conf", if w.network == "host" { resolver.clone() } else { resolver_for(resolver, std.sys.Fs.read_text("/run/systemd/resolve/resolv.conf") ?? "") })?
-    build_spec(e, c, rootfs)?
+    save_text("$box/resolv.conf", if !w.dns.is_empty() { std.text.join(["nameserver $a\n" for a in w.dns], "") } else if w.network == "host" { resolver.clone() } else { resolver_for(resolver, std.sys.Fs.read_text("/run/systemd/resolve/resolv.conf") ?? "") })?
+    let spec = build_spec(e, c, rootfs)?
+    // As with Docker, a working directory that the image does not have is made.
+    let root = open_fd(rootfs, O_PATH)?
+    defer close_fd(root)
+    close_fd(open_place(root, (spec.process.clone() ?? Process {}).cwd, false)?)
+    spec
 }
 
 priv fn listen_unix(path: str) -> i32 needs { System } fails { Trouble } {

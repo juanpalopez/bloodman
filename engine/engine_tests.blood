@@ -56,3 +56,14 @@ test "a container that did not start has the code a shell gives" {
     assert failure_code("exec: \"/x\": permission denied") == 126
     assert failure_code("/v, which should show as /x, does not exist") == 125
 }
+
+test "limits and hosts" {
+    let l = parse_ulimit("nofile=100:unlimited")?
+    assert l.kind == "RLIMIT_NOFILE"
+    assert l.soft == 100
+    assert l.hard == 0xffffffffffffffff
+    assert parse_ulimit("core=0")?.hard == 0
+    for bad in ["nofile", "=1", "nofile=2:1", "nofile=x"] { assert (try parse_ulimit(bad)).is_err() }
+    assert hosts_line("far:1.2.3.4")? == "1.2.3.4\tfar\n"
+    for bad in ["far", "far:x", "a b:1.2.3.4", "a\nb:1.2.3.4"] { assert (try hosts_line(bad)).is_err() }
+}
