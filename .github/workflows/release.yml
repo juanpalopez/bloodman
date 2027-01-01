@@ -49,11 +49,15 @@ jobs:
           program=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' main.blood)
           [ -n "$version" ] && [ "$version" = "$program" ] || { echo "::error::package.blood has '$version', main.blood has '$program'"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # For a new Blood version, read its installer and put the new checksum here.
       - name: Install Blood and musl
+        env:
+          INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
         run: |
           blood=$(sed -nE 's/^ *toolchain: "([0-9.]+)".*/\1/p' package.blood)
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/install-blood.sh" \
             "https://raw.githubusercontent.com/anomalyco/blood/v$blood/tools/install/install.sh"
+          echo "$INSTALLER_SHA256  $RUNNER_TEMP/install-blood.sh" | sha256sum -c -
           sh "$RUNNER_TEMP/install-blood.sh" --version "$blood"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           sudo apt-get update -qq
@@ -167,7 +171,7 @@ jobs:
             for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4; do command -v "$tool"; done'
 
   publish:
-    if: inputs.publish
+    if: inputs.publish && github.ref == 'refs/heads/main'
     needs: [build, install, systems]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -193,7 +197,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are published from main only."; exit 1; }
           awk -v heading="## [$VERSION]" '/^## / { inside = (index($0, heading) == 1); next } inside' CHANGELOG.md > notes.md
           grep -q . notes.md || { echo "::error::CHANGELOG.md has no notes for $VERSION"; exit 1; }
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Bloodman $VERSION" --notes-file notes.md release/*

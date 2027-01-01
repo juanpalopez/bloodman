@@ -110,9 +110,12 @@ on_linux() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
+  # Never over plain HTTP, not even after a redirect. A mirror of your own may be anything, such as file://.
+  protocols==https
+  [ -z "${BLOODMAN_BASE_URL:-}" ] || protocols==https,http,file
   say "Downloading $name"
   for file in SHA256SUMS "$name.tar.gz"; do
-    curl -fsSL --retry 3 -o "$work/$file" "$base/$file" || die "could not download $base/$file"
+    curl -fsSL --proto "$protocols" --proto-redir =https --retry 3 -o "$work/$file" "$base/$file" || die "could not download $base/$file"
   done
   expected=$(awk -v file="$name.tar.gz" '$2 == file { print $1 }' "$work/SHA256SUMS")
   [ "${#expected}" -eq 64 ] || die "SHA256SUMS has no single entry for $name.tar.gz"

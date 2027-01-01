@@ -45,6 +45,12 @@ It downloads the program for your processor, checks its SHA-256, and puts it in 
 
 Settings in capitals go before `sh`, as in `curl … | BLOODMAN_VERSION=0.1.0 sh`.
 
+The checksum catches a damaged download. To check that a file was built by this repository's release workflow, download it from the [releases](https://github.com/juanpalopez/bloodman/releases) and ask GitHub's command line tool:
+
+```bash
+gh attestation verify bloodman-linux-x86_64.tar.gz -R juanpalopez/bloodman
+```
+
 ## What you need
 
 | For | You need |
