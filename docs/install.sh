@@ -148,16 +148,22 @@ allow_namespaces() {
   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || return 0
   profile=/etc/apparmor.d/bloodman
   if [ "$packages" = no ]; then
-    [ -e "$profile" ] || obstacle="--no-packages also leaves out the AppArmor profile"
+    grep -qF "profile bloodman $dir/bloodman " "$profile" 2>/dev/null ||
+      obstacle="--no-packages also leaves out the AppArmor profile"
     return 0
   fi
   # Otherwise any program could take its place, and with it the right that Ubuntu withholds.
   only_root_changes_it || { obstacle="others than root can change $dir/bloodman, so it gets no AppArmor profile"; return 0; }
   case "$dir" in
     *[!0-9A-Za-z/._-]*) obstacle="the AppArmor profile can't name the folder $dir"; return 0 ;;
-    /usr/bin | /usr/local/bin) cp "$work/$name/apparmor-profile" "$work/profile" ;;
-    *) sed "s|^profile bloodman [^ ]*|profile bloodman $dir/bloodman|" "$work/$name/apparmor-profile" > "$work/profile" ;;
   esac
+  # For this one path, because nothing was checked about others.
+  sed "s|^profile bloodman [^ ]*|profile bloodman $dir/bloodman|" "$work/$name/apparmor-profile" > "$work/profile"
+  if [ -e "$profile" ] && ! cmp -s "$work/profile" "$profile"; then
+    # AppArmor passes over files that end in ~.
+    say "Keeping your old AppArmor profile as $profile~"
+    (as_root cp "$profile" "$profile~") || { obstacle="the old AppArmor profile could not be kept"; return 0; }
+  fi
   say "Adding the AppArmor profile $profile"
   # Read it once without loading it, so that no broken file gets in.
   (as_root apparmor_parser -Q -K "$work/profile" && as_root install -m 644 "$work/profile" "$profile" && as_root apparmor_parser -r "$profile") ||
@@ -168,6 +174,10 @@ allow_namespaces() {
 find_obstacle() {
   obstacle=
   if [ "$person" = root ]; then obstacle="you are root"; return; fi
+  # Two switches that turn namespaces off for users, the first on Debian and Arch Linux.
+  for file in /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+    [ "$(cat "$file" 2>/dev/null)" != 0 ] || { obstacle="$file is 0"; return; }
+  done
   allow_namespaces
   [ -z "$obstacle" ] || return 0
   find_missing

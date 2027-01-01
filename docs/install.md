@@ -87,7 +87,7 @@ On Windows, use a Linux virtual machine. On ARM64 Linux, Bloodman has had far le
 Bloodman runs as a normal user when these are in place. The script takes care of the first two:
 
 - **The tools** `newuidmap`, `newgidmap` and `pasta`. Ubuntu 22.04 has no package for `pasta`, which comes from `passt`. There, use `sudo`, or `--network none` or `--network host`.
-- **On Ubuntu 23.10 and newer, the AppArmor profile.** If you built Bloodman yourself, add it with `sudo install -m 644 tools/apparmor-profile /etc/apparmor.d/bloodman` and `sudo apparmor_parser -r /etc/apparmor.d/bloodman`. It names `/usr/bin` and `/usr/local/bin`, so change the path in it if your program is elsewhere. Only add it for a program and folders that nobody but root can change, because another program in its place would get the same right.
+- **On Ubuntu 23.10 and newer, the AppArmor profile.** If you built Bloodman yourself, add it with `sudo install -m 644 tools/apparmor-profile /etc/apparmor.d/bloodman` and `sudo apparmor_parser -r /etc/apparmor.d/bloodman`. It names `/usr/local/bin/bloodman`, so change the path in it if your program is elsewhere. Only add it for a program and folders that nobody but root can change, because another program in its place would get the same right.
 - **User IDs for your containers.** `/etc/subuid` and `/etc/subgid` each need a line with your name. Most systems write them when they create a user. If yours are missing, choose a range that no other line uses:
 
   ```bash
