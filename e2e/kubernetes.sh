@@ -100,7 +100,7 @@ spec:
     metadata: {labels: {app: web}}
     spec:
       runtimeClassName: $1
-      terminationGracePeriodSeconds: 5
+      terminationGracePeriodSeconds: 8
       containers:
         - name: web
           image: nginx:alpine
@@ -108,7 +108,7 @@ spec:
           ports: [{name: http, containerPort: 80}]
           readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 1}
           livenessProbe: {exec: {command: [test, -e, /etc/nginx/nginx.conf]}, periodSeconds: 2}
-          lifecycle: {preStop: {exec: {command: [sleep, "1"]}}}
+          lifecycle: {preStop: {exec: {command: [sleep, "3"]}}}
           resources: {limits: {memory: 64Mi, cpu: 200m}, requests: {memory: 32Mi, cpu: 50m}}
           volumeMounts: [{name: page, mountPath: /usr/share/nginx/html}]
       volumes: [{name: page, configMap: {name: page}}]
@@ -155,11 +155,6 @@ spec: {backoffLimit: 0, template: {spec: {runtimeClassName: $1, restartPolicy: N
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: greedy}
-spec: {runtimeClassName: $1, restartPolicy: Never, containers: [{name: g, image: alpine, command: [sh, -c, "tail /dev/zero"], resources: {limits: {memory: 32Mi}}}]}
----
-apiVersion: v1
-kind: Pod
 metadata: {name: ill}
 spec: {runtimeClassName: $1, terminationGracePeriodSeconds: 1, containers: [{name: i, image: alpine, command: [sleep, "3600"], livenessProbe: {exec: {command: ["false"]}, periodSeconds: 1, failureThreshold: 1}}]}
 ---
@@ -178,6 +173,23 @@ Y
 # try NAME COMMAND...: a line that says what came out.
 say() { echo "$1|$(shift; "$@" 2>&1 | tr '\n' ' ' | sed 's/ *$//')"; }
 wait_for() { local want=$1; shift; for _ in $(seq 60); do [ "$("$@" 2>/dev/null)" = "$want" ] && break; sleep 1; done; "$@"; }
+# The word for why it ended comes from containerd, which sometimes hears too late that it was the memory, with runc
+# too. So there are up to four tries.
+greedy() { # RUNTIME CLASS
+  local said
+  for try in 1 2 3 4; do
+    k -n "with-$1" apply -f - >/dev/null <<Y
+apiVersion: v1
+kind: Pod
+metadata: {name: greedy-$try}
+spec: {runtimeClassName: $2, restartPolicy: Never, containers: [{name: g, image: alpine, command: [sh, -c, "tail /dev/zero"], resources: {limits: {memory: 32Mi}}}]}
+Y
+    k -n "with-$1" wait --for=jsonpath='{.status.phase}'=Failed "pod/greedy-$try" --timeout 60s >/dev/null
+    said=$(k -n "with-$1" get pod "greedy-$try" -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} {.status.containerStatuses[0].state.terminated.exitCode}')
+    [ "$said" = "OOMKilled 137" ] && break
+  done
+  echo "$said"
+}
 run() { # RUNTIME
   n() { k -n "with-$1" "${@:2}"; }
   local r=$1 class=$1; k create namespace "with-$r" >/dev/null
@@ -195,7 +207,7 @@ run() { # RUNTIME
   say "a claimed volume" n $r exec tool -c main -- cat /disk/file
   say "secret as file and variable" n $r exec tool -c main -- sh -c 'cat /key/word; echo " $WORD $(stat -Lc %a /key/word)"; test -n "$NODE_IP"'
   say "a directory in memory" n $r exec tool -c main -- sh -c 'grep " /fast " /proc/mounts | cut -d" " -f3'
-  say "input, output and exit code of exec" sh -c "echo typed | timeout 60 $K3S kubectl -n with-$r exec -i tool -c main -- sh -c 'cat; echo said >&2; exit 5'; echo \$?"
+  say "input, output and exit code of exec" sh -c "echo typed | timeout 60 $K3S kubectl -n with-$r exec -i tool -c main -- sh -c 'cat; echo said >&2; exit 5' 2>$BOX/$r.err; echo \$?; cat $BOX/$r.err"
   say "a terminal" sh -c "timeout 60 script -qec '$K3S kubectl -n with-$r exec -it tool -c main -- tty' /dev/null </dev/null | grep -o '/dev/pts/[0-9]*'"
   say "user, groups and rights" n $r exec tool -c strict -- sh -c 'id; grep -E "CapEff|NoNewPrivs|Seccomp:" /proc/self/status; touch /x 2>&1'
   say "memory limit" n $r exec tool -c main -- sh -c 'cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null'
@@ -206,7 +218,7 @@ run() { # RUNTIME
   say "a container added for debugging" sh -c "timeout 60 $K3S kubectl -n with-$r debug tool --image=alpine --target=main -c look -- sh -c 'ps | grep -c [s]leep' >/dev/null 2>&1; for i in 1 2 3 4 5 6 7 8 9; do $K3S kubectl -n with-$r logs tool -c look 2>/dev/null | grep . && break; sleep 1; done"
   say "a job" sh -c "$K3S kubectl -n with-$r wait --for=condition=Complete job/sums --timeout 60s; $K3S kubectl -n with-$r logs -l job-name=sums"
   say "a job that fails" wait_for "7 bad" n $r get pods -l job-name=fails -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode} {.items[0].status.containerStatuses[0].state.terminated.message}'
-  say "too much memory" wait_for "OOMKilled 137" n $r get pod greedy -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} {.status.containerStatuses[0].state.terminated.exitCode}'
+  say "too much memory" greedy $r $class
   say "a program that is not there" wait_for "StartError 128" n $r get pod nosuch -o jsonpath='{.status.containerStatuses[0].state.terminated.reason} {.status.containerStatuses[0].state.terminated.exitCode}'
   say "host namespaces and all devices" sh -c "$K3S kubectl -n with-$r wait --for=jsonpath={.status.phase}=Succeeded pod/wide --timeout 30s >/dev/null; $K3S kubectl -n with-$r logs wide"
   say "a failed probe starts it again" sh -c "for i in \$(seq 40); do [ \$($K3S kubectl -n with-$r get pod ill -o jsonpath='{.status.containerStatuses[0].restartCount}') -gt 0 ] && echo yes && break; sleep 1; done"
