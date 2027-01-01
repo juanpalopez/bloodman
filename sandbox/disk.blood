@@ -28,6 +28,8 @@ pub fn find_kernel(asked: str) -> Kernel needs { System } fails { Trouble } {
     }
     let file = roots[roots.len() - 1].clone()
     if !(std.sys.Fs.exists(file) ?? false) { fail trouble("there is no kernel at $file") }
+    let open = try open_fd(file, O_RDONLY)
+    if open is .Ok(fd) { close_fd(fd) } else { fail trouble("$file can be read only by root, as on many distributions. Make a copy that you can read, and give it with --kernel FILE: sudo install -m 644 $file /usr/local/share/${last_part(file)}") }
     let name = last_part(file)
     let version = if (try name.find("-")).ok() is .Some(at) { name[at + 1..].clone() } else { "" }
     // Next to the kernel, as in an unpacked package, or where this machine keeps its own.

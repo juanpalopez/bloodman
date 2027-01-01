@@ -7,15 +7,17 @@ group: Use Bloodman
 
 # Containers
 
-If you know Docker's commands, you know most of these. All of them need root.
+If you know Docker's commands, you know most of these. They work with or without root, and [Install](install.md#without-root) says what the second needs.
+
+On Linux, without root is the better choice where it works: a program that gets out of a container then has your rights, and [not root's](security.md#without-root). Root and each user have their own images and containers, and don't see each other's. So stay with one way, and if you choose root, put `sudo` before every command here.
 
 ## Run a service
 
 This starts nginx in the background and opens it on port 8080 of your machine:
 
 ```console
-$ sudo bloodman run -d --name web -p 8080:80 nginx
-6d384255c61ca1d091339e54d80e12e1
+$ bloodman run -d --name web -p 8080:80 nginx
+393a48157f066c241dba6caa6878892bbf1502502e939767beda18584ce0f719
 $ curl -s localhost:8080 | head -4
 <!DOCTYPE html>
 <html>
@@ -26,18 +28,18 @@ $ curl -s localhost:8080 | head -4
 See what runs, read its output, and run a command in it:
 
 ```console
-$ sudo bloodman ps
+$ bloodman ps
 ID            IMAGE                                 COMMAND                   STATUS        KIND       PORTS                 NAME
-6d384255c61c  nginx:latest                          /docker-entrypoint.sh ng  running       container  8080:80               web
-$ sudo bloodman logs -f web
-$ sudo bloodman exec -it web sh
+393a48157f06  nginx:latest                          /docker-entrypoint.sh ng  running       container  8080:80               web
+$ bloodman logs -f web
+$ bloodman exec -it web sh
 ```
 
 Stop it and remove it:
 
 ```bash
-sudo bloodman stop web
-sudo bloodman rm web
+bloodman stop web
+bloodman rm web
 ```
 
 `rm -f` does both at once. A stopped container keeps its files, and `bloodman start web` goes on with them.
@@ -47,7 +49,7 @@ sudo bloodman rm web
 Use `-it` for a shell, and `--rm` to delete the container when you leave:
 
 ```bash
-sudo bloodman run --rm -it alpine sh
+bloodman run --rm -it alpine sh
 ```
 
 Any command after the image replaces the image's own. The exit code of that command becomes the exit code of `bloodman run`.
@@ -57,15 +59,15 @@ Any command after the image replaces the image's own. The exit code of that comm
 `-v` shows a directory of your machine inside the container. Start its path with `/` or `.`, and add `:ro` to keep it from being changed:
 
 ```console
-$ sudo bloodman run --rm -v .:/work:ro -w /work alpine touch x
+$ bloodman run --rm -v .:/work:ro -w /work alpine touch x
 touch: x: Read-only file system
 ```
 
-A name in place of a path, such as `cache` rather than `./cache`, makes a volume that Bloodman keeps for you, in `/var/lib/bloodman/volumes`. It outlives the containers that use it:
+A name in place of a path, such as `cache` rather than `./cache`, makes a volume that Bloodman keeps for you, in `volumes` in [its own directory](how-it-works.md#where-things-are). It outlives the containers that use it:
 
 ```console
-$ sudo bloodman run --rm -v cache:/c alpine sh -c 'echo hi > /c/f'
-$ sudo bloodman run --rm -v cache:/c alpine cat /c/f
+$ bloodman run --rm -v cache:/c alpine sh -c 'echo hi > /c/f'
+$ bloodman run --rm -v cache:/c alpine cat /c/f
 hi
 ```
 
@@ -80,14 +82,16 @@ hi
 
 `-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge or a network of your own. A container serves at most 1000 connections to its ports at a time, and more wait.
 
+Without root, Linux lets you publish only ports from 1024 up. Bridge networks then need the program `pasta`, from the package `passt`. Without it, `none` and `host` still work.
+
 Other machines reach only published ports. New connections from them to a container's own address are dropped.
 
 In a network of your own, containers find each other by name, and containers outside don't reach them:
 
 ```bash
-sudo bloodman network create shop
-sudo bloodman run -d --name db --network shop redis:alpine
-sudo bloodman run --rm --network shop redis:alpine redis-cli -h db ping
+bloodman network create shop
+bloodman run -d --name db --network shop redis:alpine
+bloodman run --rm --network shop redis:alpine redis-cli -h db ping
 ```
 
 Containers on the default bridge can reach each other by address. There is no lookup by name there. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
@@ -95,15 +99,17 @@ Containers on the default bridge can reach each other by address. There is no lo
 ## Set limits
 
 ```bash
-sudo bloodman run --rm --memory 512m --cpus 1.5 --pids-limit 200 alpine sh
+bloodman run --rm --memory 512m --cpus 1.5 --pids-limit 200 alpine sh
 ```
 
 `--memory` takes `k`, `m` or `g`, and leaves no swap beyond it. Without `--pids-limit` a container can have 2048 processes. Without the others it can use what the machine has.
 
+Without root, limits need cgroup v2 and your own systemd session, which most distributions have. If they are missing, Bloodman warns you and starts the container without limits.
+
 ## Take privileges away
 
 ```bash
-sudo bloodman run --rm -u 1000 --read-only --cap-drop ALL \
+bloodman run --rm -u 1000 --read-only --cap-drop ALL \
   --security-opt no-new-privileges alpine id
 ```
 
@@ -115,12 +121,12 @@ Each container already starts with 14 of Linux's capabilities and a filter on sy
 ## Use images
 
 ```console
-$ sudo bloodman pull node:22 ghcr.io/owner/tool:1.2
-$ sudo bloodman images
+$ bloodman pull node:22 ghcr.io/owner/tool:1.2
+$ bloodman images
 IMAGE                                         ID            LAYERS  DOWNLOAD
 docker.io/library/alpine:latest               846446f1570e  1       4 MB
 docker.io/library/node:22                     d20e0f18835b  8       390 MB
-$ sudo bloodman rmi node:22
+$ bloodman rmi node:22
 ```
 
 A name without a registry means Docker Hub, and one without a tag means `latest`. `name@sha256:...` pins an exact image. Every download is checked against its digest.
@@ -136,7 +142,7 @@ Bloodman can't build or push images yet. Build with another tool, push to a regi
 A long command is easier to keep as a file, in the words that Compose uses for a service:
 
 ```bash
-sudo bloodman run -d --file web.yaml
+bloodman run -d --file web.yaml
 ```
 
 [Describe it in a file](files.md) lists what can be in it. For several containers that belong together, see [Run a Compose project](compose.md).
@@ -146,7 +152,7 @@ sudo bloodman run -d --file web.yaml
 Many images say how to find out whether their program works, and Bloodman does so. You can also give a check of your own:
 
 ```bash
-sudo bloodman run -d --name web --health-cmd 'wget -q -O /dev/null http://127.0.0.1/' --health-interval 10s nginx:alpine
+bloodman run -d --name web --health-cmd 'wget -q -O /dev/null http://127.0.0.1/' --health-interval 10s nginx:alpine
 ```
 
 `bloodman ps` shows `starting`, `healthy` or `unhealthy`. After three failures in a row, or `--health-retries`, a container counts as unhealthy. It goes on running, and `--restart` doesn't start it again for that. `--no-healthcheck` turns off the check of the image.
@@ -156,7 +162,7 @@ sudo bloodman run -d --name web --health-cmd 'wget -q -O /dev/null http://127.0.
 `bloodman events` prints a line when a container is made, starts, ends, or changes its health, and when images, networks and volumes come and go. `--since` adds what was before, and `--until now` stops there:
 
 ```console
-$ sudo bloodman events --since 10m --until now --filter container=web
+$ bloodman events --since 10m --until now --filter container=web
 2027-01-01T13:40:02.101Z container create 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
 2027-01-01T13:40:02.168Z container start 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
 2027-01-01T13:40:12.240Z container health 3f2a9c1be07d (health=healthy, image=docker.io/library/nginx:alpine, name=web)

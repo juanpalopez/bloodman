@@ -80,6 +80,10 @@ pub struct Engine {
     /// Where images and containers live.
     pub data: str
     pub setup: Setup
+    /// The cgroup that containers are made in.
+    pub group: str = "/bloodman"
+    /// The network of the bridge, as a file, or nothing when it is the one of the machine.
+    pub net: str = ""
 }
 
 pub fn now_text() -> str needs { System } { std.time.format_rfc3339(std.sys.Clock.wall()) }

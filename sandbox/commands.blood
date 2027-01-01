@@ -117,6 +117,8 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
             let found = must_run(["stat", "-L", "-c", "%u %g", place])?.trim().split(" ")
             s.uid = number(found[0], "user")?.to_u32()
             s.gid = number(found[1], "group")?.to_u32()
+            // What belongs to nobody in this user namespace shows as the kernel's number for that.
+            if in_user_ns() && s.uid == 65534 { fail trouble("$workspace belongs to another user; without root, a sandbox can share only what is yours") }
         }
     } else {
         // With nothing to share, QEMU needs no rights of anyone here.

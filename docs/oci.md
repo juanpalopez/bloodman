@@ -22,6 +22,8 @@ bloodman oci spec
 sudo bloodman oci run demo
 ```
 
+These examples need root. Without it, use `bloodman run`, which prepares everything that a container of an ordinary user needs.
+
 `oci spec` writes an example `config.json` that starts a shell. Leave the shell to end the container.
 
 ## Step by step

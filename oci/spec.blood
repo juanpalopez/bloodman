@@ -46,6 +46,9 @@ pub struct User {
     pub gid: u32 = 0
     @std.Json(omit_empty: true) pub umask: Option<u32> = .None
     @std.Json(rename: "additionalGids", omit_empty: true) pub groups: Vec<u32> = []
+    /// Bloodman's own: keeps the groups of the person who runs this without root, for devices that are
+    /// open to a group of theirs, such as /dev/kvm.
+    @std.Json(rename: "bloodmanKeepGroups", omit_empty: true) pub keep_groups: Option<bool> = .None
 }
 
 @derive(std.Json)

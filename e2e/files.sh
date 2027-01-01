@@ -4,6 +4,8 @@
 # With KERNEL=<vmlinuz>, a sandbox too.
 V=$(realpath "$1")
 BOX=$(mktemp -d /tmp/bloodman-files.XXXX); export BLOODMAN_DATA=$BOX/data
+# A user gets limits, and can pause, only with cgroup v2 and a systemd of their own.
+LIMITS=yes; [ "$(id -u)" = 0 ] || [ -e /sys/fs/cgroup/cgroup.controllers -a -e "/run/user/$(id -u)/bus" ] || LIMITS=
 pass=0; all=0
 check() { # name, what it should be, what it is
   all=$((all + 1))
@@ -42,7 +44,7 @@ check "port" "by yaml" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:1809
 check "variables" "one bee \$5 f" "$("$V" exec web sh -c 'echo $A $B $PRICE $FROM_FILE')"
 check "directory and volume" "/site from-the-file" "$("$V" exec web sh -c 'echo $PWD $(cat index)')"
 check "read-only volume" "Read-only file system" "$("$V" exec web touch /site/x 2>&1 | sed 's/.*: //')"
-check "limits" "67108864 50 100" "$("$V" exec web sh -c 'echo $(cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null) $(cat /sys/fs/cgroup/pids/pids.max /sys/fs/cgroup/pids.max 2>/dev/null)') $("$V" inspect web | grep -o 'nofile=[0-9]*' | cut -d= -f2)"
+[ -z "$LIMITS" ] || check "limits" "67108864 50 100" "$("$V" exec web sh -c 'echo $(cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null) $(cat /sys/fs/cgroup/pids/pids.max /sys/fs/cgroup/pids.max 2>/dev/null)') $("$V" inspect web | grep -o 'nofile=[0-9]*' | cut -d= -f2)"
 check "ps as YAML" "web running ['team=no'] ['127.0.0.1:18090:80']" "$("$V" ps --yaml | read_yaml "d[0][0]['name'], d[0][0]['status'], d[0][0]['labels'], d[0][0]['ports']")"
 check "ps as YAML says the same as JSON" "True" "$("$V" ps --json >"$BOX/ps.json"; "$V" ps --yaml | python3 -I -c 'import json, sys, yaml; print(yaml.safe_load(sys.stdin) == json.load(open(sys.argv[1])))' "$BOX/ps.json")"
 check "images as YAML" "docker.io/library/alpine:latest" "$("$V" images --yaml | read_yaml "d[0][0]['name']")"

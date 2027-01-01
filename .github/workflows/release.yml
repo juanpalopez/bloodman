@@ -17,6 +17,7 @@ on:
       - tools/homebrew-formula.sh
       - CHANGELOG.md
       - docs/install.sh
+      - tools/apparmor-profile
       - package.blood
 
 permissions:
@@ -72,6 +73,7 @@ jobs:
       - name: Pack with the licenses
         run: |
           cp LICENSE "out/$NAME/"
+          case "$NAME" in *linux*) cp tools/apparmor-profile "out/$NAME/" ;; esac
           {
             echo "bloodman contains parts of the Blood runtime, under these terms."
             for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
@@ -130,15 +132,23 @@ jobs:
     timeout-minutes: 10
     env:
       BLOODMAN_BASE_URL: file://${{ github.workspace }}/release
+      RUNNER: ${{ matrix.runner }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release
           path: release
-      - name: Install as a normal user, and run a container
+      - name: Install as a normal user, and run the container that it says to try
         run: |
-          sh < release/install.sh
-          [ "$(sudo bloodman run --rm alpine echo hello)" = hello ]
+          # Anyone may write to it on GitHub's machines, which is not so on an installed system.
+          ls -ld /usr/local/bin
+          sudo chown root:root / /usr /usr/local /usr/local/bin
+          sudo chmod go-w / /usr /usr/local /usr/local/bin
+          sh < release/install.sh | tee said
+          try=$(sed -n 's/^Try it: //p' said)
+          # Ubuntu 22.04 has no package for the network without root, so there it has to say sudo.
+          case "$RUNNER:$try" in ubuntu-22.04:"sudo bloodman "* | ubuntu-24.04*:"bloodman "*) ;; *) echo "::error::$RUNNER: $try"; exit 1 ;; esac
+          [ "$($try)" = hello ]
       - name: Refuse a changed download
         run: |
           sudo rm /usr/local/bin/bloodman
@@ -173,9 +183,11 @@ jobs:
             # The image has no package lists, which every installed Arch system has.
             if command -v pacman; then pacman -Sy; fi
             if command -v zypper; then zypper --non-interactive install tar gzip gawk; fi
-            sh -s -- --sandboxes < /release/install.sh
+            # As if a normal user had called it through sudo, so that it gets what running without root needs.
+            if command -v useradd; then useradd -m tester; else adduser -D tester; fi
+            SUDO_USER=tester sh -s -- --sandboxes < /release/install.sh
             PATH=$PATH:/usr/sbin:/sbin
-            for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4 xz; do command -v "$tool"; done
+            for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4 xz newuidmap newgidmap pasta; do command -v "$tool"; done
             ip -V | grep iproute2'
 
   # These machines can't run virtual machines, so this stops short of running a container.

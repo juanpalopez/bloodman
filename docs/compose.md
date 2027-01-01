@@ -29,10 +29,10 @@ volumes:
 
 ```bash
 echo PASSWORD=change-me > .env
-sudo bloodman compose up -d
-sudo bloodman compose ps
-sudo bloodman compose logs -f site
-sudo bloodman compose down
+bloodman compose up -d
+bloodman compose ps
+bloodman compose logs -f site
+bloodman compose down
 ```
 
 `up` without `-d` stays and shows what the containers print. Ctrl-C ends them, and a second Ctrl-C ends them at once. `up` again makes only those containers anew whose settings or image have changed. `down` keeps the volumes, unless you give `-v`.
@@ -49,8 +49,8 @@ Docker answers names with a server of its own. Bloodman writes them into `/etc/h
 
 - Bloodman looks for `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml` here, and then in the directories above. A `compose.override.yaml` beside it goes on top.
 - `--file` names other files. With several, each goes on top of the one before.
-- `.env` in the project's directory sets variables for the files. Those of your shell count more, but `sudo` removes most of them. Write `sudo NAME=value bloodman compose up`.
-- `bloodman compose config` prints what it all comes to, with passwords in clear text. It needs no root.
+- `.env` in the project's directory sets variables for the files. Those of your shell count more. If you use `sudo`, it removes most of them, so write `sudo NAME=value bloodman compose up`.
+- `bloodman compose config` prints what it all comes to, with passwords in clear text.
 
 ## What a service can have
 

@@ -8,3 +8,6 @@
 main p:has(> img[src*="readme-banner"]),main img[src*="readme-banner"]{display:none}
 main img{border-radius:14px}
 .top .brand img{height:26px;width:auto}
+
+/* Long page names wrap instead of widening a phone. */
+.pager { flex-wrap: wrap; }

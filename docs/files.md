@@ -20,7 +20,7 @@ mem_limit: 256m
 ```
 
 ```bash
-sudo bloodman run -d --file web.yaml
+bloodman run -d --file web.yaml
 ```
 
 Paths in the file start from the directory the file is in. `--file -` reads the input.
@@ -30,7 +30,7 @@ Paths in the file start from the directory the file is in. `--file -` reads the 
 Options and a command that you type go before those of the file. Options that can be given more than once, such as `-e` and `-v`, are added to the file's.
 
 ```bash
-sudo bloodman run --rm --file web.yaml --name try -m 1g nginx -t
+bloodman run --rm --file web.yaml --name try -m 1g nginx -t
 ```
 
 When the file names an image, the words after the options are the command. Otherwise the first of them is the image.
@@ -63,7 +63,7 @@ A whole Compose file, with `services:`, is for [`bloodman compose`](compose.md).
 | `${NAME:?why}` | Stop with the message `why` when it is missing or empty |
 | `${NAME:+word}` | `word` when it has a value, and nothing otherwise |
 
-Without the colon, an empty variable counts as one that is there. `sudo` removes most variables, so pass them on with `sudo NAME=value bloodman ...`. A `.env` file is read only for [projects](compose.md).
+Without the colon, an empty variable counts as one that is there. If you use `sudo`, it removes most variables, so pass them on with `sudo NAME=value bloodman ...`. A `.env` file is read only for [projects](compose.md).
 
 ## Sandboxes
 
@@ -79,7 +79,7 @@ x-bloodman:
 ```
 
 ```bash
-sudo bloodman sandbox run --file agent.yaml
+bloodman sandbox run --file agent.yaml
 ```
 
 | Setting | The option it stands for |
@@ -98,7 +98,7 @@ Of the other settings, a sandbox takes `image`, `command`, `container_name`, `en
 `ps`, `images`, `inspect` and `sandbox log` print YAML with `--yaml`. It says the same as [their JSON](commands.md#json). The start of an answer:
 
 ```console
-$ sudo bloodman images --yaml
+$ bloodman images --yaml
 ---
 - id: sha256:4b7ce07002c6...
   name: docker.io/library/alpine:latest

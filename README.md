@@ -14,17 +14,17 @@ Install it on Linux, then run a container:
 
 ```bash
 curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
-sudo bloodman run --rm alpine echo hello
+bloodman run --rm alpine echo hello
 ```
 
-With Homebrew on a [Mac](docs/mac.md) with Apple silicon, and without `sudo`:
+With Homebrew on a [Mac](docs/mac.md) with Apple silicon:
 
 ```bash
 brew install juanpalopez/tap/bloodman
 bloodman run --rm alpine echo hello
 ```
 
-[Install](docs/install.md) says what you need and how to build Bloodman yourself. Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+[Install](docs/install.md) says what you need and how to build Bloodman yourself. On Linux it runs [with or without root](docs/install.md#without-root). Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
 
 ## What it does
 

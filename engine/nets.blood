@@ -59,10 +59,10 @@ pub fn create_net(e: Engine, name: str, labels: Vec<str>) -> Net needs { System 
     let taken = [n.range.clone() for n in all_nets(e)]
     for i in 0..256u64 {
         // The bridge may belong to another data directory.
-        if taken.contains("$RANGE.$i") || has_bridge("bloodman-$i") { continue }
+        if taken.contains("$RANGE.$i") || has_interface("bloodman-$i") { continue }
         let n = Net { name: name.clone(), bridge: "bloodman-$i", gateway: "$RANGE.$i.1", range: "$RANGE.$i", labels: labels.clone(), created: now_text() }
         save_text(net_file(e, name), std.json.encode(n))?
-        make_bridge(n)?
+        raise_bridge(e, n)?
         record(e.data, about_thing("network", "create", name))
         return n
     }
@@ -75,7 +75,7 @@ pub fn remove_net(e: Engine, name: str) needs { System } fails { Trouble } {
     let n = find_net(e, name)?
     if name == "bridge" { fail trouble("the network bridge is always there") }
     for c in all_containers(e) { if c.links.any({ l => l.network == name }) { fail trouble("the container ${if c.name == "" { c.id[..12].clone() } else { c.name.clone() }} is in the network $name; remove it first") } }
-    remove_bridge(n)
+    remove_bridge(e, n)
     std.sys.Fs.remove(net_file(e, name)) catch { std.sys.IoError { kind, .. } => fail trouble("remove the network $name: $kind") }
     record(e.data, about_thing("network", "destroy", name))
 }

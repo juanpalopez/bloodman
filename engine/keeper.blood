@@ -22,7 +22,9 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
     chdir("${e.data}/layers")?
     let lower = ""
     for l in layers { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
-    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work")
+    // Without root, the marks of overlayfs are in attributes that users may set.
+    let more = if in_user_ns() { ",userxattr" } else { "" }
+    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work$more")
     chdir(if back == "" { "/" } else { back })?
     done?
 }
@@ -31,7 +33,7 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
 pub fn clean_up(e: Engine, c: Container) needs { System } {
     if std.os.target() is .MacOs { end_process(c.vm, c.vm_began); return }
     let _ = try delete(e.setup, c.id, true)
-    disconnect_container(c)
+    disconnect_container(e, c)
     unmount_quiet("${box_of(e, c.id)}/merged")
 }
 
@@ -245,6 +247,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
                     exit_now(0)
                 }
                 try {
+                    if e.net != "" { join_net(e.net)? }
                     let there = dial(address_bits(c.ip)?, doors[i].1)?
                     relay(guest, guest, there)
                 } catch { Trouble { .. } => {} }

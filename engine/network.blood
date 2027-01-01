@@ -18,8 +18,6 @@ pub fn free_address(taken: Vec<str>) -> str fails { Trouble } {
     fail trouble("all addresses for containers are in use")
 }
 
-pub fn has_bridge(name: str) -> bool needs { System } { std.sys.Fs.exists("/sys/class/net/$name") ?? false }
-
 /// The rules of the firewall for a bridge. None lets anything go from one bridge to another.
 priv fn rules_for(n: Net) -> Vec<str> {
     let b = n.bridge
@@ -35,14 +33,18 @@ priv fn rules_for(n: Net) -> Vec<str> {
     ]
 }
 
-priv fn change_rule(how: str, rule: str) -> bool needs { System } fails { Trouble } {
+priv fn change_rule(e: Engine, how: str, rule: str) -> bool needs { System } fails { Trouble } {
     let words = rule.split(" ")
-    run_tool(joined("iptables -w -t ${words[0]} $how".split(" "), words.slice(1, words.len())))?.code == 0
+    // The usual place of the lock is not for users.
+    let tool = if e.net == "" { "iptables" } else { "env XTABLES_LOCKFILE=${e.data}/run/xtables.lock iptables" }
+    let done = run_tool(joined("$tool -w -t ${words[0]} $how".split(" "), words.slice(1, words.len())))?
+    if done.code != 0 && how == "-I" { fail trouble("iptables: ${done.err}") }
+    done.code == 0
 }
 
-pub fn make_bridge(n: Net) needs { System } fails { Trouble } {
+priv fn make_bridge(e: Engine, n: Net) needs { System } fails { Trouble } {
     let b = n.bridge
-    if !has_bridge(b) {
+    if !has_interface(b) {
         let _ = must_run(["ip", "link", "add", b.clone(), "type", "bridge"])?
         let _ = must_run(["ip", "addr", "add", "${n.gateway}/${n.bits}", "dev", b.clone()])?
         let _ = must_run(["ip", "link", "set", b.clone(), "up"])?
@@ -51,49 +53,23 @@ pub fn make_bridge(n: Net) needs { System } fails { Trouble } {
     put_file("/proc/sys/net/ipv6/conf/$b/accept_ra", "0") ?? ()
     put_file("/proc/sys/net/ipv4/ip_forward", "1")?
     for rule in rules_for(n) {
-        if change_rule("-C", rule)? { continue }
-        let words = rule.split(" ")
-        let _ = must_run(joined("iptables -w -t ${words[0]} -I".split(" "), words.slice(1, words.len())))?
+        if change_rule(e, "-C", rule)? { continue }
+        let _ = change_rule(e, "-I", rule)?
         // Version 0.1.0 had a rule here that would let containers into other networks.
-        if rule.contains("! -o bloodman+") { let _ = change_rule("-D", "filter FORWARD -i $b ! -o $b -j ACCEPT")? }
+        if rule.contains("! -o bloodman+") { let _ = change_rule(e, "-D", "filter FORWARD -i $b ! -o $b -j ACCEPT")? }
     }
 }
 
-pub fn remove_bridge(n: Net) needs { System } {
-    for rule in rules_for(n) { let _ = try change_rule("-D", rule) }
-    if has_bridge(n.bridge) { let _ = try run_tool(["ip", "link", "del", n.bridge.clone()]) }
-}
-
-/// Only one at a time may make the bridge. What follows is each container's own affair.
-priv fn share_bridge(e: Engine, n: Net) needs { System } fails { Trouble } {
-    let lock = take_lock(e)?
-    defer close_fd(lock)
-    make_bridge(n)?
-}
-
-/// Gives the container whose first process is `pid` its addresses, each on a cable of its own.
-pub fn connect_container(e: Engine, c: Container, pid: i32) needs { System } fails { Trouble } {
-    let links: Vec<Link> = if c.wishes.network == "bridge" { [Link { network: "bridge", ip: c.ip.clone() }] } else { c.links.clone() }
-    let inside = ""
-    for i in 0..links.len() {
-        let n = find_net(e, links[i].network)?
-        share_bridge(e, n)?
-        let name = cable(c.id, i)
-        let _ = must_run("ip link add $name type veth peer name eth$i netns $pid".split(" "))?
-        let _ = must_run("ip link set $name master ${n.bridge} up".split(" "))?
-        inside.push("addr add ${links[i].ip}/${n.bits} dev eth$i\nlink set eth$i up\n")
-        if i == 0 { inside.push("route add default via ${n.gateway}\n") }
-    }
-    if links.is_empty() { return }
-    let ns = open_fd("/proc/$pid/ns/net", O_RDONLY)?
-    defer close_fd(ns)
+/// Does `work` in the network of the bridge, in a process of its own when that is another one.
+priv fn at_bridge(e: Engine, net: str, work: () -> Result<(), Trouble>) needs { System } fails { Trouble } {
+    if net == "" { return work()? }
     let (read_err, err) = pipe_pair()?
     let helper = fork_now()?
     if helper == 0 {
         let code: i32 = 1
         try {
-            setns(ns, CLONE_NEWNET, "net")?
-            let _ = must_run("ip -batch -".split(" "), inside)?
+            join_net(net)?
+            work()?
             code = 0
         } catch { Trouble { what } => say(err, what) }
         exit_now(code)
@@ -104,12 +80,50 @@ pub fn connect_container(e: Engine, c: Container, pid: i32) needs { System } fai
     if wait_for(helper)? != 0 { fail trouble("connect the container to the network: $said") }
 }
 
-/// Takes the cables away, in case the end of the container did not.
-pub fn disconnect_container(c: Container) needs { System } {
-    for i in 0..std.num.max<u64>(c.links.len(), 1) {
-        let name = cable(c.id, i)
-        if std.sys.Fs.exists("/sys/class/net/$name") ?? false { let _ = try run_tool("ip link del $name".split(" ")) }
+/// Makes the bridge of a network where it is missing. Hold the lock, since only one at a time may.
+pub fn raise_bridge(e: Engine, n: Net) needs { System } fails { Trouble } {
+    if e.net != "" { open_uplink(e.data)? }
+    at_bridge(e, e.net) { => try make_bridge(e, n) }?
+}
+
+pub fn remove_bridge(e: Engine, n: Net) needs { System } {
+    let _ = try at_bridge(e, e.net) { =>
+        try {
+            for rule in rules_for(n) { let _ = change_rule(e, "-D", rule)? }
+            if has_interface(n.bridge) { let _ = run_tool(["ip", "link", "del", n.bridge.clone()])? }
+        }
     }
+}
+
+priv fn share_bridge(e: Engine, n: Net) needs { System } fails { Trouble } {
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    raise_bridge(e, n)?
+}
+
+/// Gives the container whose first process is `pid` its addresses, each on a cable of its own.
+pub fn connect_container(e: Engine, c: Container, pid: i32) needs { System } fails { Trouble } {
+    let links: Vec<Link> = if c.wishes.network == "bridge" { [Link { network: "bridge", ip: c.ip.clone() }] } else { c.links.clone() }
+    if links.is_empty() { return }
+    let outside: Vec<str> = []
+    let inside = ""
+    for i in 0..links.len() {
+        let n = find_net(e, links[i].network)?
+        share_bridge(e, n)?
+        let name = cable(c.id, i)
+        outside.push("ip link add $name type veth peer name eth$i netns $pid")
+        outside.push("ip link set $name master ${n.bridge} up")
+        inside.push("addr add ${links[i].ip}/${n.bits} dev eth$i\nlink set eth$i up\n")
+        if i == 0 { inside.push("route add default via ${n.gateway}\n") }
+    }
+    at_bridge(e, e.net) { => try { for line in outside { let _ = must_run(line.split(" "))? } } }?
+    at_bridge(e, "/proc/$pid/ns/net") { => try { let _ = must_run("ip -batch -".split(" "), inside)? } }?
+}
+
+/// Takes the cables away, in case the end of the container did not.
+pub fn disconnect_container(e: Engine, c: Container) needs { System } {
+    let names = [cable(c.id, i) for i in 0..std.num.max<u64>(c.links.len(), 1)]
+    let _ = try at_bridge(e, e.net) { => try { for name in names { if has_interface(name) { let _ = run_tool("ip link del $name".split(" "))? } } } }
 }
 
 /// The name servers of the machine, without those that answer only on the machine itself.
@@ -163,7 +177,7 @@ pub fn address_bits(text: str) -> u32 fails { Trouble } {
 /// Starts to listen, for `relay` to answer.
 pub fn listen_on(p: Port) -> i32 needs { System } fails { Trouble } {
     std.os.into_raw(move std.sys.Net.listen(.v4(std.sys.Ipv4Addr.from_bits(p.address), p.outside), std.sys.ListenOptions {}) catch {
-        std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind"),
+        std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind${if p.outside < 1024 && in_user_ns() { "; without root, ports start at 1024 unless the setting net.ipv4.ip_unprivileged_port_start says otherwise" } else { "" }}"),
     })
 }
 

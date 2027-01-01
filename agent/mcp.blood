@@ -85,6 +85,8 @@ pub fn mcp_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Tr
 
 /// Who started this by way of sudo, as USER:GROUP in numbers, or nothing.
 priv fn person_behind() -> str needs { System } fails { Trouble } {
+    // In a user namespace this has the rights of a user already, and the numbers there are others.
+    if in_user_ns() { return "" }
     let .Some(uid) = std.sys.Env.var("SUDO_UID") else { return "" }
     let .Some(gid) = std.sys.Env.var("SUDO_GID") else { fail trouble("mcp: sudo set SUDO_UID but not SUDO_GID, so the person's group is not known") }
     "${number(uid, "user")?}:${number(gid, "group")?}"
@@ -457,7 +459,7 @@ priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value
     let all = if t.late { "ended after $seconds seconds, its time limit" } else { "exit code ${t.code}, after ${took / 1000}.${took % 1000 / 100} seconds" }
     for (title, text) in [("stdout", t.out.text()), ("stderr", t.err.text())] { if text != "" { all.push("\n--- $title\n$text") } }
     if !refused.is_empty() {
-        all.push("\n--- refused hosts\n${std.text.join(refused, " ")}\nOnly the person can open a host: sudo bloodman sandbox allow ${c.name} HOST")
+        all.push("\n--- refused hosts\n${std.text.join(refused, " ")}\nOnly the person can open a host: ${if on_mac() || in_user_ns() { "" } else { "sudo " }}bloodman sandbox allow ${c.name} HOST")
     }
     all
 }

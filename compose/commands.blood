@@ -65,9 +65,18 @@ priv fn options_of(what: str) -> (str, str, str) fails { Trouble } {
     }
 }
 
+priv const TOP_FLAGS: str = "help from-mac"
+priv const TOP_SHORT: str = "h=help f=file p=project-name"
+
+/// Which command of `compose` it is, before anything else is read.
+pub fn compose_word(args: Vec<str>) -> str fails { Trouble } {
+    let w = split_words(args, TOP_FLAGS, COMPOSE_VALUES, TOP_SHORT, 1)?
+    if w.has("help") || w.rest.is_empty() || (w.rest.len() > 1 && w.rest[1] == "--help") { "help" } else { w.rest[0].clone() }
+}
+
 /// Reads the command line and the files, here where the person is.
 pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trouble } {
-    let top = split_words(args, "help from-mac", COMPOSE_VALUES, "h=help f=file p=project-name", 1)?
+    let top = split_words(args, TOP_FLAGS, COMPOSE_VALUES, TOP_SHORT, 1)?
     if top.has("help") || top.rest.is_empty() || top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help") { out("$COMPOSE_HELP\n"); return ComposeCall { done: true } }
     let what = top.rest[0].clone()
     let (flags, values, short) = options_of(what)?

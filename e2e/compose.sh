@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs a Compose project from its first start to its end.
-# usage: e2e/compose.sh out/bloodman    (as root, with access to Docker Hub)
+# usage: e2e/compose.sh out/bloodman    (as root or as a user, with access to Docker Hub)
 # It leaves its files in /tmp/bloodman-compose.*
 V=$(realpath "$1")
 BOX=$(mktemp -d /tmp/bloodman-compose.XXXX); export BLOODMAN_DATA=$BOX/data

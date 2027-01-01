@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks networks, names, volumes, health checks and restarts.
-# usage: e2e/networks.sh out/bloodman    (as root, with access to Docker Hub)
+# usage: e2e/networks.sh out/bloodman    (as root or as a user, with access to Docker Hub)
 V=$(realpath "$1")
 export BLOODMAN_DATA=${BLOODMAN_DATA:-$(mktemp -d /tmp/bloodman-networks.XXXX)}
 pass=0; all=0
@@ -35,7 +35,7 @@ check "a name that is gone" "1" "$("$V" exec web wget -T 3 -qO- http://api/ >/de
 "$V" run -d --name pub --network back -e NAME=pub -p 127.0.0.1:18092:80 alpine sh -c "$serve" >/dev/null; sleep 0.3
 check "published port" "from pub" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18092/)"
 "$V" rm -f web plain lone pub >/dev/null; "$V" network rm front back >/dev/null
-check "nothing left of networks" "0 0" "$(ls /sys/class/net | grep -c '^bloodman-') $(iptables-save | grep -c 'bloodman-')"
+check "nothing left of networks" "0 0" "$(ls /sys/class/net | grep -c '^bloodman-') $(iptables-save 2>/dev/null | grep -c 'bloodman-')"
 
 check "a new volume has the image's files" "$("$V" run --rm alpine ls /etc/apk | tr '\n' ' ')" "$("$V" run --rm -v seeded:/etc/apk alpine ls /etc/apk | tr '\n' ' ')"
 check "and the owner" "1777 1777" "$("$V" run --rm alpine stat -c %a /tmp) $("$V" run --rm -v tmp:/tmp alpine stat -c %a /tmp)"

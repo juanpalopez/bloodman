@@ -85,7 +85,7 @@ pub fn image_for(e: Engine, s: PlannedService, pull_word: str) -> Image needs { 
 }
 
 /// What tells whether a container is still as the file wants it.
-priv fn mark_of(s: PlannedService) -> str {
+priv fn service_mark(s: PlannedService) -> str {
     std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("${quoted_list(s.words)}${quoted_list(s.networks)}${s.container_name}")))
 }
 
@@ -133,7 +133,7 @@ pub fn bring_up(e: Engine, plan: Plan, some: Vec<PlannedService>, how: UpWishes)
         stop_together(e, plan, extra, how.time)?
         for c in extra { remove_quietly(e, c); tell("${c.name}: removed") }
         for n in 1..=scale {
-            let mark = mark_of(s)
+            let mark = service_mark(s)
             let old = mine.find({ c => number_of(c) == n })
             let fresh = old is .None
             if old is .Some(c) {

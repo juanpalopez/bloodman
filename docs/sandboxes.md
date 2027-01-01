@@ -13,13 +13,17 @@ A sandbox is an image in a virtual machine of its own. It is made for programs s
 
 ## Start one
 
-Sandboxes need a few more tools than containers. [Install](install.md) lists them. On a Mac, leave out `sudo` in the commands below.
+Sandboxes need a few more tools than containers. [Install](install.md) lists them. On Linux, sandboxes work with or without root, as [containers](containers.md) do. Without root:
+
+- **The kernel has to be a file you can read.** Ubuntu, for one, keeps its kernels for root only. [Make a copy](install.md#sandboxes-without-root), and add `--kernel FILE` to the commands below that start with `bloodman sandbox run`.
+- **You should be in the group [`kvm`](install.md#sandboxes-without-root).** Otherwise the sandbox runs on an emulated processor, which is slow.
+- **You can share only directories that belong to you.**
 
 Go to the project you want to share, and start a shell:
 
 ```bash
 cd ~/my-project
-sudo bloodman sandbox run -it --name work --allow dev node:22 bash
+bloodman sandbox run -it --name work --allow dev node:22 bash
 ```
 
 You are root in a fresh Linux machine, in a directory with the same path as on yours. Files you write there appear on your machine at once, and belong to the owner of the directory.
@@ -27,9 +31,9 @@ You are root in a fresh Linux machine, in a directory with the same path as on y
 When the command ends, the sandbox stops and keeps its files. Go on with it later, or delete it:
 
 ```bash
-sudo bloodman start work
-sudo bloodman exec -it work bash
-sudo bloodman rm -f work
+bloodman start work
+bloodman exec -it work bash
+bloodman rm -f work
 ```
 
 `ps`, `logs`, `exec`, `stop`, `start`, `rm` and `inspect` work for sandboxes as they do for containers. Use `-d` to start one and leave it running, and `--rm` to delete it when its command ends.
@@ -48,13 +52,13 @@ A new sandbox reaches nothing. Each `--allow` opens one thing:
 You can open more while the sandbox runs, with no restart:
 
 ```bash
-sudo bloodman sandbox allow work docs.example.net
+bloodman sandbox allow work docs.example.net
 ```
 
 The log shows every attempt, so you can see what a program wanted and didn't get:
 
 ```console
-$ sudo bloodman sandbox log work
+$ bloodman sandbox log work
 2027-01-01T02:53:09.858088101Z deny example.org:80
 2027-01-01T02:53:10.161756781Z deny cdn.alpinelinux.org:443
 ```
@@ -73,7 +77,7 @@ With `--key`, a program can use an API without ever holding its key:
 
 ```bash
 export ANTHROPIC_API_KEY=...
-sudo -E bloodman sandbox run -it --name work --allow dev --key anthropic node:22 bash
+bloodman sandbox run -it --name work --allow dev --key anthropic node:22 bash
 ```
 
 Inside, the program finds a placeholder and an address on the proxy:
@@ -96,12 +100,12 @@ For another API, name the three parts. An API that wants `Authorization: Bearer 
 
 ```bash
 export ACME_KEY=...
-sudo -E bloodman sandbox run -it --key "acme=api.acme.dev,Authorization: Bearer,ACME_KEY" alpine sh
+bloodman sandbox run -it --key "acme=api.acme.dev,Authorization: Bearer,ACME_KEY" alpine sh
 ```
 
 The program inside then uses `ACME_BASE_URL`.
 
-Bloodman saves the name of the variable and never the key, so the variable must be set again when you `start` the sandbox. Use `sudo -E`, or `sudo` drops it.
+Bloodman saves the name of the variable and never the key, so the variable must be set again when you `start` the sandbox. If you use `sudo`, write `sudo -E`, or `sudo` drops it.
 
 ## Choose what it shares
 

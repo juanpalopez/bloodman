@@ -13,7 +13,7 @@ group: Use Bloodman
 
 ## Set it up
 
-On Linux, Bloodman needs root, and an agent can't type your password. So allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
+On Linux, let the agent start Bloodman as root, through one `sudo` rule. The rule is what holds the agent to your limits, as [Without root](#without-root) explains. An agent can't type your password, so allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
 
 ```text
 ana ALL=(root) NOPASSWD: /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
@@ -68,6 +68,10 @@ When the agent needs another host, it is told to ask you. Open it for one sandbo
 ```bash
 sudo bloodman sandbox allow NAME docs.example.net
 ```
+
+### Without root
+
+On Linux, `bloodman mcp` also runs [without root](security.md#without-root), and then needs no `sudo` rule. But an agent that runs as you and has a shell of its own can call `bloodman` directly, and so get around every limit in the table. The limits hold only for an agent that reaches your machine through `bloodman mcp` alone. With the `sudo` rule, `sudo` is what makes them hold.
 
 ## If the agent uses the command line
 

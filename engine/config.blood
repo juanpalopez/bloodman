@@ -201,7 +201,7 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
     Spec {
         process: .Some(process), root: .Some(Root { path: rootfs.clone(), readonly: w.read_only }), hostname: w.hostname.clone(), mounts,
         linux: LinuxPart {
-            namespaces: [Namespace { kind: k.clone() } for k in kinds], cgroup: "/bloodman/${c.id}", devices,
+            namespaces: [Namespace { kind: k.clone() } for k in kinds], cgroup: "${e.group}/${c.id}", devices,
             resources: .Some(Resources {
                 devices: rules, memory: .Some(Memory { limit: w.memory, swap: w.memory }),
                 cpu: if w.cpus == "" { .None } else { .Some(Cpu { quota: .Some(parse_cpus(w.cpus)?), period: .Some(100_000) }) },

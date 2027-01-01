@@ -54,10 +54,10 @@ Both get the same `run -d` command for each container, eight at once. Three roun
 
 Before you quote this:
 
-- Docker does more for each container, such as events and health checks, and it is a client that talks to a daemon.
+- If your recording is from version 0.1.0, Bloodman didn't handle events and health checks then, and Docker did. Adding them [didn't change](../../docs/compare.md) how fast one container starts. Where the difference comes from is not measured.
 - Without a network is the best case for Bloodman. With one, the gap is much smaller.
-- This is about starting many at once. Once they run, containers of both are processes on the same kernel, and equally fast.
-- These are containers and not [sandboxes](../../docs/sandboxes.md). A sandbox is a virtual machine and takes far longer to start.
+- This is about starting many at once. Once they run, containers of both are processes on the same kernel.
+- These are containers and not [sandboxes](../../docs/sandboxes.md). A sandbox is a virtual machine, and none was measured here.
 
 ## How many?
 

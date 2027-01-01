@@ -323,17 +323,16 @@ priv fn open_flags(flags: i32) -> i32 {
     out
 }
 
-/// The file of this program, with links followed.
+/// What to start to run this same program again. On Linux it has no other name that is sure: the file
+/// may have been replaced, or this is a sealed copy in memory.
 pub fn own_program() -> str needs { System } fails { Trouble } {
-    let path = "/proc/self/exe"
-    if std.os.target() is .MacOs {
-        let buf = [0u8; 4096]
-        let size: u32 = 4096
-        if Linux.c_own_path(mut buf, mut size) != 0 { fail trouble("find the file of this program") }
-        let end: u64 = 0
-        while end < 4096 && buf[end] != 0 { end += 1 }
-        path = std.bytes.to_str(buf[..end]) ?? ""
-    }
+    if !(std.os.target() is .MacOs) { return "/proc/self/exe" }
+    let buf = [0u8; 4096]
+    let size: u32 = 4096
+    if Linux.c_own_path(mut buf, mut size) != 0 { fail trouble("find the file of this program") }
+    let end: u64 = 0
+    while end < 4096 && buf[end] != 0 { end += 1 }
+    let path = std.bytes.to_str(buf[..end]) ?? ""
     std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, .. } => fail trouble("find the file of this program: $kind") }
 }
 
@@ -702,7 +701,8 @@ pub fn take_terminal(fd: i32) needs { System } fails { Trouble } {
 
 /// Runs the caller's own program from a sealed copy in memory, unless it already does. A container
 /// can reach the file of a program that enters it (CVE-2019-5736); this one it can only read.
-pub fn run_sealed(argv: Vec<str>) needs { System } fails { Trouble } {
+/// `more` is added to its environment.
+pub fn run_sealed(argv: Vec<str>, more: Vec<str> = []) needs { System } fails { Trouble } {
     let own = open_fd("/proc/self/exe", O_RDONLY)?
     defer close_fd(own)
     // F_GET_SEALS, and the four seals: no seal more, no shrinking, no growing, no writing.
@@ -716,6 +716,7 @@ pub fn run_sealed(argv: Vec<str>) needs { System } fails { Trouble } {
     }
     let _ = told("seal the copy", try Linux.c_fcntl(copy, 1033, 15))?
     let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
+    for w in more { env.push(w.clone()) }
     exec_now("/proc/self/fd/$copy", argv, env)?
 }
 

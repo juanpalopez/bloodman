@@ -15,7 +15,7 @@ Options go before the image or the container's name. What comes after belongs to
 
 | Option | Meaning |
 | --- | --- |
-| `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman`, and `~/.bloodman` on a Mac. |
+| `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman` for root, `~/.local/share/bloodman` for other users, and `~/.bloodman` on a Mac. |
 | `--version`, `-v` | Print the version |
 | `--help`, `-h` | Print the list of commands |
 
@@ -146,7 +146,7 @@ Containers in a network of your own find each other by name, and containers outs
 | `--key NAME` | `anthropic`, `openai`, or `NAME=HOST,HEADER,VARIABLE`. Can be given more than once. |
 | `--memory SIZE` | By default half of the machine's, and at most 4 GB. At least `256m`. |
 | `--cpus N` | A whole number. By default all, and at most 4. |
-| `--kernel FILE` | The kernel to boot. By default the newest in `/boot` that has modules. |
+| `--kernel FILE` | The kernel to boot. By default the newest in `/boot` that has modules. Without root, it has to be a file you can read. |
 | `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md#sandboxes). `-` reads the input. |
 
 `dev` stands for these hosts:
@@ -233,7 +233,7 @@ Before the command you can give `--root DIR` for its state (by default `/run/blo
 | `HTTPS_PROXY`, `NO_PROXY` | Your own proxy, if your machine needs one. Used for downloads and for what sandboxes send. |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The keys for `--key anthropic` and `--key openai` |
 
-`sudo` drops most variables. Use `sudo -E` to keep them.
+If you use `sudo`, it drops most variables. `sudo -E` keeps them.
 
 ## Exit codes
 
