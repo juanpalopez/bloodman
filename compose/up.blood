@@ -83,18 +83,18 @@ pub fn ready_ground(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>) nee
 pub fn image_for(e: Engine, s: PlannedService, pull_word: str, build: str) -> Image needs { System } fails { Trouble } {
     let policy = if pull_word == "" { s.pull.clone() } else { pull_word.clone() }
     let name = parse_image(s.image)?
-    let here = find_image(e.data, name)
+    let here = find_image(e.data, name, s.arch)
     if s.context != "" {
         // Never downloaded, even where the file names it: the name may be somebody else's in a registry.
         if here is .Some(i) { if build == "never" || (build == "" && s.pull != "build") { return i } }
         if build == "never" { fail trouble("the image ${s.image} of the service ${s.name} is not built yet; leave out --no-build") }
         build_member(e, s)?
-        return find_image(e.data, name) ?? fail trouble("the image ${s.image} is gone")
+        return find_image(e.data, name, s.arch) ?? fail trouble("the image ${s.image} is gone")
     }
-    if policy == "always" { return pull(e.data, name)? }
+    if policy == "always" { return pull(e.data, name, s.arch)? }
     if here is .Some(i) { return i }
     if policy == "never" { fail trouble("the image ${s.image} is not here, and is not to be downloaded") }
-    pull(e.data, name)?
+    fetch_missing(e.data, name, s.arch)?
 }
 
 /// Builds the image of a service, in a process of its own because a build changes what its process sees.

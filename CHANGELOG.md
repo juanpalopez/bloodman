@@ -10,6 +10,7 @@ What changed for people who use Bloodman. The notes of a release are its part of
 - **Faster ports:** the connections to a container's published ports no longer need a process each. Many short connections are served several times as fast, and many open ones take about a tenth of the memory.
 - **Events, health checks, restart rules** and commands for volumes.
 - **Updates on a Mac:** the Linux machine for containers starts again with the new version by itself, unless something runs in it.
+- **Images for another processor:** `--platform linux/amd64` runs and builds x86-64 images on a Mac with Apple silicon, in an emulator. On Linux it works in both directions, with the emulator from your distribution.
 - **Kubernetes and Nomad:** tested as the runtime of both. See [Use it under Kubernetes and Nomad](docs/kubernetes.md).
 
 ## [0.1.1]

@@ -3,7 +3,7 @@
 namespace bloodman
 
 /// What Compose knows and Bloodman does not do yet, so that the answer is better than "unknown".
-priv const NOT_YET: str = "build depends_on networks links secrets configs logging platform pull_policy shm_size sysctls ipc pid uts userns_mode group_add cgroup cgroup_parent device_cgroup_rules domainname dns_search dns_opt extends profiles scale mac_address oom_score_adj runtime gpus annotations memswap_limit mem_reservation cpu_shares cpuset volumes_from storage_opt isolation develop provider post_start pre_start pre_stop"
+priv const NOT_YET: str = "build depends_on networks links secrets configs logging pull_policy shm_size sysctls ipc pid uts userns_mode group_add cgroup cgroup_parent device_cgroup_rules domainname dns_search dns_opt extends profiles scale mac_address oom_score_adj runtime gpus annotations memswap_limit mem_reservation cpu_shares cpuset volumes_from storage_opt isolation develop provider post_start pre_start pre_stop"
 
 /// The settings of a sandbox, which stand under `x-bloodman`, where other programs leave them alone.
 priv const SANDBOX_KEYS: str = "workspace allow keys share_git kernel"
@@ -44,6 +44,7 @@ pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
             },
             "env_file" => for f in env_files(v)? { s.given.push(("env-file", from_dir(f, dir, home))) },
             "working_dir" => s.given.push(("workdir", word_of(key, v)?)),
+            "platform" => s.given.push(("platform", word_of(key, v)?)),
             "user" => s.given.push(("user", word_of(key, v)?)),
             "hostname" => s.given.push(("hostname", word_of(key, v)?)),
             "restart" => s.given.push(("restart", word_of(key, v)?)),

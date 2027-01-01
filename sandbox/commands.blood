@@ -129,6 +129,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     // Set by `bloodman mcp` for an image that the person did not name.
     let public = w.has("public")
     let image = if std.os.target() is .MacOs { image_on_mac(e, w.rest[0], public)? } else if public { public_image(e, w.rest[0])? } else { need_image(e, w.rest[0])? }
+    only_own_kind(image)?
     let id = new_id()?
     let c = Container {
         id: id.clone(), name: w.get("name"), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(), defaults: image.defaults.clone(), created: now_text(),

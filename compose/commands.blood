@@ -256,7 +256,7 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
                 for s in plan.services {
                     if rmi == "local" && (s.context == "" || s.named) { continue }
                     if !w.rest.is_empty() && !w.rest.contains(s.name) { continue }
-                    if find_image(e.data, parse_image(s.image)?) is .None { continue }
+                    if kept_image(e.data, parse_image(s.image)?) is .None { continue }
                     remove_image_command(e, [s.image.clone()])?
                     tell("${s.image}: removed")
                 }
@@ -304,9 +304,9 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
         "pull" => {
             let done: Vec<str> = []
             for s in plan.services {
-                if s.context != "" || done.contains(s.image) { continue }
-                done.push(s.image.clone())
-                let _ = pull(e.data, parse_image(s.image)?)?
+                if s.context != "" || done.contains("${s.image} ${s.arch}") { continue }
+                done.push("${s.image} ${s.arch}")
+                let _ = pull(e.data, parse_image(s.image)?, s.arch)?
                 tell("${s.image}: downloaded")
             }
         }

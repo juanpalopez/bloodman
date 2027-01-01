@@ -49,6 +49,9 @@ jobs:
       - run: sudo bash e2e/engine.sh out/bloodman
       - uses: ./.github/actions/setup-docker
       - run: sudo bash e2e/build.sh out/bloodman
+      - run: sudo apt-get install -y -qq qemu-user-static
+      # Intel images on ARM, as on a Mac.
+      - run: sudo bash e2e/platform.sh out/bloodman
 
   # A minute on a Mac costs ten of the minutes that a private repository has, so there it waits for main.
   mac:
@@ -70,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [engine, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad]
+        test: [engine, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad, platform]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -98,12 +101,15 @@ jobs:
           sudo tar -xzf "$RUNNER_TEMP/crictl.tar.gz" -C /usr/local/bin crictl
       # The machine's own kernel is made for Azure and lacks the file system that sandboxes share files with.
       - name: Get QEMU and a kernel for sandboxes
-        if: matrix.test == 'sandbox' || matrix.test == 'agent'
+        if: matrix.test == 'sandbox' || matrix.test == 'agent' || matrix.test == 'platform'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs linux-image-virtual
           ls -l /dev/kvm
           echo "KERNEL=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - name: Get the emulator for ARM
+        if: matrix.test == 'platform'
+        run: sudo apt-get install -y -qq qemu-user-static
       - name: Get K3s
         if: matrix.test == 'kubernetes'
         env:

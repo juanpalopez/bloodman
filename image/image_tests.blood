@@ -80,3 +80,13 @@ test "extra headers say their own length" {
         assert r.len() == 1 && r[0].0 == key && r[0].1.len() == n
     } }
 }
+
+test "platforms" {
+    for (word, arch) in [("linux/amd64", "amd64"), ("linux/x86_64", "amd64"), ("AMD64", "amd64"), ("linux/arm64/v8", "arm64"), ("aarch64", "arm64"), ("", "")] { assert(((try read_platform(word)).ok() ?? "none") == arch) }
+    for bad in ["linux", "linux/", "linux/arm/v7", "linux/amd64/v3", "windows/amd64", "linux/arm64/v8/x", "linux/amd64,linux/arm64"] { assert((try read_platform(bad)).is_err()) }
+    let entry = "enabled\ninterpreter /usr/bin/qemu-x86_64\nflags: PF\noffset 0\nmagic 7f454c4602010100000000000000000002003e00\nmask fffffffffffefefcfffffffffffffffffeffffff\n"
+    assert(entry_runs(entry, "3e00"))
+    assert(!entry_runs(entry, "b700"))
+    assert(!entry_runs(entry.replace("flags: PF", "flags: P"), "3e00"))
+    assert(!entry_runs(entry.replace("enabled", "disabled"), "3e00"))
+}

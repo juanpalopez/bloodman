@@ -14,6 +14,8 @@ pub struct PlannedService {
     pub words: Vec<str> = []
     /// The words of its entrypoint after the program, which `compose run` keeps before another command.
     pub after_entrypoint: Vec<str> = []
+    /// The kind of processor it is for, or nothing.
+    pub arch: str = ""
     /// As `--network` takes them.
     pub networks: Vec<str> = []
     pub container_name: str = ""
@@ -360,6 +362,11 @@ priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> Plann
             out.networks.push("name=${net.name},${std.text.join(["alias=$a" for a in names], ",")}")
         }
     }
+    for (k, v) in r.given { if k == "platform" { out.arch = read_platform(v)? } }
+    if out.context != "" && out.arch != "" {
+        let named = [read_platform(x[11..])? for x in out.build if x.starts_with("--platform=")]
+        if named.is_empty() { out.build.push("--platform=linux/${out.arch}") } else if named[0] != out.arch { fail trouble("platform is linux/${out.arch}, and build.platforms has another one") }
+    }
     out.words = flat_words(with_service(Words {}, r, RUN_FLAGS, RUN_VALUES)?, RUN_FLAGS)
     out
 }
@@ -385,7 +392,7 @@ priv fn read_build(p: Project, t: Tree, home: str, mut out: PlannedService) need
             "target" | "network" => w.push("--$key=${word_of(full, v)?}"),
             "platforms" => {
                 let all = words_of(full, v)?
-                if all.len() > 1 { fail trouble("$full: Bloodman builds for one kind of processor only, that of this machine") }
+                if all.len() > 1 { fail trouble("$full: Bloodman builds for one platform at a time") }
                 for x in all { w.push("--platform=$x") }
             }
             "no_cache" | "pull" => {

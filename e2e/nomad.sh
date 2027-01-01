@@ -137,7 +137,9 @@ how() {
   for _ in $(seq 40); do
     nom job allocs -json "$1" | python3 -Ic '
 import json, sys
-a = sorted(json.load(sys.stdin), key=lambda a: -a["CreateIndex"])[0]
+all = sorted(json.load(sys.stdin), key=lambda a: -a["CreateIndex"])
+if not all: sys.exit(1)  # Nomad has not placed it yet.
+a = all[0]
 t = list((a["TaskStates"] or {"": {"State": "", "Events": []}}).values())[0]
 if t["State"] != "dead": sys.exit(1)
 ends = [e["Details"] for e in t["Events"] if e["Type"] == "Terminated"]

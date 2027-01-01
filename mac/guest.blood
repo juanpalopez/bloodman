@@ -194,6 +194,7 @@ pub fn mac_request(args: Vec<str>) -> Option<i32> needs { System } fails { Troub
         "make-disk" | "make-public-disk" => {
             if args.len() != 3 { fail trouble("${args[0]} needs an image and a name for the answer") }
             let image = if args[0] == "make-public-disk" { public_image(e, args[1])? } else { need_image(e, args[1])? }
+            only_own_kind(image)?
             let path = "/mac/disks/${image.id[7..]}.ext4"
             if !(std.sys.Fs.exists(path) ?? false) {
                 std.sys.Stdio.eprintln("making a disk from the image")

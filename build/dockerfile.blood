@@ -338,6 +338,8 @@ pub struct StageText {
     /// What `FROM` names, with its variables replaced: an image, another stage or `scratch`.
     pub base: str = ""
     pub line: u64 = 0
+    /// The kind of processor that was asked for, or nothing.
+    pub arch: str = ""
     pub steps: Vec<Step> = []
 }
 
@@ -362,7 +364,7 @@ pub fn Plan.source(p: Plan, word: str, before: u64) -> Option<u64> {
 }
 
 /// Splits the instructions into stages. `given` are the values of `--build-arg`, and `facts` what is known
-/// of this machine, such as `TARGETARCH`.
+/// of this machine, such as `TARGETARCH`. `platform` is for the stages that name none, and may be nothing.
 pub fn plan_stages(d: Dockerfile, given: Map<str, str>, facts: Map<str, str>, platform: str) -> Plan fails { Trouble } {
     let p = Plan { escape: d.escape }
     for s in d.steps {
@@ -375,8 +377,8 @@ pub fn plan_stages(d: Dockerfile, given: Map<str, str>, facts: Map<str, str>, pl
             if words.len() != 1 && !(words.len() == 3 && words[1].lower() == "as") { fail trouble("line ${s.line}: FROM should look like FROM image, or FROM image AS name") }
             if words[0] == "" { fail trouble("line ${s.line}: FROM names no image. An argument in it needs a value: ARG NAME=value before the first FROM, or --build-arg") }
             let asked = expand(s.flag("platform"), vars, d.escape)?
-            if asked != "" { check_platform(asked, platform) catch { Trouble { what } => fail trouble("line ${s.line}: $what") } }
-            p.stages.push(StageText { name: if words.len() == 3 { words[2].lower() } else { "" }, base: words[0].clone(), line: s.line })
+            let arch = read_platform(if asked != "" { asked } else { platform.clone() }) catch { Trouble { what } => fail trouble("line ${s.line}: $what") }
+            p.stages.push(StageText { name: if words.len() == 3 { words[2].lower() } else { "" }, base: words[0].clone(), line: s.line, arch })
             continue
         }
         if p.stages.is_empty() {
@@ -407,13 +409,6 @@ pub fn arg_words(s: Step, vars: Map<str, str>, escape: u8) -> Vec<(str, Option<s
         out.push((w[..at].clone(), value))
     }
     out
-}
-
-/// Bloodman runs programs of this machine's processor only.
-pub fn check_platform(asked: str, own: str) fails { Trouble } {
-    let a = asked.lower().replace("x86_64", "amd64").replace("aarch64", "arm64").replace("arm64/v8", "arm64")
-    let full = if a.contains("/") { a.clone() } else if a == "linux" { own.clone() } else { "linux/$a" }
-    if full != own { fail trouble("the platform $asked is not supported here; this machine builds for $own") }
 }
 
 /// Which stages the stage `goal` needs, itself included. Others are not built.
