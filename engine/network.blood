@@ -114,23 +114,88 @@ pub fn dial(address: u32, port: u16) -> i32 needs { System } fails { Trouble } {
     })
 }
 
-/// Copies bytes both ways until both sides are done.
-pub fn relay(a_in: i32, a_out: i32, b: i32) needs { System } {
-    let part = [0u8; 65536]
-    let from_a = true
-    let from_b = true
-    while from_a || from_b {
-        let has = wait_fd([if from_a { a_in } else { -1 }, if from_b { b } else { -1 }], [1, 1], -1)
-        if has[0] != 0 {
-            let n = read_fd(a_in, mut part)
-            if n == 0 || !write_fd(b, part[..n]) { from_a = false; end_writing(b) }
-        }
-        if has[1] != 0 {
-            let n = read_fd(b, mut part)
-            if n == 0 || !write_fd(a_out, part[..n]) {
-                from_b = false
-                end_writing(a_out)
+/// One direction of a relay. The bytes wait in a pipe, so they never come into this program.
+priv struct Flow {
+    from: i32
+    to: i32
+    pipe_in: i32
+    pipe_out: i32
+    /// Bytes in the pipe. More are taken only when it is empty.
+    held: u64 = 0
+    open: bool = true
+    /// False once the kernel said that it cannot splice here.
+    splices: bool = true
+}
+
+priv const RELAY_PART: u64 = 1 << 20
+
+priv fn flow(from: i32, to: i32) -> Flow needs { System } {
+    let made = try pipe_pair()
+    if made is .Ok((pipe_in, pipe_out)) {
+        widen_pipe(pipe_in, RELAY_PART)
+        return Flow { from, to, pipe_in, pipe_out }
+    }
+    Flow { from, to, pipe_in: -1, pipe_out: -1, splices: false }
+}
+
+/// Moves what can be moved now. Stops after some turns, so that the other direction gets its own.
+priv fn advance(mut f: Flow, mut part: [u8]) needs { System } {
+    for _ in 0..16 {
+        if !f.open { break }
+        if f.splices {
+            if f.held == 0 {
+                match splice_fd(f.from, f.pipe_out, RELAY_PART) {
+                    .Some(n) => { f.held = n }
+                    .NotNow => return,
+                    .End => { f.open = false }
+                    .Unable => { f.splices = false; return }
+                }
+            } else {
+                match splice_fd(f.pipe_in, f.to, f.held) {
+                    .Some(n) => { f.held -= n }
+                    .NotNow => return,
+                    .End => { f.open = false }
+                    .Unable => {
+                        // What is in the pipe already goes the old way.
+                        f.splices = false
+                        while f.held > 0 {
+                            let most = std.num.min<u64>(f.held, part.len())
+                            let n = read_fd(f.pipe_in, mut part[..most])
+                            if n == 0 || !write_fd(f.to, part[..n]) { f.open = false; f.held = 0; break }
+                            f.held -= n
+                        }
+                    }
+                }
             }
+        } else {
+            if wait_fd([f.from], [1], 0)[0] == 0 { return }
+            let n = read_fd(f.from, mut part)
+            if n == 0 || !write_fd(f.to, part[..n]) { f.open = false }
+            break
         }
     }
+    if !f.open { end_writing(f.to) }
+}
+
+/// Moves bytes both ways until both sides are done. Neither direction waits for the other, as long as
+/// the kernel can splice. Whoever calls this has already decided that the two may talk.
+pub fn relay(a_in: i32, a_out: i32, b: i32) needs { System } {
+    // Standard input and output may be shared with the program that started this one.
+    if a_in == a_out { never_wait(a_in) }
+    never_wait(b)
+    let part = [0u8; 65536]
+    let there = flow(a_in, b)
+    let back = flow(b, a_out)
+    while there.open || back.open {
+        let fds: Vec<i32> = []
+        let events: Vec<u32> = []
+        for (open, held, from, to) in [(there.open, there.held, there.from, there.to), (back.open, back.held, back.from, back.to)] {
+            fds.push(if !open { -1 } else if held > 0 { to } else { from })
+            events.push(if held > 0 { 4 } else { 1 })
+        }
+        let has = wait_fd(fds, events, -1)
+        if has[0] != 0 { advance(mut there, mut part) }
+        if has[1] != 0 { advance(mut back, mut part) }
+    }
+    for f in [there.pipe_in, there.pipe_out, back.pipe_in, back.pipe_out] { if f >= 0 { close_fd(f) } }
 }
