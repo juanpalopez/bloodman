@@ -7,7 +7,7 @@ group: Use Bloodman
 
 # Build and push images
 
-Bloodman reads the Dockerfiles you have. On a Mac, and on a Linux machine set up to run [without root](security.md#without-root), leave out `sudo`.
+Bloodman reads the Dockerfiles you have. If you run Bloodman as root on Linux, put `sudo` before every command here. Images belong to whoever builds them, so [stay with one way](containers.md).
 
 ## Build
 
@@ -28,8 +28,8 @@ ENTRYPOINT ["/hello"]
 Build it in its directory, and run it:
 
 ```bash
-sudo bloodman build -t hello .
-sudo bloodman run --rm -p 8080:8080 hello
+bloodman build -t hello .
+bloodman run --rm -p 8080:8080 hello
 ```
 
 What the steps print goes to the error output. The image's ID alone goes to the output, so a script can use `id=$(bloodman build -q .)`.
@@ -45,7 +45,7 @@ RUN --mount=type=secret,id=token,env=TOKEN ./download.sh
 ```
 
 ```bash
-sudo bloodman build --secret id=token,src=token.txt -t app .
+bloodman build --secret id=token,src=token.txt -t app .
 ```
 
 Don't use `--build-arg` for that: its value can end up in the image.
@@ -55,7 +55,7 @@ Don't use `--build-arg` for that: its value can end up in the image.
 Log in once. Bloodman asks for the password without showing it, and checks it with the registry:
 
 ```bash
-sudo bloodman login ghcr.io
+bloodman login ghcr.io
 ```
 
 Without a name it logs in to Docker Hub. Use an access token rather than your password where the registry offers one. In a script, pass it with `--password-stdin`.
@@ -63,8 +63,8 @@ Without a name it logs in to Docker Hub. Use an access token rather than your pa
 Give the image the name it should have there, and push it:
 
 ```bash
-sudo bloodman tag hello ghcr.io/me/hello:1.0
-sudo bloodman push ghcr.io/me/hello:1.0
+bloodman tag hello ghcr.io/me/hello:1.0
+bloodman push ghcr.io/me/hello:1.0
 ```
 
 Layers that the registry already has are not sent again. `push` prints the digest at the end, with which others can pull exactly this image.

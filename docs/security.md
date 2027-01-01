@@ -34,7 +34,7 @@ group: Know it
 
 ## What an agent can do through `bloodman mcp`
 
-[It](operate.md) runs as root and takes requests from an agent. The agent chooses an image, a name, and commands that run inside a sandbox. The directory, the hosts, the keys and the number of sandboxes come only from the command line that you wrote, and sandboxes made under other limits are refused.
+On Linux, [it](operate.md) usually runs as root, and takes requests from an agent. The agent chooses an image, a name, and commands that run inside a sandbox. The directory, the hosts, the keys and the number of sandboxes come only from the command line that you wrote, and sandboxes made under other limits are refused.
 
 - **Any image of Docker Hub**, unless you name some with `--image`. Your machine downloads and unpacks it as root.
 - **Disk space.** A new sandbox needs 5 GB free, but those that run can fill the disk, up to 64 GB each. Images stay when a sandbox is removed, until you delete them with `bloodman rmi`.
@@ -62,7 +62,8 @@ On Linux, Bloodman also runs as an ordinary user. Root in a container is then yo
 
 ## What is untested
 
-- OCI hooks, which have nothing to do with Git's, and user namespaces.
+- OCI hooks, which have nothing to do with Git's.
+- User namespaces under Docker and containerd.
 - A real Kubernetes cluster. Pods were only tested through containerd.
 - A full agent session with a real API key.
 

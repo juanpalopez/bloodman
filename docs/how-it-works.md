@@ -31,6 +31,12 @@ If a keeper is killed, its container loses its log and ports, and other containe
 4. **Connect.** A virtual cable joins the container to a bridge called `bloodman0`.
 5. **Start.** The program replaces the last piece of Bloodman in the container.
 
+## Without root
+
+An ordinary user may not mount, make networks or change a process to another user. Linux allows it inside a user namespace, where you count as root and the other users are numbers from `/etc/subuid`.
+
+Bloodman makes one such namespace for all your containers, with a small process that holds it, and the bridge is in there too. `pasta` takes the traffic from there to the outside. Limits are set through your own systemd. Everything else is the same as above, and [Security](security.md#without-root) says what it means for you.
+
 ## Inside a sandbox
 
 ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](images/sandbox.svg)
@@ -61,7 +67,9 @@ A sandbox is a second QEMU beside that machine, started by the Mac program itsel
 
 ## Where things are
 
-| Path in `/var/lib/bloodman`, or `~/.bloodman` on a Mac | Holds |
+Bloodman's directory is `/var/lib/bloodman` for root, `~/.local/share/bloodman` for any other user, and `~/.bloodman` on a Mac.
+
+| Path in it | Holds |
 | --- | --- |
 | `images/` | One file for each image name |
 | `layers/` | Unpacked layers, shared by images |
@@ -73,7 +81,7 @@ A sandbox is a second QEMU beside that machine, started by the Mac program itsel
 | `volumes/` | Named volumes |
 | `machine/` | On a Mac, the virtual machine for containers, its settings and its log. Images, layers and volumes are on its disk. |
 
-Only root can look into this directory.
+Only its owner can look into this directory, and root.
 
 ## The source
 

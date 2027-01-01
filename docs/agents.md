@@ -14,12 +14,12 @@ This page sets up Claude Code in a [sandbox](sandboxes.md). To let an agent outs
 
 ## Start the sandbox
 
-From the project the agent should work on:
+From the project the agent should work on. On Linux without root, you may have to add [`--kernel FILE`](sandboxes.md#start-one). With `sudo`, write `sudo -E`, so that it passes on your key.
 
 ```bash
 cd ~/my-project
 export ANTHROPIC_API_KEY=...
-sudo -E bloodman sandbox run -d --name agent --allow dev --key anthropic --memory 4g node:22
+bloodman sandbox run -d --name agent --allow dev --key anthropic --memory 4g node:22
 ```
 
 `--allow dev` opens GitHub and the usual package registries. `--key anthropic` lets the agent use the API while the key stays on your machine.
@@ -27,8 +27,8 @@ sudo -E bloodman sandbox run -d --name agent --allow dev --key anthropic --memor
 ## Install and start the agent
 
 ```bash
-sudo bloodman exec agent npm install -g @anthropic-ai/claude-code
-sudo bloodman exec -it agent claude
+bloodman exec agent npm install -g @anthropic-ai/claude-code
+bloodman exec -it agent claude
 ```
 
 The agent starts in your project. The installation stays in the sandbox, so you do this once for each one.
@@ -38,7 +38,7 @@ Don't log in with an account inside. That would put the login in the sandbox, wh
 ## Watch what it reaches
 
 ```console
-$ sudo bloodman sandbox log agent
+$ bloodman sandbox log agent
 2027-01-01T02:55:18.93463707Z allow registry.npmjs.org:443
 2027-01-01T02:56:27.342570817Z key POST api.anthropic.com/v1/messages
 2027-01-01T02:56:31.603118793Z deny api.anthropic.com:443
@@ -55,7 +55,7 @@ The `deny` above is normal. Claude Code also tries its API's host directly for s
 If the agent needs a site, such as documentation, open it while it runs:
 
 ```bash
-sudo bloodman sandbox allow agent docs.example.net
+bloodman sandbox allow agent docs.example.net
 ```
 
 ## When it is done
@@ -72,7 +72,7 @@ Read scripts and package files with care, because they run when you build. If th
 Then commit the files yourself, or take the agent's own commits. For that, the sandbox must still run:
 
 ```bash
-sudo bloodman exec agent git bundle create - HEAD > /tmp/agent.bundle
+bloodman exec agent git bundle create - HEAD > /tmp/agent.bundle
 git fetch /tmp/agent.bundle HEAD
 git log -p HEAD..FETCH_HEAD
 git reset FETCH_HEAD
@@ -80,7 +80,7 @@ git reset FETCH_HEAD
 
 `git reset` moves your branch to the agent's last commit and leaves the files as they are. Use it only if you made no commits of your own meanwhile. Otherwise, commit the files yourself.
 
-Start a new sandbox for the next piece of work, so that it begins with your latest commits. Delete the old one with `sudo bloodman rm -f agent`. Your project stays, and commits you didn't take are gone.
+Start a new sandbox for the next piece of work, so that it begins with your latest commits. Delete the old one with `bloodman rm -f agent`. Your project stays, and commits you didn't take are gone.
 
 ## What can still go wrong
 

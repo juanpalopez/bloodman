@@ -53,15 +53,17 @@ To go back, leave out `--runtime`, or remove the two settings and restart Docker
 - Both of Docker's cgroup drivers work, `systemd` and `cgroupfs`. We tested `systemd` on cgroup v2 only.
 - `bloodman ps` does not list these containers. They are Docker's, so use `docker ps`.
 - Sandboxes are not available through Docker. Use `bloodman sandbox`.
-- User namespaces and hooks are written but untested.
+- User namespaces were tested under Podman only. Hooks are written but untested.
 
 ## Podman and containerd
 
 Both can use `bloodman-runc` too. For one container under Podman:
 
 ```bash
-sudo podman --runtime /usr/local/bin/bloodman-runc run --rm docker.io/library/alpine echo hello
+podman --runtime /usr/local/bin/bloodman-runc run --rm docker.io/library/alpine echo hello
 ```
+
+This works with `sudo` and without. Without root we tested it on Ubuntu 24.04, where Bloodman also needs its [AppArmor profile](install.md#without-root).
 
 On a machine with cgroup v1, add `--cgroup-manager cgroupfs` after `podman`, as our tests do there.
 

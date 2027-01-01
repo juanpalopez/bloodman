@@ -40,7 +40,7 @@ pub fn fork_now() -> i32 needs { System } fails { Trouble } { told("fork", try L
 
 ## Decide first, then act
 
-A container runtime needs root and a real kernel. Its decisions don't. What becomes a mount flag, which host is allowed, and what goes into which cgroup file are functions without `needs`, so their tests touch nothing:
+A container runtime needs a real kernel, and root for much of it. Its decisions don't. What becomes a mount flag, which host is allowed, and what goes into which cgroup file are functions without `needs`, so their tests touch nothing:
 
 ```blood
 test "limits are written in the words of both kinds of cgroup" {

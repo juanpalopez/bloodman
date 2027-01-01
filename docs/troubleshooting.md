@@ -57,7 +57,7 @@ The image was only made for other processors.
 
 ### `download: curl: ...`
 
-`curl` could not reach the registry. If your machine needs a proxy, set `HTTPS_PROXY` and use `sudo -E`.
+`curl` could not reach the registry. If your machine needs a proxy, set `HTTPS_PROXY`. With `sudo`, use `sudo -E`.
 
 ## Containers
 
@@ -101,7 +101,7 @@ It works, slowly. Use a real machine, or turn on nested virtualization for your 
 
 ### `--key ... takes its key from ..., which is not set here`
 
-Export the variable and use `sudo -E`. This is also needed for `bloodman start`.
+Export the variable. With `sudo`, use `sudo -E`. This is also needed for `bloodman start`.
 
 ### `careful: the sandbox made ....git`
 
