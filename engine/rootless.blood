@@ -162,6 +162,8 @@ priv fn start_holder(data: str) -> i32 needs { System } fails { Trouble } {
     }
     let pid = (std.num.parse_u64(last[4..]) ?? 0).to_i32()
     save_holder(data, pid)?
+    // It outlives the session and the container that it was started for.
+    if has_own_systemd() { let _ = try start_user_scope("bloodman-holder-$pid.scope", pid) }
     pid
 }
 
@@ -204,22 +206,30 @@ pub fn has_interface(name: str, who: str = "self") -> bool needs { System } {
 pub fn open_uplink(data: str) needs { System } fails { Trouble } {
     let .Some(holder) = find_holder(data) else { fail trouble("the process that keeps the network of the containers is gone") }
     if has_interface(UPLINK, "$holder") { return }
-    let told = run_tool("pasta --config-net --ns-ifname $UPLINK -t none -u none -T none -U none --no-map-gw --quiet --netns /proc/$holder/ns/net".split(" ")) catch {
+    // It stays for other containers too, so it must not belong to the group of this one.
+    let group = ""
+    for line in (std.sys.Fs.read_text("/proc/$holder/cgroup") ?? "").split("\n") { if line.starts_with("0::") { group = line[3..].clone() } }
+    let _ = find_program("pasta", ["PATH=${std.sys.Env.var("PATH") ?? ""}"]) catch {
         Trouble { .. } => fail trouble("without root, the network of containers needs the program pasta; install the package passt, or use --network none or --network host"),
     }
+    let words: Vec<str> = ["sh", "-c", "{ echo $$$$ >\"$$0\"; } 2>/dev/null; exec \"$$@\"", "/sys/fs/cgroup$group/cgroup.procs"]
+    words.append_move("pasta --config-net --ns-ifname $UPLINK -t none -u none -T none -U none --no-map-gw --quiet --netns /proc/$holder/ns/net".split(" "))
+    let told = run_tool(words)?
     if told.code != 0 || !has_interface(UPLINK, "$holder") {
         let why = [l.clone() for l in told.err.split("\n") if !l.contains("syslog")]
         fail trouble("pasta does not connect the containers to the outside: ${std.text.join(why, "; ")}")
     }
 }
 
+priv fn has_own_systemd() -> bool needs { System } {
+    let uid = std.os.current_euid() ?? 0
+    cgroup_two() && ((std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "") != "" || (std.sys.Fs.exists("/run/user/$uid/bus") ?? false))
+}
+
 /// Gets a cgroup from the user's own systemd, which is the only way to limits without root. Answers
 /// where containers may go, or nothing.
 pub fn own_group() -> str needs { System } {
-    if !cgroup_two() { return "" }
-    let uid = std.os.current_euid() ?? 0
-    let bus = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? ""
-    if bus == "" && !(std.sys.Fs.exists("/run/user/$uid/bus") ?? false) { return "" }
+    if !has_own_systemd() { return "" }
     try {
         let id = new_id()?
         let unit = "bloodman-${id[..12]}.scope"

@@ -247,7 +247,10 @@ priv fn told_as_shell(done: Result<i32, Trouble>) -> i32 needs { System } {
 /// for Docker, containerd and Podman.
 priv fn oci_command(args: Vec<str>, sealed: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Trouble } {
     let top = split_words(args, "debug systemd-cgroup help version", "root log log-format criu rootless", "h=help v=version", 1)?
-    s.root = top.get("root", "/run/bloodman")
+    // Without root, what is kept of containers goes where such a user's other programs keep theirs.
+    let own = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let place = if own != "" && (!is_root() || in_user_ns()) { "$own/bloodman" } else { "/run/bloodman" }
+    s.root = top.get("root", place)
     s.log = top.get("log")
     s.log_json = top.get("log-format") == "json"
     s.systemd = top.has("systemd-cgroup")
