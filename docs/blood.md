@@ -7,7 +7,7 @@ group: Know it
 
 # For people who write Blood
 
-Bloodman is a system program of about 8,000 lines of Blood, without C code of its own. Its one package is `yaml`, from the Blood project. These are the parts worth reading if you write one too. Everything here is from the source, shortened in places.
+Bloodman is a system program of about 9,400 lines of Blood, without C code of its own. Its one package is `yaml`, from the Blood project. These are the parts worth reading if you write one too. Everything here is from the source, shortened in places.
 
 ## Call Linux directly
 
