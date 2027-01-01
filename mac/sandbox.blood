@@ -144,10 +144,10 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     let door = listen_unix("$box/run/proxy")?
     let (log_read, log_write) = pipe_pair()?
     let log = open_fd("$box/log", O_WRONLY | O_CREAT | O_APPEND)?
-    let vm = start_logged("/usr/bin/sandbox-exec", joined(["sandbox-exec", "-f", "$box/fence", qemu], argv.slice(1, argv.len())), box, log_write)?
+    let (vm, began) = start_logged("/usr/bin/sandbox-exec", joined(["sandbox-exec", "-f", "$box/fence", qemu], argv.slice(1, argv.len())), box, log_write)?
     close_fd(log_write)
     c.vm = vm
-    c.vm_began = began_at(vm)
+    c.vm_began = began
     c.started = now_text()
     save_container(e, c)?
     say(1, "ok")

@@ -53,7 +53,12 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
             print_rows(e, w.has("all"), w.has("quiet"))
             code
         }
-        "pull" | "rmi" => { forget_images(e); in_machine(e, top.rest, false, false, false)? }
+        "pull" | "rmi" => {
+            forget_images(e)
+            // Again at the end, because a sandbox may have asked for the old one meanwhile.
+            defer forget_images(e)
+            in_machine(e, top.rest, false, false, false)?
+        }
         "images" => in_machine(e, top.rest, false, false, false)?,
         "start" | "stop" | "kill" | "rm" | "restart" | "wait" | "logs" | "inspect" | "top" | "pause" | "unpause" => by_name(e, name, more)?,
         "oci" => fail trouble("bloodman oci is a part of Linux; it is there in the machine: bloodman machine shell"),
@@ -65,7 +70,7 @@ priv fn has_terminal() -> bool needs { System } { terminal_size(0) is .Some(_) &
 
 /// The command line of `run` with everything in it that only the Mac knows: its variables, its files and full paths.
 pub fn run_for_machine(w: Words, shares: Vec<str>) -> Vec<str> needs { System } fails { Trouble } {
-    let out: Vec<str> = []
+    let out: Vec<str> = ["--from-mac"]
     for f in RUN_FLAGS.split(" ") { if w.options.lookup(f) is .Some(v) { out.push("--$f=$v") } }
     let env: Vec<str> = []
     for file in w.all("env-file") {
@@ -107,12 +112,25 @@ pub fn exec_name(args: Vec<str>) -> u64 {
 /// The sandbox that `word` names. One whose ID only starts so has to stand back for a container of that name.
 priv fn sandbox_named(e: Engine, word: str) -> Option<Container> needs { System } fails { Trouble } {
     let .Some(c) = (try find_container(e, word)).ok() else { return .None }
-    if c.name == word || c.id == word || word.len() >= 12 || !has_machine(e) { return .Some(c) }
-    match in_machine(e, ["has", word.clone()], false, false, false)? {
-        0 => .None,
-        2 => fail trouble("more than one container starts with $word"),
-        _ => .Some(c),
+    if c.name == word || c.id == word { return .Some(c) }
+    if container_named(e, word) { return .None }
+    for (id, _) in container_names(e) { if id.starts_with(word) { fail trouble("more than one container starts with $word") } }
+    .Some(c)
+}
+
+/// The IDs and names of the containers in the machine, which need not run for this.
+priv fn container_names(e: Engine) -> Vec<(str, str)> needs { System } {
+    let out: Vec<(str, str)> = []
+    for l in (std.sys.Fs.read_text("${e.data}/disks/containers") ?? "").split("\n") {
+        let w = l.split(" ")
+        if w.len() == 2 { out.push((w[0].clone(), w[1].clone())) }
     }
+    out
+}
+
+pub fn container_named(e: Engine, word: str) -> bool needs { System } {
+    for (id, name) in container_names(e) { if word != "" && (id == word || name == word) { return true } }
+    false
 }
 
 priv fn mac_exec(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
@@ -223,6 +241,7 @@ priv fn machine_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails
             if !split_words(more, "force", "", "f=force", 99)?.has("force") { fail trouble("this deletes all images, containers and volumes of the machine; give --force to do it") }
             let _ = try stop_machine(e)
             for f in ["disk", "first", "state.json", "log", "made"] { std.sys.Fs.remove("${machine_dir(e)}/$f") ?? () }
+            std.sys.Fs.remove("${e.data}/disks/containers") ?? ()
             forget_images(e)
             0
         }

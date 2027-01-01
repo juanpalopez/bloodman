@@ -12,8 +12,8 @@ priv fn connect_soon(dir: str, name: str) -> i32 needs { System } fails { Troubl
     fail trouble("the virtual machine does not answer")
 }
 
-/// Starts a program with its output in the file `log`, from the directory `dir`.
-pub fn start_logged(program: str, argv: Vec<str>, dir: str, log: i32) -> i32 needs { System } fails { Trouble } {
+/// Starts a program, and says its number and when it began. Its output goes to the file `log`, from the directory `dir`.
+pub fn start_logged(program: str, argv: Vec<str>, dir: str, log: i32) -> (i32, u64) needs { System } fails { Trouble } {
     let pid = fork_now()?
     if pid == 0 {
         try {
@@ -27,7 +27,14 @@ pub fn start_logged(program: str, argv: Vec<str>, dir: str, log: i32) -> i32 nee
         } catch { Trouble { what } => say(log, "qemu: $what") }
         exit_now(127)
     }
-    pid
+    // Without the time nobody could end it later, or tell it from another program.
+    for _ in 0..50 {
+        if process_facts(pid) is .Some((_, at)) { return (pid, at) }
+        std.time.sleep(std.time.millis(20))
+    }
+    let _ = try signal_to(pid, SIGKILL)
+    let _ = try wait_for(pid)
+    fail trouble("the virtual machine could not be watched, because this Mac starts no more programs")
 }
 
 /// Gives QEMU a command of its monitor. Answers what it says, which is nothing when all went well.
@@ -76,11 +83,11 @@ pub fn keep_machine(e: Engine) needs { System } fails { Trouble } {
     for f in std.sys.Fs.list("$dir/run") ?? [] { std.sys.Fs.remove("$dir/run/${f.name}") ?? () }
     let log = open_fd("$dir/log", O_WRONLY | O_CREAT | O_TRUNC)?
     let program = mac_tool("qemu-system-aarch64")?
-    let vm = start_logged(program, machine_arguments(e, linux_files(e)?), dir, log)?
-    save_text("$dir/state.json", std.json.encode(MachineState { keeper: my_pid(), keeper_began: began_at(my_pid()), vm, vm_began: began_at(vm) }))?
+    let (vm, began) = start_logged(program, machine_arguments(e, linux_files(e)?), dir, log)?
+    save_text("$dir/state.json", std.json.encode(MachineState { keeper: my_pid(), keeper_began: began_at(my_pid()), vm, vm_began: began }))?
     watch_machine(dir, vm, log) catch { Trouble { what } => {
         // Without this process there are no ports and no right time, and no way to end it.
-        end_process(vm, began_at(vm))
+        end_process(vm, began)
         fail trouble(what)
     } }
 }

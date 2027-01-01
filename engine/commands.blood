@@ -4,7 +4,8 @@ namespace bloodman
 priv const DATA: str = "/var/lib/bloodman"
 
 /// The options of `run` and `create`, which a Mac reads too before it passes them on.
-pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged"
+/// `from-mac` is for the Mac to give: the directories of the volumes are its own.
+pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged from-mac"
 pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label"
 pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
 
@@ -77,7 +78,7 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
         pids: number(w.get("pids-limit", "2048"), "process")?.to_i64(), cap_add: w.all("cap-add"), cap_drop: w.all("cap-drop"), read_only: w.has("read-only"),
         no_new_privileges: !w.all("security-opt").is_empty(), tty: w.has("tty"), interactive: w.has("interactive"), remove: w.has("rm"), init: w.has("init"),
         privileged: w.has("privileged"), tmpfs: w.all("tmpfs"), hosts: w.all("add-host"), dns: w.all("dns"), ulimits: w.all("ulimit"),
-        devices: w.all("device"), labels: w.all("label"),
+        from_mac: w.has("from-mac"), devices: w.all("device"), labels: w.all("label"),
     }
     // The container may be started from another directory later, so its volumes get their full path now.
     wishes.volumes = [full_volume(v)? for v in wishes.volumes]
@@ -112,6 +113,7 @@ pub fn save_new(e: Engine, mut c: Container) needs { System } fails { Trouble } 
     make_dirs(box_of(e, c.id))?
     chmod(box_of(e, c.id), 0o710)?
     save_container(e, c)?
+    tell_names(e)
 }
 
 /// The code for a container that did not start: as a shell's for a program that is not there or

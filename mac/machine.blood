@@ -260,8 +260,10 @@ pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bo
 /// Ends the containers and then the machine, or the machine at once where it does not answer.
 pub fn stop_machine(e: Engine) needs { System } fails { Trouble } {
     let s = machine_state(e)
-    if !is_that(s.keeper, s.keeper_began) && !is_that(s.vm, s.vm_began) { return }
-    if machine_lives(e) && is_ready(e) {
+    let runs = is_that(s.vm, s.vm_began)
+    if !runs && !is_that(s.keeper, s.keeper_began) { return }
+    // Also without its keeper the machine can end in good order, and write down what it holds.
+    if runs && is_ready(e) {
         // In a process of its own, because a machine that hangs must not keep this one waiting.
         let asker = fork_now()?
         if asker == 0 {
@@ -275,9 +277,9 @@ pub fn stop_machine(e: Engine) needs { System } fails { Trouble } {
         }
         if !over { let _ = try signal_to(asker, SIGKILL); let _ = try wait_for(asker) }
     }
-    if machine_lives(e) { let _ = ask_to_end(e, machine_place(e)) }
+    if runs { let _ = ask_to_end(e, machine_place(e)) }
     let clock = std.time.Timer.start()
-    while machine_lives(e) && clock.elapsed_ms() < 5000 { std.time.sleep(std.time.millis(20)) }
+    while is_that(s.vm, s.vm_began) && clock.elapsed_ms() < 5000 { std.time.sleep(std.time.millis(20)) }
     end_process(s.vm, s.vm_began)
     end_process(s.keeper, s.keeper_began)
 }

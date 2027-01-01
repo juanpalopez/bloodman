@@ -12,6 +12,8 @@ pub struct Wishes {
     pub user: str = ""
     pub hostname: str = ""
     pub volumes: Vec<str> = []
+    /// The volumes are directories of a Mac, and not of the machine that the container runs in.
+    pub from_mac: bool = false
     pub publish: Vec<str> = []
     /// `bridge`, `none` or `host`.
     pub network: str = "bridge"

@@ -107,9 +107,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         s.uid = NOBODY
         s.gid = NOBODY
     }
-    if std.os.target() is .MacOs { if w.get("name") != "" && has_machine(e) && in_machine(e, ["has", w.get("name")], false, false, false)? == 0 {
-        fail trouble("there is a container ${w.get("name")} already; remove it with bloodman rm ${w.get("name")}")
-    } }
+    if std.os.target() is .MacOs { if container_named(e, w.get("name")) { fail trouble("there is a container ${w.get("name")} already; remove it with bloodman rm ${w.get("name")}") } }
     let image = if std.os.target() is .MacOs { image_on_mac(e, w.rest[0])? } else { need_image(e, w.rest[0])? }
     let id = new_id()?
     let c = Container {

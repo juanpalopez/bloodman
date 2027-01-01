@@ -58,6 +58,7 @@ containers() {
   check "read-only" "Read-only" "$("$B" run --rm -v "$T:/w:ro" alpine touch /w/x 2>&1)"
   check "a directory that is not shared" "cannot see" "$("$B" run --rm -v /usr:/w alpine true 2>&1)"
   check "a directory that is not there" "does not exist" "$("$B" run --rm -v "$T/none:/w" alpine true 2>&1)"
+  is "a directory of the machine itself, from a shell in it" "fine" "$("$B" machine shell bloodman run --rm -v /root:/d alpine echo fine 2>&1)"
   is "a named volume" "kept" "$("$B" run --rm -v vol:/v alpine sh -c 'echo kept > /v/f; chown 7:7 /v/f'; "$B" run --rm -v vol:/v alpine cat /v/f)"
 
   "$B" run -d --name web -p "$PORT:80" nginx:alpine >/dev/null
@@ -101,12 +102,12 @@ lifecycle() {
   check "no empty directory in place of one that is not shared now" "not shared" "$("$B" start far 2>&1)"
   "$B" rm -f far >/dev/null; "$B" machine stop
   "$B" run --rm alpine echo one > "$T/one" 2>/dev/null & p=$!
-  sleep 0.3; is "two commands while the machine starts" "one two" "$(two=$("$B" run --rm alpine echo two 2>/dev/null); wait $p; echo "$(cat "$T/one") $two")"
+  sleep 0.3; is "two commands while the machine starts" "one two" "$("$B" run --rm alpine echo two > "$T/two" 2>/dev/null; for _ in $(seq 100); do [ -s "$T/one" ] && break; sleep 0.1; done; echo $(cat "$T/one" "$T/two"))"
   wait $p
   check "another time zone and language change nothing" "running" "$(TZ=America/New_York LC_ALL=de_DE.UTF-8 "$B" machine status)"
   local state="$BLOODMAN_DATA/machine/state.json" vm
   vm=$(sed 's/.*"vm": *\([0-9]*\).*/\1/' "$state"); kill -9 "$(sed 's/.*"keeper": *\([0-9]*\).*/\1/' "$state")"; "$B" machine stop
-  is "a machine without its keeper is stopped too" "gone" "$(kill -0 "$vm" 2>/dev/null && echo "$vm runs" || echo gone)"
+  is "a machine without its keeper is stopped too" "gone" "$(case "$(ps -o stat= -p "$vm")" in ""|Z*) echo gone;; *) echo "$vm runs";; esac)"
   ready
   check "the clock" "ok" "$(a=$("$B" run --rm alpine date +%s); b=$(date +%s); d=$((b - a)); [ ${d#-} -le 3 ] && echo ok || echo "$a $b")"
 }
@@ -156,6 +157,7 @@ sandbox() {
 
   is "stop and start keep the disk" "kept" "$("$B" exec box sh -c 'echo kept > /root/f'; "$B" stop box >/dev/null; "$B" start box >/dev/null; "$B" exec box cat /root/f)"
   check "the machine is not needed" "Linux" "$("$B" machine stop; "$B" exec box uname)"
+  is "nor is it started for a name" "stopped" "$("$B" logs "$short" >/dev/null; "$B" machine status | head -1)"
   is "rm" "box" "$("$B" rm -f box)"
 
   # Git data under other names: a worktree layout around a bare repository, and a Git directory elsewhere.
