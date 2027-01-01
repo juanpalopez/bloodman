@@ -31,6 +31,12 @@ test "one file on top of another" {
     assert (try parse_tree("{a: !secret b}", "t")).is_err()
 }
 
+test "how an image is built" {
+    assert both("{build: x}", "{build: {context: ../y, args: [A=1, B], labels: [l]}}")? == "{\"build\":{\"context\":\"/y\",\"args\":{\"A\":\"1\",\"B\":null},\"labels\":{\"l\":\"\"}}}"
+    assert both("{build: {context: 'https://x/y.git', args: {A: 1}}}", "{build: {args: {A: }}}")? == "{\"build\":{\"context\":\"https://x/y.git\",\"args\":{\"A\":null}}}"
+    assert (try both("{build: [x]}", "{}")).is_err()
+}
+
 test "services start after those they depend on" {
     let all: Vec<str> = ["web", "db", "cache", "off"]
     let got = in_order([service_named("web", ["db", "cache"]), service_named("cache", ["db"]), service_named("db", [])], all)?

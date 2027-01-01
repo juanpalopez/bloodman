@@ -130,6 +130,46 @@ Y
 C -f bad.yaml up -d >/dev/null 2>"$BOX/why"; code=$?
 check "one that fails stops those that need it" "1 1" "$code $(grep -c 'depends on a: front-a-1 ended with code 1' "$BOX/why")"
 C -f bad.yaml down 2>/dev/null
+
+# One whose images are built.
+mkdir -p ../made/app; cd ../made || exit 1
+echo one >app/word; echo hush >key.txt
+cat >app/Dockerfile <<'Y'
+FROM alpine
+ARG WHO=nobody
+COPY word /word
+RUN --mount=type=secret,id=key echo "$WHO $(cat /run/secrets/key)" >/who
+CMD ["sh", "-c", "cat /word /who; exec sleep 600"]
+Y
+cat >compose.yaml <<'Y'
+services:
+  app:
+    build: {context: app, args: {WHO: file}, secrets: [key]}
+    stop_grace_period: 0s
+  inline:
+    image: made/inline:1
+    build:
+      dockerfile_inline: |
+        FROM alpine
+        COPY app/word /again
+    command: cat /again
+secrets:
+  key: {file: ./key.txt}
+Y
+said() { C logs --no-log-prefix "$1" | paste -sd' '; }
+check "not built and not to be" "1 1" "$(C up -d --no-build app 2>"$BOX/why"; echo $? $(grep -c 'is not built yet' "$BOX/why"))"
+C up -d 2>"$BOX/up" || cat "$BOX/up"; sleep 0.3
+check "up builds what is missing" "one file hush|one" "$(said app)|$(said inline)"
+check "the images" "made-app:latest made/inline:1" "$(echo $("$V" images | awk '/made/ {print $1}' | sed 's/docker.io\///; s/library\///' | sort))"
+app=$(ids app); echo two >app/word; C up -d 2>/dev/null
+check "up alone does not build again" "$app" "$(ids app)"
+C up -d --build 2>/dev/null; sleep 0.3
+check "up --build does, and makes the container anew" "two file hush" "$(said app)"
+app=$(ids app); C up -d --build 2>/dev/null; check "but not when nothing changed" "$app" "$(ids app)"
+check "compose build" "0 line" "$(C build --build-arg WHO=line app >"$BOX/out" 2>/dev/null; echo $? $(C run --rm app cut -d' ' -f1 /who 2>/dev/null))"
+echo 'RUN exit 3' >>app/Dockerfile
+check "a build that fails" "1 1" "$(C build app >/dev/null 2>"$BOX/why"; echo $? $(grep -c 'the service app could not be built' "$BOX/why"))"
+C down --rmi local 2>/dev/null; check "down --rmi local leaves the one with a name" "made/inline:1" "$(echo $("$V" images | awk '/made/ {print $1}' | sed 's/docker.io\///'))"
 check "nothing left" "0 0 0 0" "$(ls "$BLOODMAN_DATA/containers" | wc -l) $(grep -c "$BLOODMAN_DATA" /proc/mounts) $(ps -eo args | grep -c '[b]loodman keeper') $(ls /sys/class/net | grep -c '^bloodman-')"
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

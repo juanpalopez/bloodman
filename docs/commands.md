@@ -142,14 +142,16 @@ Containers in a network of your own find each other by name, and containers outs
 
 | Command | What it does |
 | --- | --- |
-| `up [-d] [SERVICE ...]` | Make and start what is missing or has changed. Also takes `--wait`, `--wait-timeout`, `--scale SERVICE=N`, `--force-recreate`, `--no-recreate`, `--no-deps`, `--no-start`, `--pull always`, `missing` or `never`, `--remove-orphans`, `-t`, `--abort-on-container-exit`, `--exit-code-from SERVICE` and `--no-log-prefix`. |
-| `down [-v] [--remove-orphans] [-t SECONDS] [SERVICE ...]` | End and delete the containers and networks, with `-v` the volumes too |
+| `up [-d] [SERVICE ...]` | Make and start what is missing or has changed. Also takes `--wait`, `--wait-timeout`, `--scale SERVICE=N`, `--build`, `--no-build`, `--force-recreate`, `--no-recreate`, `--no-deps`, `--no-start`, `--pull always`, `missing` or `never`, `--remove-orphans`, `-t`, `--abort-on-container-exit`, `--exit-code-from SERVICE` and `--no-log-prefix`. |
+| `down [-v] [--rmi all or local] [--remove-orphans] [-t SECONDS] [SERVICE ...]` | End and delete the containers and networks, with `-v` the volumes too. `--rmi all` deletes the images, `local` only those that were built and have no name in the file. |
 | `ps [-a] [-q] [--services] [--json or --yaml]` | List its containers |
 | `logs [-f] [--tail N] [--no-log-prefix] [SERVICE ...]` | Print what they said |
 | `exec [OPTIONS] SERVICE COMMAND ...` | Run another command in a service. `-T` goes without a terminal, `--index N` picks one of several. |
 | `run [--rm] [-d] [OPTIONS] SERVICE [COMMAND ...]` | Run a command in a new container of the service, without its ports unless you give `--service-ports` |
 | `create`, `start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `top` | As for containers, for all services or those you name |
-| `pull [SERVICE ...]` | Download the images |
+| `build [--no-cache] [--pull] [-q] [--build-arg K=V] [SERVICE ...]` | Make the images of services that have `build:` |
+| `push [SERVICE ...]` | Send those to their registry, if the file names them |
+| `pull [SERVICE ...]` | Download the images of the others |
 | `port SERVICE PORT` | Print where a port of the service is open out here |
 | `config [--json] [-q]` | Print the files put together. `--services`, `--volumes`, `--networks`, `--images` and `--profiles` list names. |
 | `ls [-a] [-q] [--json or --yaml]` | List the projects on this machine |

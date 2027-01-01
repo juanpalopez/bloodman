@@ -76,7 +76,8 @@ test "a user number that would wrap around to root is refused" {
 test "times of health checks" {
     assert parse_span("1m30s")? == 90_000_000_000
     assert parse_span("500ms")? == 500_000_000
-    for bad in ["", "5", "s", "1x", "1.5s", "0s", "99999999999h", "1é"] { assert (try parse_span(bad)).is_err() }
+    assert parse_span("0s")? == 0
+    for bad in ["", "5", "s", "1x", "1.5s", "99999999999h", "1é"] { assert (try parse_span(bad)).is_err() }
 }
 
 test "when a container starts again" {

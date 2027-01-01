@@ -15,9 +15,9 @@ priv const COMPOSE_HELP: str = """
 
       up [-d] [SERVICE ...]    make and start what is missing or has changed, and show the output
           --wait, --wait-timeout SECONDS, --scale SERVICE=N, --force-recreate, --no-recreate
-          --no-deps, --no-start, --pull always|missing|never, --remove-orphans, -t SECONDS
+          --build, --no-build, --no-deps, --no-start, --pull always|missing|never, --remove-orphans, -t SECONDS
           --abort-on-container-exit, --exit-code-from SERVICE, --no-log-prefix
-      down [-v] [SERVICE ...]  end and remove the containers and networks, with -v the volumes too
+      down [-v] [--rmi all|local] [SERVICE ...]  end and remove the containers and networks, with -v the volumes too
           --remove-orphans, -t SECONDS
       ps [-a] [-q] [--json|--yaml] [SERVICE ...]
       logs [-f] [--tail N] [--no-log-prefix] [SERVICE ...]
@@ -26,6 +26,9 @@ priv const COMPOSE_HELP: str = """
           [--entrypoint PROGRAM] [--no-deps] [--service-ports] SERVICE [COMMAND ...]
       create, start, stop [-t SECONDS], restart [-t SECONDS], kill [-s SIGNAL], pause, unpause [SERVICE ...]
       rm [-s] [-v] [SERVICE ...]   remove those that have ended, with -s end them first
+      build [--no-cache] [--pull] [-q] [--build-arg K=V] [SERVICE ...]
+                               make the images of services that have build:
+      push [SERVICE ...]       send them to their registry
       pull [SERVICE ...], top [SERVICE ...], port SERVICE PORT
       config [--json] [-q] [--services|--volumes|--networks|--images|--profiles]
                                what the files say together; needs no root
@@ -47,7 +50,7 @@ priv fn options_of(what: str) -> (str, str, str) fails { Trouble } {
     match what {
         "up" => ("detach wait force-recreate no-recreate remove-orphans no-deps no-start abort-on-container-exit no-log-prefix build no-build", "timeout wait-timeout scale pull exit-code-from", "d=detach t=timeout"),
         "create" => ("force-recreate no-recreate remove-orphans no-deps build no-build", "scale pull", ""),
-        "down" => ("volumes remove-orphans", "timeout", "v=volumes t=timeout"),
+        "down" => ("volumes remove-orphans", "timeout rmi", "v=volumes t=timeout"),
         "ps" => ("all quiet json yaml services", "", "a=all q=quiet"),
         "logs" => ("follow no-log-prefix", "tail", "f=follow n=tail"),
         "exec" => ("detach no-tty interactive tty", "env workdir user index", "d=detach T=no-tty e=env w=workdir u=user i=interactive t=tty"),
@@ -60,7 +63,8 @@ priv fn options_of(what: str) -> (str, str, str) fails { Trouble } {
         "port" => ("", "index", ""),
         "config" => ("json quiet services volumes networks images profiles", "", "q=quiet"),
         "ls" => ("all quiet json yaml", "", "a=all q=quiet"),
-        "build" | "push" => fail trouble("Bloodman cannot build or push the images of a project yet"),
+        "build" => ("no-cache pull quiet", "build-arg", "q=quiet"),
+        "push" => ("", "", ""),
         _ => fail trouble("unknown command \"compose $what\"; see bloodman compose help"),
     }
 }
@@ -93,9 +97,10 @@ pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trou
     call.plan = make_plan(p, named)?
     if what == "config" { show_config(p, call.plan, w)?; call.done = true; return call }
     let makes = "up create run".split(" ").contains(what)
-    if !p.known && (makes || what == "pull") { fail trouble("there is no Compose file here; name one with --file") }
-    if makes || what == "pull" {
-        if !named.is_empty() { call.plan.services = needed_for(call.plan, named, !w.has("no-deps") && what != "pull") }
+    let images = "pull push build".split(" ").contains(what)
+    if !p.known && (makes || images) { fail trouble("there is no Compose file here; name one with --file") }
+    if makes || images {
+        if !named.is_empty() { call.plan.services = needed_for(call.plan, named, !w.has("no-deps") && makes) }
     }
     if makes { make_sources(p, call.plan)? }
     // What only this shell and this directory know.
@@ -107,6 +112,13 @@ pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trou
         for x in env { given.push(("env", x.clone())) }
     }
     call.words.given = given
+    if what == "build" {
+        for i in 0..call.plan.services.len() {
+            for f in ["no-cache", "pull", "quiet"] { if w.has(f) { call.plan.services[i].build.push("--$f") } }
+            for a in w.all("build-arg") { call.plan.services[i].build.push("--build-arg=$a") }
+        }
+        call.words.given = []
+    }
     call
 }
 
@@ -180,6 +192,17 @@ pub fn compose_in_machine(e: Engine, mut call: ComposeCall) -> i32 needs { Syste
         }
         call.words.given = [(k.clone(), if k == "volume" { shared_volume(v, shares)? } else { v.clone() }) for (k, v) in call.words.given]
     }
+    let secrets: Vec<str> = []
+    if "up create run build".split(" ").contains(what) {
+        for i in 0..call.plan.services.len() {
+            let s = call.plan.services[i].clone()
+            if s.context == "" { continue }
+            let (words, env, _) = build_for_machine(split_words(joined(s.build, ["--", s.context.clone()]), BUILD_FLAGS, BUILD_VALUES, BUILD_SHORT, 99)?, shares, secrets.len()) catch { Trouble { what } => fail trouble("service ${s.name}: $what") }
+            for x in env { secrets.push(x.clone()) }
+            call.plan.services[i].build = words.slice(0, words.len() - 2)
+            call.plan.services[i].context = words[words.len() - 1].clone()
+        }
+    }
     let args: Vec<str> = ["compose", "--from-mac"]
     // One word of a command line may have 128 KB at most.
     let plan = std.json.encode(call.plan)
@@ -198,10 +221,10 @@ pub fn compose_in_machine(e: Engine, mut call: ComposeCall) -> i32 needs { Syste
     let works = what == "exec" || what == "run"
     let tty = works && !call.words.has("no-tty") && !call.words.has("detach") && terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
     let attached = (works || what == "up" || what == "logs") && !call.words.has("detach")
-    let fresh = what == "pull" || call.words.get("pull") == "always" || call.plan.services.any({ s => s.pull == "always" })
+    let fresh = what == "pull" || what == "build" || call.words.get("rmi") != "" || ("up create run".split(" ").contains(what) && call.plan.services.any({ s => s.context != "" })) || call.words.get("pull") == "always" || call.plan.services.any({ s => s.pull == "always" })
     if fresh { forget_images(e) }
     defer { if fresh { forget_images(e) } }
-    in_machine(e, args, tty, works && attached, attached)?
+    in_machine(e, args, tty, works && attached, attached, secrets)?
 }
 
 /// Does what the call says, where the containers are.
@@ -221,9 +244,20 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
         "up" | "create" => return up_here(e, plan, w, call.what, orphans)?,
         "run" => return run_here(e, plan, w)?,
         "down" => {
+            let rmi = w.get("rmi")
+            if rmi != "" && rmi != "all" && rmi != "local" { fail trouble("--rmi is all or local") }
             let some = if !w.rest.is_empty() { picked } else if w.has("remove-orphans") || !plan.known { every } else { [c.clone() for c in every if plan.all.contains(service_of(c))] }
             bring_down(e, plan, some, w.rest.is_empty(), w.has("volumes"), w.get("timeout"))?
             if w.rest.is_empty() && !orphans.is_empty() && !w.has("remove-orphans") { tell_orphans(orphans) }
+            if rmi != "" {
+                for s in plan.services {
+                    if rmi == "local" && (s.context == "" || s.named) { continue }
+                    if !w.rest.is_empty() && !w.rest.contains(s.name) { continue }
+                    if find_image(e.data, parse_image(s.image)?) is .None { continue }
+                    remove_image_command(e, [s.image.clone()])?
+                    tell("${s.image}: removed")
+                }
+            }
             if w.has("volumes") && !plan.known { tell("bloodman: without the Compose file, the volumes of ${plan.name} are not known, and stay") }
         }
         "ps" => {
@@ -267,12 +301,21 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
         "pull" => {
             let done: Vec<str> = []
             for s in plan.services {
-                if s.built || done.contains(s.image) { continue }
+                if s.context != "" || done.contains(s.image) { continue }
                 done.push(s.image.clone())
                 let _ = pull(e.data, parse_image(s.image)?)?
                 tell("${s.image}: downloaded")
             }
         }
+        "build" => {
+            let any = false
+            for s in plan.services { if s.context != "" { any = true; build_member(e, s)?; tell("${s.image}: built") } }
+            if !any { tell("bloodman: no service here has build:") }
+        }
+        "push" => for s in plan.services {
+            if s.context == "" { continue }
+            if s.named { push_command(e, [s.image.clone()])? } else { tell("service ${s.name}: not sent, because the file gives it no image:") }
+        },
         "top" => for c in picked { if runs_now(e, c) { out("${c.name}\n"); processes(e.setup, [c.id.clone()])?; out("\n") } },
         "port" => {
             if w.rest.len() != 2 { fail trouble("compose port: give a service and the port inside") }
@@ -345,10 +388,10 @@ priv fn list_projects(e: Engine, w: Words) needs { System } fails { Trouble } {
 priv struct ProjectRow { name: str = "", containers: u64 = 0, running: u64 = 0 }
 
 priv fn up_here(e: Engine, plan: ProjectPlan, w: Words, what: str, orphans: Vec<Container>) -> i32 needs { System } fails { Trouble } {
-    let how = UpWishes { pull: w.get("pull"), force: w.has("force-recreate"), keep: w.has("no-recreate"), start: what == "up" && !w.has("no-start"), time: w.get("timeout"), named: w.rest.clone() }
+    let how = UpWishes { pull: w.get("pull"), force: w.has("force-recreate"), keep: w.has("no-recreate"), start: what == "up" && !w.has("no-start"), time: w.get("timeout"), build: if w.has("build") { "always" } else if w.has("no-build") { "never" } else { "" }, named: w.rest.clone() }
     if how.force && how.keep { fail trouble("--force-recreate and --no-recreate exclude each other") }
     if how.pull != "" && !"always missing never".split(" ").contains(how.pull) { fail trouble("--pull is always, missing or never") }
-    if w.has("build") { for s in plan.services { if s.built { fail trouble("the service ${s.name} has to be built, which Bloodman cannot do yet") } } }
+    if w.has("build") && w.has("no-build") { fail trouble("--build and --no-build exclude each other") }
     for x in w.all("scale") {
         let eq = x.find("=") ?? 0
         if eq == 0 || !plan.all.contains(x[..eq]) { fail trouble("--scale \"$x\" should look like SERVICE=3") }
@@ -454,7 +497,7 @@ priv fn run_here(e: Engine, plan: ProjectPlan, w: Words) -> i32 needs { System }
     bring_up(e, plan, others, UpWishes {})?
     ready_ground(e, plan, [s.clone()])?
     wait_for_others(e, plan, s)?
-    let _ = image_for(e, s, "")?
+    let _ = image_for(e, s, "", if w.has("build") { "always" } else { "" })?
     let base = split_words(s.words, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
     let edit = Words { options: base.options.clone() }
     for (k, v) in base.given {

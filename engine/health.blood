@@ -23,6 +23,7 @@ pub fn parse_span(word: str) -> i64 fails { Trouble } {
     let bad = trouble("\"$word\" is not a time such as 30s, 1m30s or 500ms")
     if word == "0" { return 0 }
     let total: u64 = 0
+    let any = false
     let digits = ""
     let unit = ""
     let b = std.bytes.of_str(word)
@@ -33,6 +34,7 @@ pub fn parse_span(word: str) -> i64 fails { Trouble } {
             let n = std.num.parse_u64(digits) ?? fail bad
             if n > 100_000_000 || n * (size / 1000) > 31_536_000_000_000 { fail bad }
             total += n * size
+            any = true
             digits = ""
             unit = ""
         }
@@ -40,7 +42,7 @@ pub fn parse_span(word: str) -> i64 fails { Trouble } {
         if b[i] > 127 { fail bad }
         if is_digit { digits.push(word[i..i + 1]) } else { unit.push(word[i..i + 1]) }
     }
-    if digits != "" || total == 0 { fail bad }
+    if digits != "" || !any { fail bad }
     total.to_i64()
 }
 

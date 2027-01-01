@@ -247,7 +247,7 @@ pub fn last_words(log: str) -> str needs { System } {
 }
 
 /// The commands that may talk to a registry.
-priv const REGISTRY_COMMANDS: str = "pull push build run create make-disk"
+priv const REGISTRY_COMMANDS: str = "pull push build run create compose make-disk"
 
 /// Runs this program's Linux half in the machine, as if it had been started here.
 pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bool, more: Vec<str> = []) -> i32 needs { System } fails { Trouble } {

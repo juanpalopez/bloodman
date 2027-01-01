@@ -5,7 +5,7 @@ import json, os, subprocess, sys
 B = os.path.realpath(sys.argv[1])
 HERE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "compose-files")
 ENV = {**os.environ, "HOSTV": "from here"}
-PROJECTS = ["wp", "flask", "stack", "stack|--profile|jobs", "stack|--profile|*", "over", "over|-f|compose.yaml|-f|more.yaml", "over|-p|other",
+PROJECTS = ["wp", "flask", "stack", "stack|--profile|jobs", "stack|--profile|*", "built", "over", "over|-f|compose.yaml|-f|more.yaml", "over|-p|other",
     "Dir.With_Caps", "ext", "interp", "bad1", "bad2", "bad3", "bad4"]
 def run(cmd, d): 
     p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, env=ENV); return p.returncode, p.stdout, p.stderr
@@ -29,10 +29,14 @@ def words(x):
 def span(x):
     import re
     return sum(float(n) * {"h": 3600, "m": 60, "s": 1, "ms": .001}[u] for n, u in re.findall(r"([\d.]+)(ms|h|m|s)", x or ""))
+def building(b):
+    if not b: return None
+    args = {k: ENV.get(k) if v is None else str(v) for k, v in (b.get("args") or {}).items()}
+    return [b.get("context"), b.get("dockerfile") or ("" if b.get("dockerfile_inline") else "Dockerfile"), b.get("dockerfile_inline"), {k: v for k, v in args.items() if v is not None}, b.get("target"), sorted(b.get("tags") or []), b.get("labels") or {}]
 def norm(s):
     h = s.get("healthcheck") or {}
     o = {"image": s.get("image"), "command": words(s.get("command")), "entrypoint": words(s.get("entrypoint")),
-      "env": {k: v for k, v in (s.get("environment") or {}).items()}, "labels": s.get("labels") or {},
+      "build": building(s.get("build")), "env": {k: v for k, v in (s.get("environment") or {}).items()}, "labels": s.get("labels") or {},
       "ports": ports(s.get("ports") or []), "volumes": sorted(map(vol, s.get("volumes") or [])),
       "nets": sorted(s.get("networks") or ["default"]) if not s.get("network_mode") else s["network_mode"],
       "after": {k: (v or {}).get("condition", "service_started") for k, v in ({n: {} for n in s.get("links") or []} | (s.get("depends_on") or {})).items()},

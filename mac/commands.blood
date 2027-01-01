@@ -123,8 +123,8 @@ pub fn run_for_machine(w: Words, shares: Vec<str>) -> Vec<str> needs { System } 
 }
 
 /// The command line of `build` with full paths and the Mac's own variables, what goes into the environment of the
-/// command, and whether it reads the input.
-pub fn build_for_machine(w: Words, shares: Vec<str>) -> (Vec<str>, Vec<str>, bool) needs { System } fails { Trouble } {
+/// command, and whether it reads the input. `known` secrets are in that environment already.
+pub fn build_for_machine(w: Words, shares: Vec<str>, known: u64 = 0) -> (Vec<str>, Vec<str>, bool) needs { System } fails { Trouble } {
     if w.rest.len() != 1 { fail trouble("build takes one directory, often just a dot: bloodman build -t NAME .") }
     let out: Vec<str> = []
     let env: Vec<str> = []
@@ -138,8 +138,8 @@ pub fn build_for_machine(w: Words, shares: Vec<str>) -> (Vec<str>, Vec<str>, boo
             let found = if s.file != "" { std.sys.Fs.read_text(s.file) catch { _ => fail trouble("cannot read the secret ${s.id} from ${s.file} as text") } } else {
                 std.sys.Env.var(s.env) ?? fail trouble("the secret ${s.id} should come from the variable ${s.env}, which is not set")
             }
-            env.push("BLOODMAN_SECRET_${env.len()}=$found")
-            out.push("--secret=id=${s.id},env=BLOODMAN_SECRET_${env.len() - 1}")
+            env.push("BLOODMAN_SECRET_${known + env.len()}=$found")
+            out.push("--secret=id=${s.id},env=BLOODMAN_SECRET_${known + env.len() - 1}")
         } else { out.push("--$name=$value") }
     }
     out.push("--")

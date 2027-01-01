@@ -189,6 +189,7 @@ priv fn save_built(e: Engine, m: Made, names: Vec<ImageName>) -> str needs { Sys
         if !has { save_image(e.data, i)? }
     }
     for n in names { tag_image(e.data, i, n)? }
+    note_event(e.data, about_thing("image", "build", if names.is_empty() { shown_name(i) } else { names[0].full.clone() }))
     i.id.clone()
 }
 

@@ -72,16 +72,48 @@ pub fn ready_ground(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>) nee
     }
 }
 
-/// The image of a service, downloaded as the file or `--pull` says.
-pub fn image_for(e: Engine, s: PlannedService, pull_word: str) -> Image needs { System } fails { Trouble } {
+/// The image of a service, downloaded or built as the file, `--pull` and `--build` say. `build` is `always`,
+/// `never` or nothing.
+pub fn image_for(e: Engine, s: PlannedService, pull_word: str, build: str) -> Image needs { System } fails { Trouble } {
     let policy = if pull_word == "" { s.pull.clone() } else { pull_word.clone() }
     let name = parse_image(s.image)?
     let here = find_image(e.data, name)
-    if s.built && here is .None { fail trouble("the service ${s.name} has to be built, which Bloodman cannot do yet; build ${s.image} elsewhere, and give its name as image:") }
-    if policy == "always" && !s.built { return pull(e.data, name)? }
+    if s.context != "" {
+        // Never downloaded, even where the file names it: the name may be somebody else's in a registry.
+        if here is .Some(i) { if build == "never" || (build == "" && s.pull != "build") { return i } }
+        if build == "never" { fail trouble("the image ${s.image} of the service ${s.name} is not built yet; leave out --no-build") }
+        build_member(e, s)?
+        return find_image(e.data, name) ?? fail trouble("the image ${s.image} is gone")
+    }
+    if policy == "always" { return pull(e.data, name)? }
     if here is .Some(i) { return i }
     if policy == "never" { fail trouble("the image ${s.image} is not here, and is not to be downloaded") }
     pull(e.data, name)?
+}
+
+/// Builds the image of a service, in a process of its own because a build changes what its process sees.
+pub fn build_member(e: Engine, s: PlannedService) needs { System } fails { Trouble } {
+    tell("service ${s.name}: building ${s.image}")
+    let words = s.build.clone()
+    let box = ""
+    if s.dockerfile != "" {
+        box = work_dir(e.data, "build")?
+        save_text("$box/Dockerfile", s.dockerfile)?
+        words.push("--file=$box/Dockerfile")
+    }
+    defer { if box != "" { std.sys.Fs.remove_tree(box) ?? () } }
+    let helper = fork_now()?
+    if helper == 0 {
+        let code: i32 = 1
+        try {
+            // It would print the ID.
+            move_fd(open_fd("/dev/null", O_WRONLY)?, 1)?
+            build_command(e, joined(words, ["--", s.context.clone()]))?
+            code = 0
+        } catch { Trouble { what } => tell("bloodman: $what") }
+        exit_now(code)
+    }
+    if wait_for(helper)? != 0 { fail trouble("the image of the service ${s.name} could not be built") }
 }
 
 /// What tells whether a container is still as the file wants it.
@@ -109,6 +141,8 @@ pub fn make_member(e: Engine, plan: ProjectPlan, s: PlannedService, name: str, l
 /// How `up` was asked to go about it.
 pub struct UpWishes {
     pub pull: str = ""
+    /// `always`, `never` or nothing, which is where the image is missing.
+    pub build: str = ""
     pub force: bool = false
     pub keep: bool = false
     pub start: bool = true
@@ -122,7 +156,7 @@ pub struct UpWishes {
 pub fn bring_up(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>, how: UpWishes) needs { System } fails { Trouble } {
     ready_ground(e, plan, some)?
     // All images first, so that nothing stands still half way for a download.
-    let images = [image_for(e, s, how.pull)? for s in some]
+    let images = [image_for(e, s, how.pull, how.build)? for s in some]
     for i in 0..some.len() {
         let s = some[i]
         if how.start { wait_for_others(e, plan, s)? }

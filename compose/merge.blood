@@ -53,10 +53,30 @@ pub fn same_form(service: Tree, dir: str, home: str) -> Tree fails { Trouble } {
         if bare == "env_file" && t is .List(items) {
             t = .List([if x is .Map(_) { x.with("path", .Word(from_dir(x.at("path").word(), dir, home))) } else { .Word(from_dir(x.word(), dir, home)) } for x in items])
         }
+        if bare == "build" { t = build_form(v, dir, home)? }
         if bare == "volumes" && v is .List(items) { t = .List([full_source(x, dir, home) for x in items]) }
         out.push((key.clone(), t))
     }
     .Map(out)
+}
+
+/// What `build:` says, as a map in which the directory has its full path.
+priv fn build_form(v: Tree, dir: str, home: str) -> Tree fails { Trouble } {
+    let t = if v is .Word(w) { Tree.Map([("context", .Word(w.clone()))]) } else { v.clone() }
+    if !(t is .Map(_)) { fail trouble("build should be a directory, or a map with context:") }
+    for key in ["args", "labels"] {
+        let .List(_) = t.at(key) else { continue }
+        let pairs: Vec<(str, Tree)> = []
+        for w in words_of("build.$key", t.at(key))? {
+            let eq = w.find("=") ?? w.len()
+            pairs.push((w[..eq].clone(), if eq < w.len() { .Word(w[eq + 1..].clone()) } else if key == "args" { .Nothing } else { .Word("") }))
+        }
+        t = t.with(key, .Map(pairs))
+    }
+    if t.at("extra_hosts") is .Map(_) { t = t.with("extra_hosts", .List([.Word(w.clone()) for w in pairs_of("extra_hosts", t.at("extra_hosts"))?])) }
+    let place = t.at("context").word()
+    if place == "" || place.contains("://") || place.starts_with("git@") { return t }
+    t.with("context", .Word(from_dir(place, dir, home)))
 }
 
 priv fn full_source(v: Tree, dir: str, home: str) -> Tree {
@@ -81,7 +101,7 @@ pub fn merge(base: Tree, more: Tree, key: str) -> Tree {
             if k.starts_with("!reset ") { if at < out.len() { out = [out[i].clone() for i in 0..out.len() if i != at] }; continue }
             if at == out.len() { out.push((bare, clean(v))); continue }
             // A variable without a value is one to take from here, and not one that the file leaves as it was.
-            let fresh = if k != bare || (key == "environment" && v is .Nothing) { clean(v) } else { merge(out[at].1, v, bare) }
+            let fresh = if k != bare || ((key == "environment" || key == "args") && v is .Nothing) { clean(v) } else { merge(out[at].1, v, bare) }
             out[at] = (bare, fresh)
         }
         return .Map(out)

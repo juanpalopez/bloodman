@@ -221,7 +221,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
     if top.rest[0] == "compose" {
         // This starts the program anew, so it comes before the files are read, which may be the input.
         let group = ""
-        if "up start restart run exec".split(" ").contains(compose_word(more)?) {
+        if "up create start restart run exec build".split(" ").contains(compose_word(more)?) {
             if is_root() { run_sealed(all_args(args))? } else {
                 group = own_group()
                 let e = open_engine(top.get("data"), group)?

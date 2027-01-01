@@ -18,10 +18,16 @@ pub struct PlannedService {
     pub networks: Vec<str> = []
     pub container_name: str = ""
     pub scale: u64 = 1
-    /// `always`, `missing` or `never`.
+    /// `always`, `missing`, `never` or `build`.
     pub pull: str = "missing"
-    /// Whether its image has to be built, which is not possible yet.
-    pub built: bool = false
+    /// The directory its image is built in, or nothing when the image is only downloaded.
+    pub context: str = ""
+    /// The options of `build` for it.
+    pub build: Vec<str> = []
+    /// A Dockerfile that stands in the Compose file.
+    pub dockerfile: str = ""
+    /// Whether the file names the image, and not only says how to build it.
+    pub named: bool = true
     pub after: Vec<Before> = []
     /// How many services in a row have to be up before this one.
     pub depth: u64 = 0
@@ -129,6 +135,11 @@ pub fn load_project(w: Words) -> Project needs { System } fails { Trouble } {
         if key == "version" || key.starts_with("x-") || v is .Nothing { continue }
         if key == "include" { fail trouble("Bloodman cannot include other Compose files yet; give them with --file") }
         if !"name services networks volumes secrets configs".split(" ").contains(key) { fail trouble("the Compose file has \"$key\" at the top, which Bloodman does not know") }
+    }
+    // Only now, because an earlier file or the service that is extended may say where.
+    for (name, s) in p.tree.at("services").entries() {
+        let b = s.at("build")
+        if !(b is .Nothing) && b.at("context").word() == "" { p.tree = p.tree.with("services", p.tree.at("services").with(name, s.with("build", b.with("context", .Word(p.dir.clone()))))) }
     }
     if p.tree.at("services").entries().is_empty() { fail trouble("the Compose file has no services") }
     p
@@ -272,7 +283,7 @@ priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> Plann
         match key {
             // These are read below, or say nothing about how it runs.
             "container_name" | "environment" | "env_file" | "profiles" | "networks" | "develop" | "expose" | "annotations" | "attach" => {}
-            "build" => { out.built = true }
+            "build" => read_build(p, v, home_dir(), mut out)?,
             "x-bloodman" => fail trouble("a service of a project cannot be a sandbox yet; start it with bloodman sandbox run"),
             "logging" => warn_of("service $name: logging is left out; Bloodman keeps the output of a container in its own log"),
             "scale" => { out.scale = number(word_of(key, v)?, "container")? }
@@ -282,7 +293,7 @@ priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> Plann
                 if v.at("mode").word() == "replicated" { left = left.with("mode", .Nothing) }
                 if !left.entries().is_empty() { rest.push((key.clone(), left.clone())) }
             }
-            "pull_policy" => { out.pull = match word_of(key, v)? { "always" => "always", "never" => "never", "missing" | "if_not_present" | "build" => "missing", _ => fail trouble("pull_policy is always, missing or never") } }
+            "pull_policy" => { out.pull = match word_of(key, v)? { "always" => "always", "never" => "never", "build" => "build", "missing" | "if_not_present" => "missing", _ => fail trouble("pull_policy is always, missing, never or build") } }
             "network_mode" => {
                 let w = word_of(key, v)?
                 if !"host none bridge".split(" ").contains(w) { fail trouble("network_mode is host, none or bridge; Bloodman cannot share another container's network yet") }
@@ -331,8 +342,9 @@ priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> Plann
     }
     r.given = [g.clone() for g in r.given if g.0 != "volume"]
     for v in volumes { r.given.push(("volume", v.clone())) }
-    if r.image == "" { if out.built { r.image = "${p.name}-$name" } else { fail trouble("it names no image") } }
+    if r.image == "" { if out.context != "" { r.image = "${p.name}-$name"; out.named = false } else { fail trouble("it names no image") } }
     out.image = r.image.clone()
+    if out.context != "" { out.build.push("--tag=${out.image}") }
     out.after_entrypoint = r.after_entrypoint.clone()
     if out.container_name != "" && out.scale > 1 { fail trouble("with a container_name there can be only one of it") }
     if out.container_name != "" { check_id(out.container_name)? }
@@ -350,6 +362,56 @@ priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> Plann
     }
     out.words = flat_words(with_service(Words {}, r, RUN_FLAGS, RUN_VALUES)?, RUN_FLAGS)
     out
+}
+
+priv fn home_dir() -> str needs { System } { std.sys.Env.var("HOME") ?? "/" }
+
+/// What `build:` says, as options of `bloodman build`.
+priv fn read_build(p: Project, t: Tree, home: str, mut out: PlannedService) needs { System } fails { Trouble } {
+    out.context = t.at("context").word()
+    let w = out.build.clone()
+    for (key, v) in t.entries() {
+        let full = "build.$key"
+        if v is .Nothing || key == "context" { continue }
+        match key {
+            "dockerfile" => { if word_of(full, v)? != "Dockerfile" { w.push("--file=${from_dir(v.word(), out.context, home)}") } }
+            "dockerfile_inline" => { out.dockerfile = word_of(full, v)? }
+            "args" => for (k, x) in v.entries() {
+                if x is .Nothing { if p.vars.lookup(k) is .Some(here) { w.push("--build-arg=$k=$here") } } else { w.push("--build-arg=$k=${word_of("$full.$k", x)?}") }
+            },
+            "labels" => for x in pairs_of(full, v)? { w.push("--label=$x") },
+            "extra_hosts" => for x in words_of(full, v)? { w.push("--add-host=${x.replace("=", ":")}") },
+            "tags" => for x in words_of(full, v)? { w.push("--tag=$x") },
+            "target" | "network" => w.push("--$key=${word_of(full, v)?}"),
+            "platforms" => {
+                let all = words_of(full, v)?
+                if all.len() > 1 { fail trouble("$full: Bloodman builds for one kind of processor only, that of this machine") }
+                for x in all { w.push("--platform=$x") }
+            }
+            "no_cache" | "pull" => {
+                let on = word_of(full, v)?.lower()
+                if on != "true" && on != "false" { fail trouble("$full should be true or false") }
+                if on == "true" { w.push(if key == "pull" { "--pull" } else { "--no-cache" }) }
+            }
+            "secrets" => {
+                let .List(items) = v else { fail trouble("$full should be a list") }
+                for x in items {
+                    let name = if x is .Word(n) { n.clone() } else { x.at("source").word() }
+                    let s = p.tree.at("secrets").at(name)
+                    if s is .Nothing { fail trouble("the secret $name is not among the secrets: at the end of the file") }
+                    let file = s.at("file").word()
+                    if file == "" { fail trouble("the secret $name has no file:, and Bloodman cannot take it from elsewhere yet") }
+                    if file.contains(",") { fail trouble("the secret $name has a comma in its path, which cannot be") }
+                    let id = last_part(if x.at("target").word() == "" { name } else { x.at("target").word() })
+                    w.push("--secret=id=$id,src=$file")
+                }
+            }
+            "cache_from" | "cache_to" | "provenance" | "sbom" => warn_of("service ${out.name}: $full is left out"),
+            _ => fail trouble("it has \"$full\", which Bloodman cannot do yet"),
+        }
+    }
+    if out.dockerfile != "" && !(t.at("dockerfile") is .Nothing) { fail trouble("build.dockerfile and build.dockerfile_inline exclude each other") }
+    out.build = w
 }
 
 /// The volume that puts a secret or a config into a container.

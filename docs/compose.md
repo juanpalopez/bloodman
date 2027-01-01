@@ -39,6 +39,23 @@ bloodman compose down
 
 All commands are listed under [Commands](commands.md#compose-commands).
 
+## Services you build yourself
+
+With `build:`, Bloodman makes the image of a service from a [Dockerfile](build.md):
+
+```yaml
+services:
+  app:
+    build: ./app
+    ports: ["3000:3000"]
+```
+
+`up` builds the image when it is missing. After a change to the code, use `up --build`, or `compose build` to build without starting. Only services whose image came out different are made anew.
+
+If such a service also has `image:`, that becomes the name of what is built, and `compose push` sends it to its registry. Docker looks for that name in the registry first. Bloodman always builds it, so that you don't get somebody else's image of the same name.
+
+`build:` takes `context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `tags`, `labels`, `network`, `extra_hosts`, `no_cache`, `pull`, and one of `platforms`.
+
 ## Names between services
 
 Each project has a network of its own, in which a service is found under its name, such as `db` above. Containers outside that network can't reach it. With `networks:` you can divide a project further, and give a service more names with `aliases`.
@@ -62,10 +79,11 @@ Everything in [Describe it in a file](files.md#what-can-be-in-it), and for a pro
 | `networks` | Several for one service, with `aliases` |
 | `volumes` | Named volumes, which start with what the image has there, directories, and volumes without a name |
 | `secrets`, `configs` | From a `file:`. They are mounted read-only and keep the file's owner and mode. |
+| `build` | See [Services you build yourself](#services-you-build-yourself) |
 | `profiles`, `extends`, `scale`, `deploy.replicas`, `pull_policy` | As in Docker Compose |
 | `logging` | Left out, with a note. Bloodman keeps the output in its own log. |
 
-A service can't yet have `build`, UDP ports, fixed addresses, `shm_size`, `sysctls`, or the network of another container. At the top of a file, `include`, `internal` networks, IPv6 and other drivers don't work yet. Bloodman stops with a message when a file asks for one of these, and never skips it in silence.
+A service can't yet have UDP ports, fixed addresses, `shm_size`, `sysctls`, or the network of another container. At the top of a file, `include`, `internal` networks, IPv6 and other drivers don't work yet. Bloodman stops with a message when a file asks for one of these, and never skips it in silence.
 
 ## After a reboot
 
