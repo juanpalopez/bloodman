@@ -22,7 +22,7 @@ pub const SKILL: str = """
 
     ## With the command line
 
-    Every command needs root: use `sudo -n bloodman ...`, which fails at once where a password is needed. Then ask the person; don't look for a way around it.
+    On a Mac, run `bloodman` as it is, without `sudo`. On Linux every command needs root: use `sudo -n bloodman ...`, which fails at once where a password is needed. Then ask the person; don't look for a way around it.
 
     ```bash
     bloodman sandbox run -d --name work --allow dev node:22   # shares the current directory

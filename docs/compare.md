@@ -35,7 +35,7 @@ An own kernel, a closed network and hidden keys are not unique to Bloodman. Thes
 | [E2B](https://github.com/e2b-dev/infra) | Open, can be limited by host | Yes | Its cloud, or your Linux server |
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | Left to the container engine | Not part of it | Linux |
 
-Choose one of them if you need macOS, Windows, a sandbox without root, or snapshots. Bloodman has none of these, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
+Choose one of them if you need Windows, a sandbox without root on Linux, or snapshots. Bloodman has none of these, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
 
 We can't say how fast Bloodman's sandboxes are. They have only run on an emulated processor so far.
 

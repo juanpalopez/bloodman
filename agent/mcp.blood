@@ -125,7 +125,7 @@ priv fn serve_mcp(e: Engine, l: McpLimits) needs { System } fails { Trouble } {
 
 priv fn reply_line(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str("$text\n")) }
 
-pub fn rpc_error(id: str, code: i64, what: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quoted(what)}}}" }
+pub fn rpc_error(id: str, code: i64, what: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${json_text(what)}}}" }
 
 priv fn rpc_result(id: str, modern: bool, body: str) -> str {
     let more = if modern { "\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":${server_info()}}," } else { "" }
@@ -156,7 +156,7 @@ priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Ve
             let left: Vec<Call> = []
             for c in calls {
                 if c.id == which && c.may_end {
-                    let _ = try signal_to(c.pid, SIGKILL)
+                    let _ = try signal_to(-c.pid, SIGKILL)
                     close_fd(c.from)
                     let _ = try wait_for(c.pid)
                 } else { left.push(Call { id: c.id.clone(), pid: c.pid, from: c.from, may_end: c.may_end, said: c.said.clone() }) }
@@ -168,7 +168,7 @@ priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Ve
     let version = text_at(v, ["params", "_meta", "io.modelcontextprotocol/protocolVersion"])
     let modern = version is .Some(_)
     if version is .Some(asked) && asked != NEW_MCP {
-        reply_line("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"$NEW_MCP\"],\"requested\":${quoted(asked)}}}}")
+        reply_line("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"$NEW_MCP\"],\"requested\":${json_text(asked)}}}}")
         return
     }
     match method {
@@ -176,9 +176,9 @@ priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Ve
             let asked = text_at(v, ["params", "protocolVersion"]) ?? ""
             let chosen = OLD_MCP[0].clone()
             for o in OLD_MCP { if o == asked { chosen = o.clone() } }
-            reply_line(rpc_result(id, false, "\"protocolVersion\":\"$chosen\",\"capabilities\":{\"tools\":{}},\"serverInfo\":${server_info()},\"instructions\":${quoted(told_to_agent(l))}"))
+            reply_line(rpc_result(id, false, "\"protocolVersion\":\"$chosen\",\"capabilities\":{\"tools\":{}},\"serverInfo\":${server_info()},\"instructions\":${json_text(told_to_agent(l))}"))
         }
-        "server/discover" => reply_line(rpc_result(id, true, "\"supportedVersions\":[\"$NEW_MCP\"],\"capabilities\":{\"tools\":{}},\"instructions\":${quoted(told_to_agent(l))},\"ttlMs\":0,\"cacheScope\":\"private\"")),
+        "server/discover" => reply_line(rpc_result(id, true, "\"supportedVersions\":[\"$NEW_MCP\"],\"capabilities\":{\"tools\":{}},\"instructions\":${json_text(told_to_agent(l))},\"ttlMs\":0,\"cacheScope\":\"private\"")),
         "ping" => reply_line(rpc_result(id, modern, "")),
         "tools/list" => reply_line(rpc_result(id, modern, "\"tools\":${tool_list(l)}${if modern { ",\"ttlMs\":0,\"cacheScope\":\"private\"" } else { "" }}")),
         "tools/call" => begin_call(e, l, id, modern, v, keeper, mut calls)?,
@@ -200,7 +200,9 @@ priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.V
     let (ours, theirs) = pipe_pair()?
     let pid = fork_now()?
     if pid == 0 {
-        let _ = try control("end with the server", 1, SIGKILL.to_u64())
+        // With its programs it is a group of its own, so that they can be ended together.
+        new_session()
+        end_with_parent()
         close_fd(keeper)
         close_fd(ours)
         let (text, bad) = match try {
@@ -211,7 +213,7 @@ priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.V
                 _ => remove_for_agent(e, l, sandbox)?,
             }
         } { .Ok(t) => (t, false), .Err(t) => (t.what.clone(), true) }
-        let _ = write_fd(theirs, std.bytes.of_str(rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${quoted(text)}}],\"isError\":$bad")))
+        let _ = write_fd(theirs, std.bytes.of_str(rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${json_text(text)}}],\"isError\":$bad")))
         exit_now(0)
     }
     close_fd(theirs)
@@ -236,7 +238,9 @@ priv fn watch_over(e: Engine, l: McpLimits) -> i32 needs { System } fails { Trou
             told.push_bytes(part[..n])
         }
         let names = std.text.from_utf8_lossy(told).split("\n")
-        // One that was just being started has its own process by now, and is stopped once it runs.
+        // A start that still goes on holds the lock. What it leaves has its own process soon after,
+        // and is stopped once it runs.
+        let _ = lock_starts(e, l)?
         std.time.sleep(std.time.millis(200))
         for c in own_sandboxes(e, l) {
             if !names.contains(c.name) || !keeper_lives(c) { continue }
@@ -246,6 +250,19 @@ priv fn watch_over(e: Engine, l: McpLimits) -> i32 needs { System } fails { Trou
     }
     exit_now(0)
     -1
+}
+
+/// Keeps other starts under these limits out until this process ends.
+priv fn lock_starts(e: Engine, l: McpLimits) -> i32 needs { System } fails { Trouble } {
+    let fd = open_fd("${e.data}/${l.label.replace("=", "-")}.lock", O_RDWR | O_CREAT)?
+    lock_fd(fd)?
+    fd
+}
+
+/// Linux ends this process with the one that started it. A Mac has nothing like that: there, what is
+/// left of a call ends with its sandbox.
+priv fn end_with_parent() needs { System } {
+    if !(std.os.target() is .MacOs) { let _ = try control("end with the parent", 1, SIGKILL.to_u64()) }
 }
 
 priv fn own_sandboxes(e: Engine, l: McpLimits) -> Vec<Container> needs { System } { [c.clone() for c in all_containers(e) if c.wishes.sandbox is .Some(_) && c.wishes.labels.contains(l.label)] }
@@ -271,8 +288,7 @@ pub fn image_allowed(images: Vec<str>, word: str) -> bool fails { Trouble } {
 
 priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str needs { System } fails { Trouble } {
     check_id(name)?
-    let lock = open_fd("${e.data}/${l.label.replace("=", "-")}.lock", O_RDWR | O_CREAT)?
-    lock_fd(lock)?
+    let _ = lock_starts(e, l)?
     let mine = own_sandboxes(e, l)
     let known: Option<Container> = .None
     for c in mine { if c.name == name { known = .Some(c.clone()) } }
@@ -386,17 +402,18 @@ priv struct Ran { code: i32, late: bool, out: Ends, err: Ends }
 priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran needs { System } fails { Trouble } {
     let argv: Vec<str> = ["bloodman", "--data", e.data.clone()]
     for a in args { argv.push(a.clone()) }
+    let own = own_program()?
     let (in_read, in_write) = pipe_pair()?
     let (out_read, out_write) = pipe_pair()?
     let (err_read, err_write) = pipe_pair()?
     let pid = fork_now()?
     if pid == 0 {
         try {
-            let _ = control("end with the call", 1, SIGKILL.to_u64())?
+            end_with_parent()
             move_fd(in_read, 0)?
             move_fd(out_write, 1)?
             move_fd(err_write, 2)?
-            exec_now("/proc/self/exe", argv, [w.to_str() ?? "" for w in std.os.environ_bytes()])?
+            exec_now(own, argv, [w.to_str() ?? "" for w in std.os.environ_bytes()])?
         } catch { Trouble { what } => say(2, "bloodman: $what") }
         exit_now(1)
     }
@@ -404,7 +421,7 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
     // Written by another process, because the program may print before it has read everything.
     let writer = if input == "" { 0 } else { fork_now()? }
     if input != "" && writer == 0 {
-        let _ = try control("end with the call", 1, SIGKILL.to_u64())
+        end_with_parent()
         let _ = write_fd(in_write, std.bytes.of_str(input))
         exit_now(0)
     }
@@ -443,10 +460,10 @@ priv fn told_to_agent(l: McpLimits) -> str {
 }
 
 priv fn tool(name: str, title: str, what: str, fields: str, required: Vec<str>, hints: str) -> str {
-    "{\"name\":\"$name\",\"title\":\"$title\",\"description\":${quoted(what)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":${quoted_list(required)},\"additionalProperties\":false},\"annotations\":{$hints}}"
+    "{\"name\":\"$name\",\"title\":\"$title\",\"description\":${json_text(what)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":${quoted_list(required)},\"additionalProperties\":false},\"annotations\":{$hints}}"
 }
 
-priv fn field(name: str, kind: str, what: str) -> str { "\"$name\":{\"type\":\"$kind\",\"description\":${quoted(what)}}" }
+priv fn field(name: str, kind: str, what: str) -> str { "\"$name\":{\"type\":\"$kind\",\"description\":${json_text(what)}}" }
 
 pub fn tool_list(l: McpLimits) -> str {
     let images = if l.images.is_empty() { "An image of Docker Hub, such as debian:stable or node:22" } else { "One of: ${std.text.join(l.images, ", ")}" }

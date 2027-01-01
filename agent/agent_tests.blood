@@ -28,8 +28,14 @@ test "the proxy log as rows" {
     assert rows == [ReachRow { time: "2027-01-01T00:00:00Z", verdict: "key", target: "POST api.example.com/v1" }]
 }
 
+test "two lists as one" {
+    assert one_list("[1,2]\n", "[3]") == "[1,2,3]"
+    assert one_list("[]", "[3]") == "[3]"
+    assert one_list("[1]", "[]") == "[1]"
+}
+
 test "the tools are valid JSON" {
     let l = McpLimits { workspace: "/w", allow: ["a.example"], keys: [], images: ["say \"hi\"*"], most: 4, memory: "", cpus: "", kernel: "", owner: "", label: "" }
     assert std.json.Value.parse(tool_list(l))?.len() == 4
-    assert quoted("a\"\n") == "\"a\\\"\\n\""
+    assert json_text("a\"\n") == "\"a\\\"\\n\""
 }

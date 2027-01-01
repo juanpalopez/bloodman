@@ -115,9 +115,10 @@ strict.p.stdin.close()
 wide = Server("--allow", "example.com")
 has("sandboxes of other limits are out of reach", "There are no sandboxes", wide.call("sandbox_list")[1])
 wide.p.stdin.close()
-foreign = Server(workspace=BOX + "/root", env={"SUDO_UID": "1000"})
-has("a directory of someone else", "does not belong to the user", foreign.call("sandbox_start", image="alpine", name="f")[1])
-foreign.p.stdin.close()
+if sys.platform != "darwin":  # where nothing runs as root
+    foreign = Server(workspace=BOX + "/root", env={"SUDO_UID": "1000"})
+    has("a directory of someone else", "does not belong to the user", foreign.call("sandbox_start", image="alpine", name="f")[1])
+    foreign.p.stdin.close()
 check("nothing is left of that", [], [r["name"] for r in json.loads(cli("ps", "-a", "--json").stdout) if r["name"] == "f"])
 
 # JSON for those who use the command line.

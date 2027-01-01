@@ -2,13 +2,13 @@
 namespace bloodman
 
 /// `text` as JSON writes it, with its quotes.
-pub fn quoted(text: str) -> str {
+pub fn json_text(text: str) -> str {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     std.json.push_str(mut b, text)
     std.text.from_utf8_lossy(b.view_of())
 }
 
-pub fn quoted_list(words: Vec<str>) -> str { "[${std.text.join([quoted(w) for w in words], ",")}]" }
+pub fn quoted_list(words: Vec<str>) -> str { "[${std.text.join([json_text(w) for w in words], ",")}]" }
 
 @derive(std.Json)
 pub struct ContainerRow {
@@ -64,4 +64,18 @@ pub fn reach_rows(text: str) -> Vec<ReachRow> {
         if w.len() >= 3 { out.push(ReachRow { time: w[0].clone(), verdict: w[1].clone(), target: std.text.join(w.slice(2, w.len()), " ") }) }
     }
     out
+}
+
+/// What `ps --json` prints.
+pub fn container_rows(e: Engine, all: bool) -> str needs { System } {
+    let rows = [container_row(c, status_word(e, c)) for c in all_containers(e)]
+    std.json.encode([r.clone() for r in rows if all || r.status == "running" || r.status == "paused"])
+}
+
+/// Two JSON arrays as one.
+pub fn one_list(a: str, b: str) -> str {
+    let (x, y) = (a.trim().clone(), b.trim().clone())
+    if x == "[]" || x == "" { return y }
+    if y == "[]" { return x }
+    "${x[..x.len() - 1]},${y[1..]}"
 }

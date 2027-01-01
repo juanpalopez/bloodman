@@ -13,7 +13,7 @@ group: Use Bloodman
 
 ## Set it up
 
-Bloodman needs root, and an agent can't type your password. So allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
+On Linux, Bloodman needs root, and an agent can't type your password. So allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
 
 ```text
 ana ALL=(root) NOPASSWD: /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
@@ -24,6 +24,14 @@ Then give Claude Code the same command, word for word:
 ```bash
 claude mcp add bloodman -- sudo -n /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
 ```
+
+On a Mac there is no root and no `sudo` rule, so the command is enough:
+
+```bash
+claude mcp add bloodman -- bloodman mcp --workspace ~/my-project --allow dev
+```
+
+There, the limits hold for these tools only. An agent that can also run commands as you can start `bloodman` itself with other ones, so let your agent's program ask you before it does.
 
 Any other program that speaks the protocol works the same way: it starts that command and talks to its input and output.
 
@@ -73,4 +81,5 @@ An agent that may run `bloodman` itself, for example as root in a virtual machin
   ```
 
 - `ps`, `images` and `sandbox log` [print JSON](commands.md#json) with `--json`.
+- On a Mac, `ps` and `images` start [the machine for containers](mac.md#the-machine-for-containers) first if it isn't running.
 - No command asks a question, and [exit codes](commands.md#exit-codes) tell a failure of Bloodman from one of the program.

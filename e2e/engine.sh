@@ -47,6 +47,7 @@ check "from another container" "web works" "$("$V" run --rm alpine sh -c "wget -
 check "no network" "1" "$("$V" run --rm --network none alpine sh -c 'ls /sys/class/net | wc -l')"
 check "ps" "web running" "$("$V" ps | awk 'NR == 2 { for (i = 1; i <= NF; i++) if ($i == "running") print $NF, $i }')"
 check "logs" "started" "$("$V" logs web | head -1)"
+check "exec passes a variable by name" "here" "$(Y=here "$V" exec -e Y web sh -c 'echo $Y')"
 check "exec" "x root" "$("$V" exec -e X=x web sh -c 'echo $X $(whoami)')"
 check "exec exit code" 5 "$("$V" exec web sh -c 'exit 5'; echo $?)"
 check "exec input" "typed" "$(echo typed | "$V" exec -i web cat)"
