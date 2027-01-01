@@ -61,12 +61,18 @@ pub fn machine_state(e: Engine) -> MachineState needs { System } {
     (try std.json.decode<MachineState>(std.sys.Fs.read_text("${machine_dir(e)}/state.json") ?? "")).ok() ?? MachineState {}
 }
 
-priv fn is_that(pid: i32, began: u64) -> bool needs { System } { if process_facts(pid) is .Some((state, at)) { at == began && state != "Z" } else { false } }
+pub fn is_that(pid: i32, began: u64) -> bool needs { System } { if process_facts(pid) is .Some((state, at)) { at == began && state != "Z" } else { false } }
 
 pub fn machine_lives(e: Engine) -> bool needs { System } {
     let s = machine_state(e)
     is_that(s.keeper, s.keeper_began) && is_that(s.vm, s.vm_began)
 }
+
+/// Whether the machine has answered since it was started. Before that a request can get lost.
+priv fn is_ready(e: Engine) -> bool needs { System } { std.sys.Fs.exists("${machine_dir(e)}/run/ready") ?? false }
+
+/// Whether there ever was a machine, which may have containers.
+pub fn has_machine(e: Engine) -> bool needs { System } { std.sys.Fs.exists("${machine_dir(e)}/made") ?? false }
 
 pub fn machine_wishes(e: Engine) -> MachineWishes needs { System } {
     (try std.json.decode<MachineWishes>(std.sys.Fs.read_text("${machine_dir(e)}/wishes.json") ?? "")).ok() ?? MachineWishes {}
@@ -203,28 +209,34 @@ pub fn start_apart(args: Vec<str>) needs { System } fails { Trouble } {
 
 /// Makes sure that the machine runs.
 pub fn need_machine(e: Engine) needs { System } fails { Trouble } {
-    if machine_lives(e) { return }
+    if is_ready(e) && machine_lives(e) { return }
     let dir = machine_dir(e)
     let lock = open_fd("$dir/lock", O_RDWR | O_CREAT)?
     defer close_fd(lock)
     lock_fd(lock)?
-    // Another command may have started it meanwhile.
-    if machine_lives(e) { return }
+    // Another command may have started it meanwhile, or was ended while it did.
+    if machine_lives(e) { if is_ready(e) { return }; wait_machine(e)?; return }
     let _ = mac_tool("qemu-system-aarch64")?
     let old = machine_state(e)
     // Two virtual machines must never write to the same disk.
-    for (pid, began) in [(old.keeper, old.keeper_began), (old.vm, old.vm_began)] { if is_that(pid, began) { end_process(pid) } }
+    for (pid, began) in [(old.keeper, old.keeper_began), (old.vm, old.vm_began)] { end_process(pid, began) }
     let files = linux_files(e)?
-    let fresh = !(std.sys.Fs.exists("$dir/disk") ?? false)
-    if fresh { make_sparse("$dir/disk", 128 << 30)? }
+    let fresh = !has_machine(e) || !(std.sys.Fs.exists("$dir/disk") ?? false)
+    if !(std.sys.Fs.exists("$dir/disk") ?? false) { make_sparse("$dir/disk", 128 << 30)? }
     write_first("$dir/first", files[1], GuestFacts {
         hostname: "bloodman", alpine: true, sessions: MACHINE_LINES,
-        machine: .Some(MachineFacts { shares: machine_shares(e), repository: "$ALPINE/$ALPINE_BRANCH", proxy: proxy_settings() }),
+        machine: .Some(MachineFacts { fresh, shares: machine_shares(e), repository: "$ALPINE/$ALPINE_BRANCH", proxy: proxy_settings() }),
     })?
     std.sys.Stdio.eprintln(if fresh { "setting up the Linux machine for containers, which happens once" } else { "starting the Linux machine for containers" })
     start_apart(["--data", e.data.clone(), "keep-machine"])?
-    if answers_soon(e, machine_place(e)) { return }
-    fail trouble("the Linux machine did not start: ${last_words("$dir/log")}")
+    wait_machine(e)?
+}
+
+priv fn wait_machine(e: Engine) needs { System } fails { Trouble } {
+    let dir = machine_dir(e)
+    if !answers_soon(e, machine_place(e)) { fail trouble("the Linux machine did not start: ${last_words("$dir/log")}") }
+    save_text("$dir/made", "")?
+    save_text("$dir/run/ready", "")?
 }
 
 /// What a virtual machine said last that tells why it ended.
@@ -247,20 +259,34 @@ pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bo
 
 /// Ends the containers and then the machine, or the machine at once where it does not answer.
 pub fn stop_machine(e: Engine) needs { System } fails { Trouble } {
-    if !machine_lives(e) { return }
-    let _ = try in_machine(e, ["stop-all"], false, false, false)
-    let _ = ask_to_end(e, machine_place(e))
+    let s = machine_state(e)
+    if !is_that(s.keeper, s.keeper_began) && !is_that(s.vm, s.vm_began) { return }
+    if machine_lives(e) && is_ready(e) {
+        // In a process of its own, because a machine that hangs must not keep this one waiting.
+        let asker = fork_now()?
+        if asker == 0 {
+            let _ = try run_at(e, machine_place(e), Request { args: ["/usr/local/bin/bloodman", "stop-all"], env: ["PATH=/usr/sbin:/usr/bin:/sbin:/bin"], cwd: "/" }, false)
+            exit_now(0)
+        }
+        let patience = std.time.Timer.start()
+        let over = false
+        while !over && patience.elapsed_ms() < 60_000 {
+            if reap_one(false) is .Some((who, _)) { if who == asker { over = true } } else { std.time.sleep(std.time.millis(20)) }
+        }
+        if !over { let _ = try signal_to(asker, SIGKILL); let _ = try wait_for(asker) }
+    }
+    if machine_lives(e) { let _ = ask_to_end(e, machine_place(e)) }
     let clock = std.time.Timer.start()
     while machine_lives(e) && clock.elapsed_ms() < 5000 { std.time.sleep(std.time.millis(20)) }
-    let s = machine_state(e)
-    if is_that(s.vm, s.vm_began) { end_process(s.vm) }
-    if is_that(s.keeper, s.keeper_began) { end_process(s.keeper) }
+    end_process(s.vm, s.vm_began)
+    end_process(s.keeper, s.keeper_began)
 }
 
-/// Ends a process of this program, by force when it does not go.
-pub fn end_process(pid: i32) needs { System } {
-    if pid <= 0 { return }
+/// Ends a process of this program, by force when it does not go. `began` tells it from another that
+/// got its number later.
+pub fn end_process(pid: i32, began: u64) needs { System } {
+    if !is_that(pid, began) { return }
     let _ = try signal_to(pid, SIGTERM)
-    for _ in 0..100 { if process_facts(pid) is .None { return }; std.time.sleep(std.time.millis(20)) }
+    for _ in 0..100 { if !is_that(pid, began) { return }; std.time.sleep(std.time.millis(20)) }
     let _ = try signal_to(pid, SIGKILL)
 }

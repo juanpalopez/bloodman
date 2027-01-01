@@ -1,10 +1,12 @@
 #!/bin/bash
 # Bloodman on a Mac, from the outside: bash e2e/mac.sh out/bloodman-macos-arm64
 # It uses a directory and a Linux machine of its own, and deletes both at the end (KEEP=1 keeps them).
+# TEST_DATA=DIR puts them elsewhere; DIR is deleted too.
 # PART=containers, PART=lifecycle or PART=sandbox runs one part.
 set -u
 B=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-export BLOODMAN_DATA=${BLOODMAN_DATA:-$HOME/.bloodman-test}
+# Not taken from BLOODMAN_DATA, which may be where somebody has their real data.
+export BLOODMAN_DATA=${TEST_DATA:-$HOME/.bloodman-test}
 mkdir -p "$BLOODMAN_DATA"
 # A machine that runs already would go on with the directory that is deleted here.
 "$B" machine stop
@@ -95,6 +97,17 @@ lifecycle() {
   check "the machine stops" "stopped" "$("$B" machine status)"
   check "and comes back by itself, with its containers" "exited" "$("$B" ps -a 2>/dev/null)"
   "$B" rm stays >/dev/null
+  mkdir -p "$T/other"; "$B" run -d --name far -v "$T:/w" alpine sleep 1000 >/dev/null; "$B" machine stop; "$B" machine start --share "$T/other" 2>/dev/null
+  check "no empty directory in place of one that is not shared now" "not shared" "$("$B" start far 2>&1)"
+  "$B" rm -f far >/dev/null; "$B" machine stop
+  "$B" run --rm alpine echo one > "$T/one" 2>/dev/null & p=$!
+  sleep 0.3; is "two commands while the machine starts" "one two" "$(two=$("$B" run --rm alpine echo two 2>/dev/null); wait $p; echo "$(cat "$T/one") $two")"
+  wait $p
+  check "another time zone and language change nothing" "running" "$(TZ=America/New_York LC_ALL=de_DE.UTF-8 "$B" machine status)"
+  local state="$BLOODMAN_DATA/machine/state.json" vm
+  vm=$(sed 's/.*"vm": *\([0-9]*\).*/\1/' "$state"); kill -9 "$(sed 's/.*"keeper": *\([0-9]*\).*/\1/' "$state")"; "$B" machine stop
+  is "a machine without its keeper is stopped too" "gone" "$(kill -0 "$vm" 2>/dev/null && echo "$vm runs" || echo gone)"
+  ready
   check "the clock" "ok" "$(a=$("$B" run --rm alpine date +%s); b=$(date +%s); d=$((b - a)); [ ${d#-} -le 3 ] && echo ok || echo "$a $b")"
 }
 
@@ -108,6 +121,13 @@ sandbox() {
   check "ps shows it" "sandbox" "$("$B" ps)"
   is "sees the project at its path" "$w one" "$("$B" exec box sh -c 'echo $PWD $(cat a)')"
   is "writes reach the Mac" "two" "$("$B" exec box sh -c 'echo two > b'; cat b)"
+  "$B" kill -s box nobody >/dev/null 2>&1
+  check "the value of an option is no name" "running" "$("$B" ps | grep box)"
+  local short; short=$("$B" inspect box | sed -n 's/.*"id": *"\(..\).*/\1/p' | head -1)
+  "$B" run -d --name "$short" -e "WHO=$short" alpine sleep 1000 >/dev/null
+  is "a container's name goes before the start of a sandbox's ID" "$short" "$("$B" exec "$short" sh -c 'echo $WHO')"
+  is "and only it is removed" "$short box" "$("$B" rm -f "$short") $("$B" ps | awk '{print $NF}' | grep box)"
+  check "one name for a container or a sandbox" "already" "$("$B" run --rm --name box alpine true 2>&1)"
   is "exit code" 9 "$("$B" exec box sh -c 'exit 9'; echo $?)"
   is "variables by name" "hush" "$(TOKEN=hush "$B" exec -e TOKEN box sh -c 'echo $TOKEN')"
   is "input" "abc" "$(printf abc | "$B" exec -i box cat)"

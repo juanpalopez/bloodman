@@ -58,6 +58,7 @@ pub struct Container {
     pub keeper_began: u64 = 0
     /// On a Mac, the process of a sandbox's virtual machine.
     pub vm: i32 = 0
+    pub vm_began: u64 = 0
     pub started: str = ""
     pub exit: Option<i32> = .None
     pub finished: str = ""

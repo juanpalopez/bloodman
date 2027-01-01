@@ -78,6 +78,14 @@ pub fn keep_machine(e: Engine) needs { System } fails { Trouble } {
     let program = mac_tool("qemu-system-aarch64")?
     let vm = start_logged(program, machine_arguments(e, linux_files(e)?), dir, log)?
     save_text("$dir/state.json", std.json.encode(MachineState { keeper: my_pid(), keeper_began: began_at(my_pid()), vm, vm_began: began_at(vm) }))?
+    watch_machine(dir, vm, log) catch { Trouble { what } => {
+        // Without this process there are no ports and no right time, and no way to end it.
+        end_process(vm, began_at(vm))
+        fail trouble(what)
+    } }
+}
+
+priv fn watch_machine(dir: str, vm: i32, log: i32) needs { System } fails { Trouble } {
     let qmp = connect_soon("$dir/run", "qmp")?
     let ports = connect_soon("$dir/run", "ports")?
     let _ = hear(qmp)
@@ -106,7 +114,8 @@ pub fn keep_machine(e: Engine) needs { System } fails { Trouble } {
         while reap_one(false) is .Some((who, _)) { if who == vm { return } }
         if silence.elapsed_ms() > patience {
             close_fd(ports)
-            ports = connect_soon("$dir/run", "ports")?
+            ports = (try connect_soon("$dir/run", "ports")).ok() ?? -1
+            if process_facts(vm) is .None { return }
             silence = std.time.Timer.start()
         }
     }

@@ -8,12 +8,18 @@ pub fn image_on_mac(e: Engine, word: str) -> Image needs { System } fails { Trou
     let name = parse_image(word)?
     let file = "image-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(name.full)))[..32]}.json"
     let path = "${e.data}/disks/$file"
-    if !(std.sys.Fs.exists(path) ?? false) || !(std.sys.Fs.exists(disk_on_mac(e, read_image(path)?.id)) ?? false) {
+    // The machine knows best what the name stands for, but need not run for an image that was used before.
+    if machine_lives(e) || !(std.sys.Fs.exists(path) ?? false) || !(std.sys.Fs.exists(disk_on_mac(e, read_image(path)?.id)) ?? false) {
         if in_machine(e, ["make-disk", word.clone(), file.clone()], false, false, false)? != 0 { fail trouble("make a disk from $word") }
     }
     let i = read_image(path)?
     if !(std.sys.Fs.exists(disk_on_mac(e, i.id)) ?? false) { fail trouble("the disk of $word is missing") }
     i
+}
+
+/// Has the next sandbox ask the machine anew what the names of images stand for.
+pub fn forget_images(e: Engine) needs { System } {
+    for f in std.sys.Fs.list("${e.data}/disks") ?? [] { if f.name.starts_with("image-") { std.sys.Fs.remove("${e.data}/disks/${f.name}") ?? () } }
 }
 
 priv fn read_image(path: str) -> Image needs { System } fails { Trouble } {
@@ -109,6 +115,8 @@ pub fn keep_sandbox(e: Engine, id: str) needs { System } fails { Trouble } {
     c.started = ""
     save_container(e, c)?
     let done = try watch_sandbox(e, mut c, s, box)
+    end_process(c.vm, c.vm_began)
+    c.vm = 0
     c.exit = .Some(if done is .Ok(_) { 0 } else { 125 })
     c.finished = now_text()
     if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
@@ -139,6 +147,7 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     let vm = start_logged("/usr/bin/sandbox-exec", joined(["sandbox-exec", "-f", "$box/fence", qemu], argv.slice(1, argv.len())), box, log_write)?
     close_fd(log_write)
     c.vm = vm
+    c.vm_began = began_at(vm)
     c.started = now_text()
     save_container(e, c)?
     say(1, "ok")
@@ -177,6 +186,6 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
 pub fn end_keeper(e: Engine, c: Container) needs { System } fails { Trouble } {
     if gone_within(e, c, 1000) { return }
     let now = find_container(e, c.id)?
-    end_process(now.vm)
+    end_process(now.vm, now.vm_began)
     if !gone_within(e, c, 10_000) { fail trouble("sandbox ${c.id} does not end") }
 }

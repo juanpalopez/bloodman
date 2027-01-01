@@ -167,6 +167,7 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
     for v in w.volumes {
         let vol = parse_volume(v)?
         let source = vol.source.clone()
+        if in_mac_machine() && source.starts_with("/") && !is_shared(source) { fail trouble("$source, which should show as ${vol.target}, is not shared with the Linux machine now; see bloodman machine status") }
         if !source.starts_with("/") { source = "${e.data}/volumes/$source"; make_dirs(source)? }
         if !(std.sys.Fs.exists(source) ?? false) { fail trouble("$source, which should show as ${vol.target}, does not exist") }
         mounts.push(bound(source, vol.target, vol.read_only))

@@ -6,6 +6,8 @@ namespace bloodman
 pub const MAC_ADDRESS: str = "10.0.2.2"
 /// Is there in the machine that runs a Mac's containers, and nowhere else.
 priv const MARK: str = "/run/bloodman-mac"
+/// The directories of the Mac that are here now.
+priv const SHARED_NOW: str = "/run/bloodman-shares"
 /// Is there once the disk is complete.
 priv const DISK_MARK: str = "etc/bloodman-machine"
 /// What the engine needs, as packages of Alpine Linux.
@@ -18,6 +20,8 @@ pub struct MachineFacts {
     pub shares: Vec<str> = []
     /// Where its packages come from.
     pub repository: str = ""
+    /// The disk holds nothing yet that somebody could miss.
+    pub fresh: bool = false
     /// The Mac's own proxy settings, as `NAME=value`.
     pub proxy: Vec<str> = []
 }
@@ -42,6 +46,13 @@ pub fn load_alpine() needs { System } fails { Trouble } {
     for m in USEFUL { let _ = try run_tool(["/sbin/modprobe", m.clone()]) }
 }
 
+/// Whether a directory is one of the Mac's, or in one. Others of that name are only in the machine, such
+/// as what is left of a directory that is not shared any more.
+pub fn is_shared(path: str) -> bool needs { System } {
+    for s in (std.sys.Fs.read_text(SHARED_NOW) ?? "").split("\n") { if s != "" && (path == s || path.starts_with("$s/")) { return true } }
+    false
+}
+
 /// Installs Linux on the machine's disk, when it is new or the last try did not come to its end.
 pub fn ready_disk(m: MachineFacts) needs { System } fails { Trouble } {
     if (try mount("/dev/vda", "/new", "ext4", MS_NOATIME, "")).is_ok() {
@@ -49,6 +60,7 @@ pub fn ready_disk(m: MachineFacts) needs { System } fails { Trouble } {
         unmount("/new")?
         if done { return }
     }
+    if !m.fresh { fail trouble("the disk of the Linux machine is damaged. bloodman machine rm --force makes a new one, and deletes its images, containers and volumes") }
     raise_loopback()?
     set_address("eth0", address_bits("10.0.2.15")?, 0xffffff00)?
     let _ = must_run("/bin/busybox ip route add default via $MAC_ADDRESS".split(" "))?
@@ -103,6 +115,7 @@ pub fn join_mac(m: MachineFacts) needs { System } fails { Trouble } {
         if name == "mac.ports" { symlink("/dev/${d.name}", "/run/bloodman-ports")? }
     }
     if fork_now()? == 0 { follow_clock() }
+    save_text(SHARED_NOW, std.text.join(m.shares, "\n"))?
     save_text(MARK, "")?
 }
 
@@ -148,6 +161,16 @@ pub fn mac_request(args: Vec<str>) -> Option<i32> needs { System } fails { Troub
     if args.is_empty() || !in_mac_machine() { return .None }
     let e = open_engine("")?
     match args[0] {
+        // Whether there is a container of that name or ID (0), or one whose ID starts so (2).
+        "has" => {
+            if args.len() != 2 { fail trouble("has needs a name") }
+            let code: i32 = 1
+            for c in all_containers(e) {
+                if c.name == args[1] || c.id == args[1] { return .Some(0) }
+                if c.id.starts_with(args[1]) { code = 2 }
+            }
+            return .Some(code)
+        }
         // Ends all containers, before the machine is switched off.
         "stop-all" => for c in all_containers(e) { if runs_now(e, c) { let _ = try stop_container(e, c, 10) } },
         // Makes the disk of an image for a sandbox, and writes down what the image says.

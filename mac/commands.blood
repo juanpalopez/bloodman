@@ -41,6 +41,7 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
         "sandbox" => sandbox_command(e, more)?,
         "run" | "create" => {
             let w = split_words(more, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+            for c in all_containers(e) { if w.get("name") != "" && c.name == w.get("name") { fail trouble("there is a sandbox ${c.name} already; remove it with bloodman rm ${c.name}") } }
             let attached = name == "run" && !w.has("detach")
             let tty = attached && w.has("tty") && has_terminal()
             in_machine(e, joined([name.clone()], run_for_machine(w, machine_shares(e))?), tty, attached && (w.has("interactive") || tty), attached)?
@@ -52,7 +53,8 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
             print_rows(e, w.has("all"), w.has("quiet"))
             code
         }
-        "pull" | "images" | "rmi" => in_machine(e, top.rest, false, false, false)?,
+        "pull" | "rmi" => { forget_images(e); in_machine(e, top.rest, false, false, false)? }
+        "images" => in_machine(e, top.rest, false, false, false)?,
         "start" | "stop" | "kill" | "rm" | "restart" | "wait" | "logs" | "inspect" | "top" | "pause" | "unpause" => by_name(e, name, more)?,
         "oci" => fail trouble("bloodman oci is a part of Linux; it is there in the machine: bloodman machine shell"),
         _ => fail trouble("unknown command \"$name\"; see bloodman --help"),
@@ -102,10 +104,21 @@ pub fn exec_name(args: Vec<str>) -> u64 {
     args.len()
 }
 
+/// The sandbox that `word` names. One whose ID only starts so has to stand back for a container of that name.
+priv fn sandbox_named(e: Engine, word: str) -> Option<Container> needs { System } fails { Trouble } {
+    let .Some(c) = (try find_container(e, word)).ok() else { return .None }
+    if c.name == word || c.id == word || word.len() >= 12 || !has_machine(e) { return .Some(c) }
+    match in_machine(e, ["has", word.clone()], false, false, false)? {
+        0 => .None,
+        2 => fail trouble("more than one container starts with $word"),
+        _ => .Some(c),
+    }
+}
+
 priv fn mac_exec(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let at = exec_name(args)
     if at == args.len() { fail trouble("which container? its name is missing") }
-    if (try find_container(e, args[at])).ok() is .Some(c) { if c.wishes.sandbox is .Some(s) { return exec_sandbox(e, c, s, args)? } }
+    if sandbox_named(e, args[at])? is .Some(c) { if c.wishes.sandbox is .Some(s) { return exec_sandbox(e, c, s, args)? } }
     let tty = false
     let input = false
     for a in args.slice(0, at) {
@@ -143,7 +156,11 @@ pub fn share_words(args: Vec<str>, valued: str, is_here: Vec<str>) -> (Vec<str>,
 
 priv fn by_name(e: Engine, name: str, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let valued = if name == "kill" { "-s --signal" } else if name == "stop" || name == "restart" { "-t --time" } else { "" }
-    let known = [a.clone() for a in args if !a.starts_with("-") && (try find_container(e, a)).is_ok()]
+    let known: Vec<str> = []
+    for i in 0..args.len() {
+        if args[i].starts_with("-") || (i > 0 && valued.split(" ").contains(args[i - 1])) { continue }
+        if sandbox_named(e, args[i])? is .Some(_) { known.push(args[i].clone()) }
+    }
     let (here, there) = share_words(args, valued, known)
     let code: i32 = 0
     if !known.is_empty() {
@@ -205,7 +222,8 @@ priv fn machine_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails
         "rm" => {
             if !split_words(more, "force", "", "f=force", 99)?.has("force") { fail trouble("this deletes all images, containers and volumes of the machine; give --force to do it") }
             let _ = try stop_machine(e)
-            for f in ["disk", "first", "state.json", "log"] { std.sys.Fs.remove("${machine_dir(e)}/$f") ?? () }
+            for f in ["disk", "first", "state.json", "log", "made"] { std.sys.Fs.remove("${machine_dir(e)}/$f") ?? () }
+            forget_images(e)
             0
         }
         "help" | "--help" | "-h" => { out("$MACHINE_HELP\n"); 0 }
