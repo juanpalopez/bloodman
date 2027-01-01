@@ -18,6 +18,61 @@ pub struct SandboxWishes {
     /// The owner of the shared directory.
     pub uid: u32 = 0
     pub gid: u32 = 0
+    /// Who it has to belong to at every start, as USER:GROUP in numbers, where somebody may have had this
+    /// made as root. The group is the person's own, and not that of the directory.
+    pub owner: str = ""
+}
+
+/// The user and the group of `owner`, which is set.
+pub fn owner_of(s: SandboxWishes) -> (u32, u32) fails { Trouble } {
+    let w = s.owner.split(":")
+    if w.len() != 2 { fail trouble("--owner is USER:GROUP, in numbers") }
+    (number(w[0], "user")?.to_u32(), number(w[1], "group")?.to_u32())
+}
+
+/// Opens the shared directory, and answers a path that leads to what is open, whatever happens to its name
+/// meanwhile. With an owner it is opened with that user's rights, and has to belong to them.
+pub fn open_shared(s: SandboxWishes) -> (str, i32) needs { System } fails { Trouble } {
+    if std.os.target() is .MacOs { return (s.workspace.clone(), -1) }
+    let fd: i32 = -1
+    if s.owner == "" { fd = open_fd(s.workspace, O_PATH)? } else {
+        let (uid, gid) = owner_of(s)?
+        let (ours, theirs) = socket_pair()?
+        let helper = fork_now()?
+        if helper == 0 {
+            close_fd(ours)
+            try {
+                become(uid, gid, .Some([]))?
+                send_fd(theirs, open_fd(s.workspace, O_PATH)?, "ok")?
+            } catch { Trouble { .. } => {} }
+            exit_now(0)
+        }
+        close_fd(theirs)
+        fd = receive_fd(ours)
+        close_fd(ours)
+        let _ = wait_for(helper)?
+        if fd < 0 { fail trouble("${s.workspace} cannot be opened by its owner, so it is not shared") }
+    }
+    let place = "/proc/${my_pid()}/fd/$fd"
+    // The mode in hex, because the word for a directory depends on the language.
+    let facts = if s.owner == "" { "" } else { must_run(["stat", "-L", "-c", "%u %f", place.clone()])?.trim() }
+    if s.owner != "" && !(facts.starts_with("${s.owner.split(":")[0]} 4") && facts.len() == s.owner.split(":")[0].len() + 5) {
+        close_fd(fd)
+        fail trouble("${s.workspace} does not belong to the user who started this, so it is not shared")
+    }
+    (place, fd)
+}
+
+/// Mounts the shared directory where only root gets to, and answers that place. Only this process and the
+/// container it makes see the mount. It is not in the sandbox's own directory, which is deleted with all in it.
+priv fn mount_shared(e: Engine, s: SandboxWishes) -> str needs { System } fails { Trouble } {
+    unshare(CLONE_NEWNS)?
+    mount("", "/", "", MS_REC | MS_SLAVE, "")?
+    let (place, fd) = open_shared(s)?
+    defer close_fd(fd)
+    make_dirs("${e.data}/shared")?
+    mount(place, "${e.data}/shared", "", MS_BIND | MS_REC, "")?
+    "${e.data}/shared"
 }
 
 /// Runs QEMU when no directory is shared. A number that no account should have.
@@ -115,9 +170,10 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
     // Distributions keep their kernels readable by root only, and QEMU does not run as root.
     let _ = std.sys.Fs.copy_file_with(kernel.file, "$box/kernel", std.sys.CopyOptions {}) catch { std.sys.IoError { kind, .. } => fail trouble("copy ${kernel.file}: $kind") }
     chmod("$box/kernel", 0o644)?
-    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace)? }
-    for p in git.missing { std.sys.Stdio.eprintln("bloodman: careful: ${s.workspace}/$p is named in Git's settings but missing, so the sandbox could make it, and Git would run what is there") }
-    save_text("$box/git", std.text.join(git.locked, "\n"))?
+    let shared = if s.workspace == "" { "" } else { mount_shared(e, s)? }
+    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace, shared)? }
+    for p in git.missing { std.sys.Stdio.eprintln("bloodman: careful: ${one_line("${s.workspace}/$p")} is named in Git's settings but missing, so the sandbox could make it, and Git would run what is there") }
+    save_text("$box/git", std.text.join(git.locked, "\0"))?
     make_first_files("$box/first", kernel, GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS })?
     let own = std.sys.Fs.read("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("read this program: $kind") }
     std.sys.Fs.write_atomic("$box/bloodman", own) catch { std.sys.IoError { kind, .. } => fail trouble("copy this program: $kind") }
@@ -135,8 +191,8 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
         bound(base, "/vm/base", true), bound("$box/disk", "/vm/disk", false), bound("$box/run", "/vm/run", false),
     ] { mounts.push(m.clone()) }
     if s.workspace != "" { 
-        mounts.push(bound(s.workspace, "/vm/workspace", s.read_only))
-        for m in git_mounts(s.workspace, "/vm/workspace", git) { mounts.push(m.clone()) }
+        mounts.push(bound(shared, "/vm/workspace", s.read_only))
+        for m in git_mounts(shared, "/vm/workspace", git) { mounts.push(m.clone()) }
     }
     // Where the libraries are: links into /usr on most machines, directories of their own on others.
     for d in ["lib", "lib64", "bin"] {

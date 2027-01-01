@@ -26,7 +26,7 @@ Each data directory has its own images, containers and volumes.
 | Command | What it does |
 | --- | --- |
 | `pull IMAGE ...` | Download images, or newer versions of them |
-| `images [-q]` | List the images here. `-q` prints only their IDs. |
+| `images [-q] [--json]` | List the images here. `-q` prints only their IDs. |
 | `rmi IMAGE ...` | Delete images. Layers that a container still uses stay. |
 
 ## run and create
@@ -68,7 +68,7 @@ Each data directory has its own images, containers and volumes.
 
 | Command | What it does |
 | --- | --- |
-| `ps [-a] [-q]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
+| `ps [-a] [-q] [--json]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
 | `start [-a] NAME ...` | Start stopped containers again, in the background. `-a` stays with one and prints its output. |
 | `restart [-t SECONDS] NAME ...` | Stop them and start them again |
 | `stop [-t SECONDS] NAME ...` | Ask the program to end, and end it after 10 seconds or `-t` |
@@ -89,12 +89,12 @@ Each data directory has its own images, containers and volumes.
 | --- | --- |
 | `sandbox run [OPTIONS] IMAGE [COMMAND ...]` | Make a sandbox and run a command in it |
 | `sandbox allow NAME HOST ...` | Let it reach more hosts, at once |
-| `sandbox log NAME` | What it reached, and what it was refused |
+| `sandbox log [--json] NAME` | What it reached, and what it was refused |
 | `sandbox help` | Print this list |
 
 | Option of `sandbox run` | Meaning |
 | --- | --- |
-| `--name`, `--rm`, `-d`, `-e`, `-w`, `-u` | As for `run` |
+| `--name`, `--rm`, `-d`, `-e`, `-w`, `-u`, `-l` | As for `run` |
 | `-i`, `-t` | Accepted, and not needed: a sandbox uses your terminal when there is one |
 | `--workspace DIR[:ro]` | The directory to share, by default the current one. `none` shares nothing. |
 | `--share-git` | Let it change the project's `.git`, which is read-only otherwise |
@@ -116,6 +116,32 @@ deb.debian.org  security.debian.org
 archive.ubuntu.com  security.ubuntu.com  ports.ubuntu.com
 dl-cdn.alpinelinux.org  cdn.alpinelinux.org
 ```
+
+## Commands for agents
+
+[Let an agent use Bloodman](operate.md) explains them.
+
+| Command | What it does |
+| --- | --- |
+| `mcp --workspace DIR[:ro] [OPTIONS]` | Offer sandboxes as tools, over the Model Context Protocol |
+| `skill` | Print what an agent should know, as a skill file |
+
+| Option of `mcp` | Meaning |
+| --- | --- |
+| `--workspace DIR[:ro]` | The directory that every sandbox shares, or `none`. Has to be given. |
+| `--allow`, `--key`, `--memory`, `--cpus`, `--kernel` | As for `sandbox run`, for every sandbox |
+| `--image NAME` | An image the agent may use, or the start of one and a `*`. Can be given more than once. By default any image of Docker Hub. |
+| `--max N` | How many sandboxes there may be. By default 4. |
+
+### JSON
+
+`ps`, `images` and `sandbox log` print one JSON array with `--json`. `inspect` always prints JSON.
+
+| Command | Fields of each entry |
+| --- | --- |
+| `ps --json` | `id`, `name`, `kind` (`container` or `sandbox`), `image`, `command`, `status` (`created`, `running`, `paused` or `exited`), `exit_code`, `ports`, `labels`, `created` |
+| `images --json` | `id`, `name`, `digest`, `layers`, `size_bytes`, `pulled` |
+| `sandbox log --json` | `time`, `verdict` (`allow`, `deny` or `key`), `target` |
 
 ## Machine commands
 

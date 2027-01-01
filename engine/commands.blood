@@ -37,7 +37,8 @@ pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "quiet", "", "q=quiet", 99)?
+    let w = split_words(args, "quiet json", "", "q=quiet", 99)?
+    if w.has("json") { out("${std.json.encode([image_row(i) for i in all_images(e.data)])}\n"); return }
     if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}DOWNLOAD\n") }
     for i in all_images(e.data) {
         let id = i.id[7..19].clone()
@@ -152,6 +153,7 @@ pub fn start_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { 
     for word in w.rest {
         let c = find_container(e, word)?
         if runs_now(e, c) || keeper_lives(c) { fail trouble("$word runs already") }
+        tell_warnings(e, c)
         clean_up(e, c)
         keep_apart(e, mut c)?
         if c.wishes.sandbox is .Some(_) { wait_ready(e, c)? }
@@ -179,7 +181,11 @@ pub fn wait_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "all quiet", "", "a=all q=quiet", 99)?
+    let w = split_words(args, "all quiet json", "", "a=all q=quiet", 99)?
+    if w.has("json") {
+        out("${container_rows(e, w.has("all"))}\n")
+        return
+    }
     if !w.has("quiet") { out("${pad("ID", 14)}${pad("IMAGE", 38)}${pad("COMMAND", 26)}${pad("STATUS", 14)}${pad("KIND", 11)}${pad("PORTS", 22)}NAME\n") }
     print_rows(e, w.has("all"), w.has("quiet"))
 }
@@ -215,6 +221,7 @@ pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
     let w = split_words(args, "", "time", "t=time", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
+        tell_warnings(e, c)
         let old_git = known_git(e, c)
         stop_container(e, c, number(w.get("time", "10"), "second")?)?
         warn_of_new_git(c, old_git)
@@ -234,6 +241,7 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
     let w = split_words(args, "force", "", "f=force", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
+        tell_warnings(e, c)
         if runs_now(e, c) {
             if !w.has("force") { fail trouble("$word runs; stop it first, or use rm --force") }
             let old_git = known_git(e, c)
