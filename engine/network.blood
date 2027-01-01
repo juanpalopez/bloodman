@@ -30,6 +30,8 @@ priv fn rules_for(n: Net) -> Vec<str> {
         "filter FORWARD -o $b -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
         // Only published ports are for others, and those do not come this way.
         "filter FORWARD ! -i $b -o $b -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP",
+        // Who asks a published port with a made-up address would have the answer sent there, past the rules above.
+        "filter INPUT -i $b ! -s ${n.range}$zeros/${n.bits} -j DROP",
     ]
 }
 
@@ -51,6 +53,8 @@ priv fn make_bridge(e: Engine, n: Net) needs { System } fails { Trouble } {
     }
     // The bridge stands for this machine, which no container may tell where its router is.
     put_file("/proc/sys/net/ipv6/conf/$b/accept_ra", "0") ?? ()
+    // The same as the last of the rules, for kernels whose setting for all is not looser.
+    put_file("/proc/sys/net/ipv4/conf/$b/rp_filter", "1") ?? ()
     put_file("/proc/sys/net/ipv4/ip_forward", "1")?
     for rule in rules_for(n) {
         if change_rule(e, "-C", rule)? { continue }

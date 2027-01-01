@@ -50,7 +50,12 @@ def ask(to, size, n=60):
 print(ask(("127.0.0.1", 18093), 20), ask(("127.0.0.9", 18094), 30), sum(ask(("127.0.0.1", 18093), 1400, 1) for _ in range(60)), ask(("127.0.0.1", 18093), 60000, 1) == 1)')"
 check "its port is shown" "127.0.0.1:18093:53/udp 18094:53/udp 127.0.0.1:18093:80" "$("$V" ps --json | python3 -I -c 'import json, sys; print(*[p for c in json.load(sys.stdin) if c["name"] == "post" for p in c["ports"]])')"
 check "a UDP port is taken only once" "125 1" "$("$V" run --rm -p 127.0.0.1:18093:53/udp alpine true >/dev/null 2>"$BLOODMAN_DATA/said"; echo $?) $(grep -c 'UDP port 18093' "$BLOODMAN_DATA/said")"
-"$V" rm -f post >/dev/null
+# Someone in the first network asks with the address of a container in another one, which must not get the answer.
+"$V" run -d --name ear --network front alpine sh -c 'timeout 4 nc -u -l -p 99; echo end' >/dev/null
+"$V" run --rm --cap-add NET_ADMIN alpine sh -c "ip addr add $(ip_of ear)/32 dev eth0; echo fake | nc -u -w 2 -s $(ip_of ear) -p 99 10.213.0.1 18094" >/dev/null 2>&1
+check "no answers into another network" "end" "$(until_is end '"$V" logs ear')"
+check "relays that end are told of" "2" "$(pkill -9 -f "^bloodman datagrams $("$V" inspect post | sed -n 's/^  "id": "\(............\).*/\1/p')"; until_is 2 '"$V" logs post 2>&1 | grep -c "UDP ports is closed"')"
+"$V" rm -f post ear >/dev/null
 check "and is free again" 0 "$(ss -lun | grep -c ':1809[34] ')"
 "$V" rm -f web plain lone pub >/dev/null; "$V" network rm front back >/dev/null
 check "nothing left of networks" "0 0" "$(ls /sys/class/net | grep -c '^bloodman-') $(iptables-save 2>/dev/null | grep -c 'bloodman-')"

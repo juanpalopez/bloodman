@@ -122,6 +122,15 @@ priv fn end_all(pids: Vec<i32>) needs { System } { for p in pids { let _ = try s
 priv fn close_all(fds: [i32]) needs { System } { for fd in fds { close_fd(fd) } }
 
 priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 needs { System } fails { Trouble } {
+    let helpers: Vec<i32> = []
+    let code = try keep_with_helpers(e, mut c, attached, ready, mut helpers)
+    end_all(helpers)
+    code?
+}
+
+/// `helpers` are the processes to end afterwards. Who ended before is not among them, since its number may by
+/// then belong to a stranger.
+priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i32, mut helpers: Vec<i32>) -> i32 needs { System } fails { Trouble } {
     let box = box_of(e, c.id)
     let w = c.wishes.clone()
     c.keeper = my_pid()
@@ -194,25 +203,25 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     note_event(e.data, about_container(c, "start"))
     let carriers: Vec<i32> = []
     for i in 0..mailboxes.len() {
-        let helper = fork_now() catch { Trouble { what } => { end_all(carriers); fail trouble(what) } }
+        let helper = fork_now()?
         if helper == 0 {
             let _ = try control("end with the container", 1, SIGKILL.to_u64())
             for (door, _) in doors { close_fd(door) }
             for k in 0..mailboxes.len() { if k != i { close_fd(mailboxes[k].0) } }
             if ready >= 0 { close_fd(ready) }
+            show_as("bloodman datagrams ${c.id[..12]}")
             let _ = try {
                 if e.net != "" { join_net(e.net)? }
                 carry_datagrams(mailboxes[i].0, address_bits(c.ip)?, mailboxes[i].1)?
             }
             exit_now(1)
         }
+        helpers.push(helper)
         carriers.push(helper)
     }
-    defer end_all(carriers)
     std.sys.Fs.remove("$box/health") ?? ()
-    let doctor: i32 = 0
     if check_of(c) is .Some(h) {
-        doctor = fork_now()?
+        let doctor = fork_now()?
         if doctor == 0 {
             let _ = try control("end with the container", 1, SIGKILL.to_u64())
             for (door, _) in doors { close_fd(door) }
@@ -220,8 +229,8 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
             watch_health(e, c, h)
             exit_now(0)
         }
+        helpers.push(doctor)
     }
-    defer { if doctor > 0 { let _ = try signal_to(doctor, SIGKILL); let _ = try wait_for(doctor) } }
     if ready >= 0 { say(ready, "ok"); close_fd(ready) }
 
     // Wakes the loop when the container ends, which its closed pipes may tell a moment too early.
@@ -289,7 +298,12 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
             if over is .None && number > 0 { let _ = try kill(e.setup, c.id, if c.step { SIGKILL } else { number }, c.step) }
         }
         if over is .Some(code) { if quiet { for fd in [out, err] { if fd >= 0 { close_fd(fd) } }; return code } else { continue } }
-        while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } else { visitors = [v for v in visitors if v != who] } }
+        while reap_one(false) is .Some((who, code)) { 
+            if who == pid { over = .Some(code); continue }
+            visitors = [v for v in visitors if v != who]
+            helpers = [h for h in helpers if h != who]
+            if over is .None && carriers.contains(who) { write_log(log, 2, std.bytes.of_str("bloodman: one of the container's UDP ports is closed, because the process that served it ended\n")) }
+        }
     }
 }
 
