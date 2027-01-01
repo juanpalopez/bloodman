@@ -46,7 +46,7 @@ Containers and sandboxes both work then, without `sudo`:
 bloodman run --rm alpine echo hello
 ```
 
-The first command takes longer, because it sets up a small Linux machine. [On a Mac](mac.md) explains it. To update, run `brew upgrade bloodman`, and then `bloodman machine stop`: the virtual machine for containers keeps the old version until then. This ends running containers, but keeps them and their files. `bloodman start NAME` starts one again.
+The first command takes longer, because it sets up a small Linux machine. [On a Mac](mac.md) explains it. To update, run `brew upgrade bloodman`. The next command starts the virtual machine for containers again with the new version, unless something runs in it. Then it keeps the old version until you run `bloodman machine stop`. This ends running containers, but keeps them and their files. `bloodman start NAME` starts one again.
 
 ## What the Linux script does
 
