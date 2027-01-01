@@ -37,7 +37,7 @@ If a keeper is killed, its container loses its log and ports, and other containe
 
 The image is turned into a disk once, and all sandboxes of that image share it. Each writes its changes to a small disk of its own.
 
-Bloodman then starts QEMU in a container with no network and no capabilities, as the user who owns the workspace. A program that broke out of the virtual machine would land there.
+Bloodman then starts QEMU in a container with no network and no capabilities, as the user who owns the workspace, or as a user that owns nothing if none is shared. A program that broke out of the virtual machine would land there.
 
 Inside, the same `bloodman` file runs as the first process. It mounts the disk and the workspace, then waits for commands. `bloodman exec` reaches it over serial lines, not over a network. Twelve commands can run at the same time.
 
@@ -63,6 +63,8 @@ Requests to `/anthropic/...` and other keys take a second path. The proxy replac
 | `containers/ID/` | The settings, log and changed files of each container. For sandboxes also `allow` and `proxy.log`. |
 | `volumes/` | Named volumes |
 
+Only root can look into this directory.
+
 ## The source
 
 | Folder | Part |
@@ -80,7 +82,7 @@ Requests to `/anthropic/...` and other keys take a second path. The proxy replac
 blood check --all-errors
 blood test
 sudo bash e2e/engine.sh out/bloodman
-sudo bash e2e/docker.sh out/bloodman   # also podman.sh and containerd.sh
+sudo bash e2e/docker.sh out/bloodman   # also podman.sh, containerd.sh and systemd.sh
 sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
 ```
 

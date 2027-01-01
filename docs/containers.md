@@ -77,7 +77,9 @@ hi
 | `--network none` | Only its own loopback |
 | `--network host` | Your machine's network, unseparated |
 
-`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge network.
+`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge network. A container serves at most 1000 connections to its ports at a time, and more wait.
+
+Other machines reach only published ports. New connections from them to a container's own address are dropped.
 
 Containers on the bridge can reach each other by address. There is no lookup by container name. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
 
