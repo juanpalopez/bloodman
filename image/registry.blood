@@ -81,10 +81,11 @@ priv struct Registry {
 
 /// Asks for `path`. The answer goes to `into`, and its status code comes back.
 priv fn Registry.get(r: Registry, path: str, accept: str, into: str) -> str needs { System } fails { Trouble } {
-    let argv: Vec<str> = [
-        "curl", "-sSL", "--proto-redir", "=https", "--retry", "3", "--connect-timeout", "20",
+    let argv = curl_words()
+    for x in [
+        "-sSL", "--proto-redir", "=https", "--retry", "3", "--connect-timeout", "20",
         "-D", "${r.box}/headers".clone(), "-o", into.clone(), "-w", "%{http_code}", "-H", "Accept: $accept",
-    ]
+    ] { argv.push(x.clone()) }
     if std.sys.Fs.exists("${r.box}/token") ?? false { argv.push("-H"); argv.push("@${r.box}/token") }
     argv.push("${r.base}/v2/${r.name.repo}/$path")
     fetch(argv)?
@@ -116,10 +117,11 @@ priv fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
     }
     let realm = challenge_part(header, "realm")
     if !realm.starts_with("https://") && !(r.base.starts_with("http://") && realm.starts_with("http://")) { fail trouble("${r.name.full}: the registry asks for a login in a way Bloodman does not know") }
-    let argv: Vec<str> = [
-        "curl", "-sSf", "--retry", "3", "--connect-timeout", "20", "-G", "--data-urlencode", "service=${challenge_part(header, "service")}",
+    let argv = curl_words()
+    for x in [
+        "-sSf", "--retry", "3", "--connect-timeout", "20", "-G", "--data-urlencode", "service=${challenge_part(header, "service")}",
         "--data-urlencode", "scope=repository:${r.name.repo}:pull",
-    ]
+    ] { argv.push(x.clone()) }
     if login != "" {
         private_file("${r.box}/login", "Authorization: Basic $login\n")?
         argv.push("-H")

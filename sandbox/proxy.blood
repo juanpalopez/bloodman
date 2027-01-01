@@ -209,7 +209,7 @@ priv fn send_with_key(rules: ProxyRules, guest: i32, head: Head, rest: Vec<u8>, 
         // An empty value is written so for curl.
         lines.push(if v == "" { "$k;\n" } else { "$k: $v\n" })
     }
-    let argv = "curl -g -sS -i --raw --no-buffer --http1.1 --path-as-is --suppress-connect-headers --max-redirs 0 --proto =https -H @/dev/fd/3 -X".split(" ")
+    let argv = joined(curl_words(), "-g -sS -i --raw --no-buffer --http1.1 --path-as-is --suppress-connect-headers --max-redirs 0 --proto =https -H @/dev/fd/3 -X".split(" "))
     argv.push(head.method.clone())
     if head.method == "HEAD" { argv.push("--head") }
     if length > 0 { argv.push("--data-binary"); argv.push("@-") }

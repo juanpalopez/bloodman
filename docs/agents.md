@@ -7,7 +7,7 @@ group: Use Bloodman
 
 # Run an AI agent
 
-This page sets up Claude Code in a [sandbox](sandboxes.md). Any agent works the same way if it runs on Linux, follows the proxy variables, and lets you set the address of its API.
+This page sets up Claude Code in a [sandbox](sandboxes.md). To let an agent outside start sandboxes itself, see [Let an agent use Bloodman](operate.md). Any agent works the same way if it runs on Linux, follows the proxy variables, and lets you set the address of its API.
 
 > [!NOTE]
 > Tested with version 0.1.0: installing Claude Code 2.1.358 this way, starting it, and its requests reaching Anthropic's API through the proxy. That test used a made-up key, so a full session with a real key is still to be tried.
