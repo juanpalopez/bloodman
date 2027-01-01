@@ -12,7 +12,12 @@ What changed for people who use Bloodman. The notes of a release are its part of
 - **Images for another processor:** `--platform linux/amd64` runs and builds x86-64 images on a Mac with Apple silicon, in an emulator. On Linux it works in both directions, with the emulator from your distribution.
 - **For agents:** `bloodman guide` has the documentation in the program. Failures say what was found and which command helps, and `bloodman --json` prints answers and failures as JSON.
 - **Kubernetes and Nomad:** tested as the runtime of both. See [Use it under Kubernetes and Nomad](docs/kubernetes.md).
-- **Fix on Macs:** after about a thousand connections to published ports within a few seconds, the virtual machine for containers could stop for good, and only ending it by force helped. It now keeps running. In such a burst it refuses new connections and commands until old connections are gone, which takes some seconds.
+
+## [0.1.2]
+
+Fixes a fault on Macs: after about a thousand connections to published ports within a few seconds, the virtual machine for containers could stop for good, and only ending it by force helped. It now keeps running. In such a burst it refuses new connections and commands until old connections are gone, which takes some seconds.
+
+On a Mac, run `bloodman machine stop` once after the update, or the fix doesn't count yet. This ends running containers, but keeps them and their files. On Linux, nothing changes but the text of one error message.
 
 ## [0.1.1]
 
