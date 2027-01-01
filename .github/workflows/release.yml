@@ -159,6 +159,8 @@ jobs:
             if ! command -v curl; then
               if command -v apt-get; then apt-get update -qq; apt-get install -y -qq curl; else apk add curl; fi
             fi
+            # The image has no package lists, which every installed Arch system has.
+            if command -v pacman; then pacman -Sy; fi
             if command -v zypper; then zypper --non-interactive install tar gzip gawk; fi
             sh -s -- --sandboxes < /release/install.sh
             PATH=$PATH:/usr/sbin:/sbin
