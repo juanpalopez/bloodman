@@ -16,7 +16,16 @@ pub fn find_kernel(asked: str) -> Kernel needs { System } fails { Trouble } {
         names.sort()
         for n in names { if std.sys.Fs.exists("/lib/modules/${n[8..]}/modules.dep") ?? false { roots.push("/boot/$n") } }
     }
-    if roots.is_empty() { fail trouble("no kernel for sandboxes in /boot; install one, such as the package linux-image-virtual, or give --kernel FILE") }
+    if roots.is_empty() {
+        // Arch Linux names the kernels in /boot without a version, but keeps a copy of each beside its modules.
+        let versions = [e.name.clone() for e in std.sys.Fs.list("/lib/modules") ?? []]
+        versions.sort()
+        for i in 0..versions.len() {
+            let place = "/lib/modules/${versions[versions.len() - 1 - i]}"
+            if (std.sys.Fs.exists("$place/vmlinuz") ?? false) && (std.sys.Fs.exists("$place/modules.dep") ?? false) { return Kernel { file: "$place/vmlinuz", modules: place } }
+        }
+        fail trouble("no kernel for sandboxes in /boot; install one, such as the package linux-image-virtual, or give --kernel FILE")
+    }
     let file = roots[roots.len() - 1].clone()
     if !(std.sys.Fs.exists(file) ?? false) { fail trouble("there is no kernel at $file") }
     let open = try open_fd(file, O_RDONLY)
