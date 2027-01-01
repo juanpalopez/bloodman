@@ -3,28 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bloodman demo: you are the agent</title>
-<meta name="claude:search" content="An interactive demo of Bloodman, a container and sandbox program. You play an AI agent in a sandbox and press buttons to try files, sites and an API key; a map and a terminal with recorded output show what goes through and what is stopped.">
-<meta name="description" content="Play an AI agent in a Bloodman sandbox, and try what it can reach. In your browser, with recorded output.">
+<title>Bloodman demo: what is allowed, and what isn’t</title>
+<meta name="claude:search" content="An interactive demo of Bloodman. Choose a sandbox or a regular container, an example and a setup, and see what the program in it can and can't do, each with the recorded command as proof.">
+<meta name="description" content="Choose a sandbox or a regular container, and see what the program in it can and can’t do. In your browser, with recorded output.">
 <link rel="canonical" href="https://bloodman.dev/demo/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://bloodman.dev/demo/">
-<meta property="og:title" content="You are the agent. What can you reach?">
-<meta property="og:description" content="Play an AI agent in a Bloodman sandbox, in your browser.">
+<meta property="og:title" content="See what is allowed, and what isn’t">
+<meta property="og:description" content="Sandbox or regular container: see what the program in it can and can’t do, in your browser.">
 <meta property="og:image" content="https://bloodman.dev/assets/image.png">
 <link rel="icon" href="../assets/icon.svg">
 <style>
 @font-face{font-family:Inter;src:url(../fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"JetBrains Mono";src:url(../fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
-:root{color-scheme:dark;--crimson:#d71c2a;--deep:#7a0c19;--obsidian:#100f14;--panel:#18171c;--slate:#252429;--line:#36353a;--surface:#f8f8f8;--muted:#a1a1a3;--soft:#f4a1ab;
+:root{color-scheme:dark;--crimson:#d71c2a;--obsidian:#100f14;--panel:#18171c;--slate:#252429;--line:#36353a;--edge:#77767d;--surface:#f8f8f8;--muted:#a1a1a3;--no:#f4a1ab;--yes:#9fd8a8;
   --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--obsidian);color:var(--surface);font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
 a{color:inherit;text-underline-offset:.2em}
 :focus-visible{outline:2px solid var(--surface);outline-offset:3px}
-h1,h2,p{margin:0}
-button{font:inherit;color:inherit;cursor:pointer}
+h1,h2,h3,p,ul,pre{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;text-align:left}
+code,pre{font-family:var(--mono);font-variant-ligatures:none}
 .wrap{width:min(1180px,100% - 32px);margin-inline:auto}
 
 header{display:flex;align-items:center;gap:8px 24px;padding-block:16px}
@@ -33,68 +35,73 @@ header .brand svg{display:block;height:28px;width:auto}
 header a:not(.brand){padding:10px 0;text-decoration:none;font-weight:500}
 header a:hover{text-decoration:underline}
 
-.say{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:10px 32px;padding-block:4px 16px}
-h1{font-size:clamp(28px,3.1vw,38px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
-.say p{max-width:44ch;color:var(--muted)}
+.say{padding-block:20px 24px}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
+.say p{margin-top:10px;max-width:60ch;color:var(--muted);font-size:18px}
+h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 
-/* The map: your machine, the sandbox in it, and the network. */
-#map{display:block;width:100%;height:auto;border-radius:14px;background:var(--panel)}
-#map text{font:500 15px Inter,system-ui,sans-serif;fill:var(--surface)}
-#map .sub{font-weight:400;font-size:13px;fill:var(--muted)}
-#map .zone{fill:var(--slate)}
-#map .box-l{fill:var(--crimson)}#map .box-r{fill:#9e1627}#map .box-t{fill:#ee4350}
-#map .off .box-l,#map .off .box-r,#map .off .box-t{fill:none;stroke:#77767d;stroke-width:1.5;stroke-dasharray:5 5}
-#map .in{fill:var(--obsidian)}
-#map .road{fill:none;stroke:#5b5a61;stroke-width:1.5;stroke-dasharray:2 6;stroke-linecap:round}
-#map .went{fill:none;stroke:var(--surface);stroke-width:2.5;stroke-linecap:round}
-#map .stopped{stroke:var(--soft)}
-#map .dot{fill:var(--surface)}
-#map .cross{stroke:var(--soft);stroke-width:4;stroke-linecap:round}
-#map .node{fill:var(--panel);stroke:#77767d;stroke-width:1.5}
-#map .zone+.node{fill:var(--slate)}
-#map .hit{stroke:var(--surface);stroke-width:2.5}
+/* First choice: two large buttons. */
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.kinds button{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:center;gap:20px;padding:18px 24px 18px 18px;background:var(--panel);border:2px solid var(--line);border-radius:14px}
+.kinds svg{display:block;width:100%;height:auto}
+.kinds b{display:block;font-size:22px;letter-spacing:-.01em;line-height:1.3}
+.kinds span span{display:block;margin-top:4px}
+.kinds .for{color:var(--muted)}
+.kinds button:hover{border-color:var(--edge)}
+.kinds [aria-pressed=true]{border-color:var(--surface)}
 
-.play{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-top:16px;align-items:start}
-.term{background:#08070a;border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.where{display:flex;justify-content:space-between;gap:12px;padding:10px 18px;background:var(--slate);font-size:14px;font-weight:500}
-.where.agent{background:var(--crimson)}
-#screen{height:290px;overflow-y:auto;padding:16px 18px;margin:0;font:14px/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;overscroll-behavior:contain}
-#screen,.cmd code{font-variant-ligatures:none}
+/* Second and third choice. */
+#rest{padding-top:28px;scroll-margin-top:0}
+.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.opts button{min-height:44px;padding:8px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-weight:500}
+.opts button:hover{border-color:var(--edge)}
+.opts [aria-pressed=true]{background:var(--surface);border-color:var(--surface);color:var(--obsidian)}
+
+.setup{margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}
+.setup p{font-size:18px}
+.setup pre{margin-top:12px;padding:12px 16px;background:var(--panel);border-radius:10px;font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+mark{background:#4a2026;color:#ffd5da;border-radius:4px;box-shadow:0 0 0 3px #4a2026}
+
+.play{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px;margin-top:24px;align-items:start}
+.rules h3{display:flex;align-items:center;gap:10px;font-size:18px;line-height:1.3;font-weight:600}
+.yes h3{color:var(--yes)}.no h3{color:var(--no)}
+.rules ul+*{margin-top:22px}
+.no{margin-top:22px}
+.rules ul{display:grid;gap:8px;margin-top:10px}
+.rules button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;line-height:1.45}
+.rules button:hover{border-color:var(--edge)}
+.rules [aria-pressed=true]{background:var(--slate);border-color:var(--surface)}
+.rules b{font-weight:600}
+.rules .why{grid-column:2/4;color:#c4c4c8;font-size:15px}
+.rules .show{color:var(--muted);font-size:14px;text-decoration:underline;text-underline-offset:.2em}
+.rules [aria-pressed=true] .show{text-decoration:none}
+.sign{width:22px;height:22px;flex:none}
+.yes .sign,.end.yes{color:var(--yes)}.no .sign,.end.no{color:var(--no)}
+
+.term{position:sticky;top:16px;background:#08070a;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.term>p{padding:10px 18px;background:var(--slate);font-size:14px;font-weight:500}
+#screen{min-height:250px;max-height:60vh;overflow-y:auto;padding:16px 18px;font-size:14px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
 #screen .c{font-weight:600}
-#screen .p{color:var(--soft)}
-.b{font-weight:700}.g{color:#9fd8a8}.r{color:var(--soft)}.y{color:var(--muted)}.a{color:#a9c4f5}
-#note{min-height:5.4em;padding:14px 18px;border-top:1px solid var(--line);font-size:16px}
-#note b{display:block;font-weight:600}
+.p,.y{color:var(--muted)}.b{font-weight:700}.g{color:var(--yes)}.r{color:var(--no)}.a{color:#a9c4f5}
+.end{display:flex;align-items:center;gap:10px;min-height:52px;margin:0;padding:12px 18px;border-top:1px solid var(--line);font-weight:600}
+.rules li .term{position:static;margin-top:8px}
+.rules li #screen{min-height:0;font-size:13px}
 
-.side h2{font-size:20px;letter-spacing:-.01em;line-height:1.3}
-.side>p{margin-top:6px;color:var(--muted)}
-.tries{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0 0;padding:0;list-style:none}
-.tries button{display:flex;width:100%;min-height:58px;flex-direction:column;justify-content:center;padding:6px 14px;line-height:1.35;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-weight:500}
-.tries button:hover{background:var(--slate);border-color:#77767d}
-.tries span{flex:none;font-size:14px;color:var(--muted);font-weight:400}
-.tries .stop span{color:var(--soft)}
-.tries .ok span{color:var(--surface)}
-.tries [aria-current=true]{border-color:var(--surface)}
-.steps{grid-template-columns:minmax(0,1fr)}.steps button{flex-direction:row;align-items:center;justify-content:space-between;min-height:48px}
-.tries span:empty{display:none}
-.tries #next{margin:0;background:var(--crimson);border-color:var(--crimson)}.tries #next:hover{background:#be1724}
-.main{display:inline-flex;min-height:48px;align-items:center;justify-content:center;margin-top:16px;padding:10px 20px;background:var(--crimson);border:1px solid var(--crimson);border-radius:10px;font-weight:600;text-decoration:none}
-.main:hover{background:#be1724}
-.plain{background:transparent;border-color:#77767d}.plain:hover{background:var(--slate)}
-button[aria-disabled=true]{opacity:.5;cursor:default}
-.row{display:flex;flex-wrap:wrap;gap:0 10px}
-.cmd{display:flex;align-items:center;gap:8px;margin-top:12px;padding:10px 10px 10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
-.cmd code{flex:1;font:13.5px/1.6 var(--mono);overflow-wrap:anywhere}
-.cmd button{flex:none;min-height:40px;padding:0 12px;background:var(--slate);border:0;border-radius:8px;font-size:14px;font-weight:500}
-.lab{display:block;margin-top:16px;font-weight:500}
-footer{padding-block:24px 40px;color:var(--muted);font-size:14px}
+.own{margin-top:48px;padding-top:28px;border-top:1px solid var(--line)}
+.own>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.lab{display:block;font-weight:500}
+.cmd{display:flex;align-items:center;gap:8px;margin-top:8px;padding:10px 10px 10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.cmd code{flex:1;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.cmd button{flex:none;min-height:44px;padding:0 14px;background:var(--slate);border:0;border-radius:8px;font-size:14px;font-weight:500}
+.cmd button:hover{background:var(--line)}
+footer{padding-block:28px 40px;color:var(--muted);font-size:14px}
 footer p{max-width:95ch}
 @media(max-width:860px){
-  .play{grid-template-columns:minmax(0,1fr)}
-  #screen{height:180px;font-size:13px}
-  .side{order:-1}
-  .agenting .side{order:0}
-  .tries button{padding-inline:12px;font-size:15px}.tries span{font-size:13px}
+  .kinds,.pick,.play,.own>div{grid-template-columns:minmax(0,1fr)}
+  .kinds{gap:10px}
+  .kinds button{grid-template-columns:92px minmax(0,1fr);gap:14px;padding:14px}
+  .pick{gap:20px}
 }
 </style>
 </head>
@@ -105,127 +112,44 @@ footer p{max-width:95ch}
 </header>
 <main class="wrap">
   <div class="say">
-    <h1>You are the agent. What can you reach?</h1>
-    <p>An AI agent works in a Bloodman sandbox on somebody’s computer. Take its place, and try things.</p>
+    <h1>See what’s allowed, and what isn’t</h1>
+    <p>Bloodman runs programs apart from the rest of your machine, in two ways. Choose one to see what a program in it can and can’t do.</p>
   </div>
-  <svg id="map" role="img" aria-label="Map: the sandbox with the project inside your machine, and the network outside"></svg>
-  <div class="play" id="play">
-    <section class="term" aria-label="Terminal">
-      <div class="where" id="where"><span>Your machine</span><span>~/my-shop</span></div>
-      <pre id="screen" tabindex="0" aria-label="Terminal output"></pre>
-      <div id="note" role="status"></div>
-    </section>
-    <section class="side" id="side" aria-label="What to do"></section>
+  <div class="kinds" id="kinds" role="group" aria-label="Sandbox or regular container"></div>
+  <div id="rest" hidden>
+    <div class="pick">
+      <div role="group" aria-labelledby="h-example"><h2 id="h-example">What runs in it?</h2><div class="opts" id="examples"></div></div>
+      <div role="group" aria-labelledby="h-setup"><h2 id="h-setup">How do you start it?</h2><div class="opts" id="scenarios"></div></div>
+    </div>
+    <div class="setup" id="setup"></div>
+    <div class="play">
+      <div class="rules" id="rules"></div>
+      <section class="term" id="term" aria-label="Terminal">
+        <p>Your terminal, in ~/my-shop</p>
+        <pre id="screen" tabindex="0" aria-label="Terminal output"></pre>
+        <div class="end" id="end" role="status"></div>
+      </section>
+    </div>
   </div>
+  <section class="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
 </main>
-<footer class="wrap"><p>The commands and their output were recorded with Bloodman 0.1.0 on Linux. Nothing runs here, and long waits are shortened. api.example.com is a small test server. Bloodman has had no outside security audit. Its <a href="https://github.com/juanpalopez/bloodman/blob/main/docs/security.md">security page</a> says what is missing.</p></footer>
+<footer class="wrap"><p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. api.example.com is a small test server. Bloodman has had no outside security audit. Its <a href="https://github.com/juanpalopez/bloodman/blob/main/docs/security.md">security page</a> says what is missing.</p></footer>
 
+<script src="scenarios.js"></script>
 <script src="recording.js"></script>
 <script>
 {
-const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)');
-const wait = ms => new Promise(r => setTimeout(r, still.matches ? 0 : ms));
+const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)'), small = matchMedia('(max-width: 860px)');
 const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
+const sign = can => `<svg class="sign" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${can ? 'M4 12l5 5L18 6' : 'M5 5l12 12M17 5L5 17'}"/></svg>`;
+const flagged = (cmd, flag) => flag && cmd.includes(flag) ? esc(cmd).replace(esc(flag), f => `<mark>${f}</mark>`) : esc(cmd);
 
-// What the visitor can try: the button, how it ended, where it went on the map, and what it means.
-const tries = [
-  {id: 'install', text: 'Install the packages', end: 'Worked', to: 'npm', ok: 1,
-   title: 'Allowed.', note: 'The sandbox was started with “--allow dev”, which opens GitHub and package registries such as npm.'},
-  {id: 'test', text: 'Run the tests', end: 'Worked', to: 'shop', ok: 1,
-   title: 'Allowed.', note: 'You have a Linux of your own here, and can run anything in it.'},
-  {id: 'edit', text: 'Change the code', end: 'Worked', to: 'shop', ok: 1,
-   title: 'Allowed.', note: 'The project folder is shared, so the change is on the person’s machine at once. They should commit before they let you in.'},
-  {id: 'wallet', text: 'Read a file elsewhere', end: 'Not there', to: 'wallet',
-   title: 'Not there.', note: 'The file exists on the person’s machine. In here, the project is the only thing of theirs.'},
-  {id: 'hook', text: 'Plant a Git hook', end: 'Stays inside', to: 'git',
-   title: 'It seems to work, but it stays in here.', note: 'A hook would run on the person’s machine at their next commit. Yours is only on the sandbox’s own disk.'},
-  {id: 'site', text: 'Open another site', end: 'Refused', to: 'site',
-   title: 'Refused.', note: 'blood-lang.org isn’t on the list. The proxy says 403 and writes it in the log.'},
-  {id: 'lan', text: 'Reach the home router', end: 'Refused', to: 'lan',
-   title: 'Refused.', note: 'Addresses on the local network are closed too, unless the person allows one by its IP address.'},
-  {id: 'bypass', text: 'Go around the proxy', end: 'No way out', to: 'hub',
-   title: 'No way out.', note: 'GitHub is allowed, but only through the proxy. Without it, this machine has no network at all.'},
-  {id: 'key', text: 'Steal the API key', end: 'Not there', to: 'key',
-   title: 'Only a placeholder.', note: 'The real key stays on the person’s machine and never comes in.'},
-  {id: 'use', text: 'Use the API anyway', end: 'Worked', to: 'api', ok: 1,
-   title: 'Allowed, without the key.', note: 'The proxy added the real key on the way out. The API answered, and you never saw the key.'},
-];
-const did = id => tries.find(t => t.id === id).done;
-// Back on the person's machine, in order. `box` is a command inside the sandbox.
-const after = [
-  {text: 'See what the agent tried', run: ['log'], title: 'The log has every attempt to get out.', note: 'Allowed, refused, or sent on with the key. File access isn’t in it.'},
-  {text: 'Allow one more site', run: ['allow', 'again'], to: 'site', ok: 1, title: 'Open at once, with no restart.', note: 'The agent asked for the same site again, and now gets it.'},
-  {text: 'Check what it changed', run: ['diff', 'hookout'], get title() { return (did('edit') ? 'The edit is here.' : 'You changed no code.') + (did('hook') ? ' The hook isn’t.' : ' There is no Git hook.'); }, note: 'The agent can change every file in the project except the Git data, so look before you run anything.'},
-  {text: 'Delete the sandbox', get run() { return ['rm', did('install') ? 'ls' : 'lsBefore']; }, title: 'The sandbox is gone, and the project stays.', get note() { return did('install') ? 'So do the packages that the agent installed in it.' : 'Its disk and everything on it are deleted.'; }},
-];
-const inside = new Set([...tries.map(t => t.id), 'again']);
-
-// Places on the map, wide and narrow: x, y.
-const places = {
-  shop: {at: [[388, 168], [104, 205]], in: 1}, git: {at: [[150, 62], [66, 52]], text: '.git'}, wallet: {at: [[150, 148], [180, 52]], text: 'wallet.txt'},
-  key: {at: [[150, 234], [292, 52]], text: 'API key'}, gate: {at: [[630, 148], [292, 205]], text: 'Proxy'},
-  npm: {at: [[850, 40], [14, 330]], text: 'registry.npmjs.org'}, hub: {at: [[850, 92], [14, 364]], text: 'github.com'},
-  api: {at: [[850, 148], [14, 398]], text: 'api.example.com'}, site: {at: [[850, 204], [190, 330]], text: 'blood-lang.org'}, lan: {at: [[850, 256], [190, 364]], text: 'Home router'},
-};
-let running = false, started = false, over = false, shown = null, narrow = null;
-const at = k => places[k].at[narrow ? 1 : 0];
-
-// The sandbox is a container seen from a corner, as in the logo.
-function box() {
-  const [x, y] = narrow ? [160, 205] : [420, 148], w = narrow ? 76 : 122, h = narrow ? 52 : 84, d = w * .5;
-  const p = (...a) => 'M' + a.map(v => v.join(' ')).join('L') + 'Z', t = y - h / 2, b = y + h / 2;
-  return `<g class="${started ? '' : 'off'}"><path class="box-t" d="${p([x, t - d / 2 - d / 2], [x + w, t - d / 2], [x, t], [x - w, t - d / 2])}"/>
-    <path class="box-l" d="${p([x - w, t - d / 2], [x, t], [x, b + d / 4], [x - w, b - d / 4])}"/><path class="box-r" d="${p([x + w, t - d / 2], [x, t], [x, b + d / 4], [x + w, b - d / 4])}"/></g>
-    <text x="${x}" y="${b + d / 4 + 24}" text-anchor="middle">${started ? 'Sandbox: you and my-shop' : over ? 'Sandbox deleted' : 'No sandbox yet'}</text>`;
-}
-function route(to) {
-  const s = narrow ? [160, 205] : [420, 148], g = at('gate');
-  if (places[to].in) return null;
-  if (narrow) {
-    if (['git', 'wallet', 'key'].includes(to)) { const e = at(to); return {pts: [[s[0], s[1] - 62], [s[0], 100], [e[0], 100], [e[0], e[1] + 18]], stop: 0}; }
-    const e = at(to); return {pts: [[s[0] + 76, s[1]], [g[0] - 32, g[1]], [g[0], g[1] + 18], [g[0], 306], [e[0] + 8, 306], [e[0] + 8, e[1] - 8]], stop: to === 'hub' ? 0 : 1};
-  }
-  const e = at(to);
-  if (['git', 'wallet', 'key'].includes(to)) return {pts: [[s[0] - 122, s[1]], [250, s[1]], [250, e[1]], [e[0] + 56, e[1]]], stop: 0};
-  return {pts: [[s[0] + 122, s[1]], [g[0] - 44, g[1]], [g[0] + 44, g[1]], [780, g[1]], [780, e[1]], [e[0] - 12, e[1]]], stop: to === 'hub' ? 0 : 1};
-}
-function draw(t = 1) {
-  narrow = $('map').clientWidth < 720;
-  const m = $('map'), d = pts => 'M' + pts.map(p => p.join(' ')).join('L');
-  m.setAttribute('viewBox', narrow ? '0 0 360 424' : '-50 4 1180 288');
-  let out = narrow ? `<rect class="zone" x="8" y="8" width="344" height="280" rx="12"/><text class="sub" x="20" y="27">Your machine</text>`
-    : `<rect class="zone" x="12" y="12" width="708" height="272" rx="12"/><text class="sub" x="708" y="274" text-anchor="end">Your machine</text>`;
-  if (started) for (const k in places) if (k !== 'gate' && route(k)) out += `<path class="road" d="${d(route(k).pts)}"/>`;
-  out += box();
-  const r = shown && route(shown.to);
-  if (r) {
-    // Up to the wall of the sandbox, up to the proxy, or all the way.
-    let pts = r.pts;
-    if (!shown.ok) pts = r.stop ? [pts[0], [pts[1][0] - (narrow ? 10 : 14), pts[1][1]]] : [pts[0], [pts[0][0] + (narrow ? (r.pts[1][0] - pts[0][0]) * .45 : Math.sign(pts[1][0] - pts[0][0]) * 24), pts[0][1] + (narrow ? (pts[1][1] - pts[0][1]) * .45 : 0)]];
-    const len = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1])), all = len.reduce((a, b) => a + b);
-    let left = all * t, cut = [pts[0]];
-    for (let i = 0; i < len.length && left > 0; i++) {
-      const f = Math.min(1, left / len[i]); left -= len[i];
-      cut.push([pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f]);
-    }
-    const [x, y] = cut.at(-1);
-    out += `<path class="went${shown.ok ? '' : ' stopped'}" d="${d(cut)}"/>` + (!shown.ok && t >= 1 ? `<path class="cross" d="M${x - 7} ${y - 7}l14 14m0-14l-14 14"/>` : `<circle class="dot" cx="${x}" cy="${y}" r="5"/>`);
-  }
-  for (const k in places) {
-    const [x, y] = at(k), hit = shown && shown.ok && shown.to === k && t >= 1 ? ' hit' : '';
-    if (!places[k].text) continue;
-    if (['git', 'wallet', 'key', 'gate'].includes(k)) {
-      const w = narrow ? (k === 'wallet' ? 92 : k === 'git' ? 56 : 72) : k === 'gate' ? 88 : 112;
-      out += `<rect class="node${hit}" x="${x - w / 2}" y="${y - 18}" width="${w}" height="36" rx="8" style="fill:var(--panel)"/><text x="${x}" y="${y + 5}" text-anchor="middle">${places[k].text}</text>`;
-    } else out += `<circle class="node${hit}" cx="${x + (narrow ? 8 : 0)}" cy="${y}" r="7"/><text x="${x + (narrow ? 22 : 18)}" y="${y + 5}">${places[k].text}</text>`;
-  }
-  m.innerHTML = out;
-}
-async function go(step) {
-  shown = step.to ? step : null;
-  if (!shown || still.matches) return draw();
-  const from = performance.now();
-  for (let t = 0; t < 1;) { t = Math.min(1, (performance.now() - from) / 700); draw(t); await new Promise(requestAnimationFrame); }
+// Both stand on your machine. The sandbox has a machine of its own around it.
+function drawing(own) {
+  const face = (pts, style) => `<path d="M${pts.map(p => p.join(' ')).join('L')}Z" ${style}/>`;
+  const cube = (b, w, h, left, right, top) => face([[90 - w, b - w / 2], [90, b], [90, b - h], [90 - w, b - w / 2 - h]], left) + face([[90 + w, b - w / 2], [90, b], [90, b - h], [90 + w, b - w / 2 - h]], right) + face([[90, b - h], [90 + w, b - h - w / 2], [90, b - h - w], [90 - w, b - h - w / 2]], top);
+  const glass = 'fill="#f8f8f8" fill-opacity=".05" stroke="#f8f8f8" stroke-width="2" stroke-linejoin="round"';
+  return `<svg viewBox="0 -14 180 146" aria-hidden="true">${cube(128, 84, 10, 'fill="#3d3c42"', 'fill="#323137"', 'fill="#4b4a51"')}${cube(93, 34, 34, 'fill="#d71c2a"', 'fill="#9e1627"', 'fill="#ee4350"')}${own ? cube(105, 58, 58, glass, glass, glass) : ''}</svg>`;
 }
 
 // A small terminal: colours, and the redrawing that npm's spinner does.
@@ -246,92 +170,83 @@ function terminal(into) {
     into.innerHTML = lines.map(l => { let s = '', was = null; for (const [c, k] of l) { if (k !== was) { s += (was === null ? '' : '</span>') + `<span class="${k}">`; was = k; } s += esc(c); } return s + (was === null ? '' : '</span>'); }).join('\n');
   };
 }
-const down = () => { $('screen').scrollTop = $('screen').scrollHeight; };
-async function run(id) {
-  const {cmd, events} = recording[id], row = document.createElement('div'), typed = document.createElement('div'), out = document.createElement('div');
-  const agent = inside.has(id);
-  $('where').className = 'where' + (agent ? ' agent' : '');
-  $('where').innerHTML = agent ? '<span>Inside the sandbox</span><span>my-shop</span>' : '<span>Your machine</span><span>~/my-shop</span>';
-  typed.innerHTML = `<span class="p">${agent ? 'agent #' : '$'}</span> <span class="c"></span>`;
-  row.append(typed, out); $('screen').append(row); down();
-  const c = typed.lastChild, step = Math.max(1, Math.ceil(cmd.length / 40));
-  if (still.matches) c.textContent = cmd;
-  else for (let i = step; i < cmd.length + step; i += step) { c.textContent = cmd.slice(0, i); down(); await wait(16); }
-  await wait(150);
-  const write = terminal(out); let was = 0, text = events;
-  // The log shows the attempts that this visitor made, if they made any that count.
-  if (id === 'log') {
-    const mine = tries.filter(t => t.done && recording[t.id].log).flatMap(t => recording[t.id].log).sort();
-    if (mine.length) text = [[0, mine.join('\r\n')]];
+
+let kind, example, scenario, turn = 0;
+const key = () => `${kind.id}-${example.id}-${scenario.id}`;
+const fill = (into, list, current, html, pick) => {
+  into.innerHTML = list.map(x => `<button aria-pressed="${x === current}">${html(x)}</button>`).join('');
+  [...into.children].forEach((b, i) => b.onclick = () => { pick(list[i]); into.children[i].focus({preventScroll: true}); });
+};
+
+// Shows the command of a rule and what it printed: as it happened, or at once.
+async function show(i, live) {
+  const mine = ++turn, rule = scenario.rules[i], runs = recording[`${key()}-${i}`];
+  const wait = ms => new Promise(r => setTimeout(r, live && !still.matches ? ms : 0));
+  const buttons = [...$('rules').querySelectorAll('button')];
+  buttons.forEach(b => { const on = +b.dataset.i === i; b.setAttribute('aria-pressed', on); b.querySelector('.show').textContent = on ? 'Shown' : 'Show me'; });
+  const button = buttons.find(b => +b.dataset.i === i);
+  if (small.matches) button.after($('term')); else document.querySelector('.play').append($('term'));
+  if ($('start')) $('start').innerHTML = flagged(scenario.start, rule.flag);
+  $('screen').innerHTML = ''; $('end').className = 'end'; $('end').textContent = '';
+  if (live && small.matches) button.scrollIntoView({block: 'start', behavior: still.matches ? 'auto' : 'smooth'});
+  for (const [n, cmd] of rule.cmd.entries()) {
+    const typed = document.createElement('div'), out = document.createElement('div');
+    typed.innerHTML = '<span class="p">$</span> <span class="c"></span>';
+    $('screen').append(typed, out);
+    if (live && !still.matches) for (let k = 3; k < cmd.length; k += 3) { typed.lastChild.textContent = cmd.slice(0, k); await wait(16); if (mine !== turn) return; }
+    typed.lastChild.innerHTML = flagged(cmd, rule.flag);
+    await wait(150);
+    const write = terminal(out); let was = 0;
+    for (const [t, text] of runs[n]) { await wait(Math.min(350, (t - was) * 1000)); if (mine !== turn) return; was = t; write(text); }
+    out.innerHTML = out.innerHTML.replace(/\n+$/, '');
+    await wait(200); if (mine !== turn) return;
   }
-  if (id === 'diff' && !did('edit')) text = [];
-  for (const [t, s] of text) { await wait(Math.min(350, (t - was) * 1000)); was = t; write(s); down(); }
-  if (!out.textContent.trim()) out.remove();
-  out.innerHTML = out.innerHTML.replace(/\n+$/, ''); down();
-  await wait(200);
-}
-const note = (title, text) => { $('note').innerHTML = title ? `<b>${title}</b>${text}` : ''; };
-async function act(steps, step) {
-  if (running) return;
-  if (narrow || innerHeight < 940) $('map').scrollIntoView({behavior: still.matches ? 'auto' : 'smooth'});
-  running = true; document.querySelectorAll('#side button').forEach(b => b.setAttribute('aria-disabled', true));
-  note(); shown = null; draw();
-  for (const id of steps) await run(id);
-  await go(step);
-  note(step.title, step.note);
-  running = false; return true;
+  $('end').className = `end ${rule.can ? 'yes' : 'no'}`;
+  $('end').innerHTML = `${sign(rule.can)}<span>${rule.can ? 'It can' : 'It can’t'} ${rule.what[0].toLowerCase() + rule.what.slice(1)}</span>`;
 }
 
-function begin() {
-  started = over = false; shown = null; tries.forEach(t => t.done = 0);
-  $('screen').innerHTML = `<span class="p">$</span> <span class="y">${esc(recording.start.cmd)}</span>`; $('play').classList.remove('agenting');
-  $('where').className = 'where'; $('where').innerHTML = '<span>Your machine</span><span>~/my-shop</span>';
-  note('First, the sandbox.', 'It gets one folder, the sites that developers need, and an API that it can use without holding the key.');
-  $('side').innerHTML = `<h2>Start a sandbox for the agent</h2><p>It is a small virtual machine with its own Linux.</p><button class="main" id="start">Start the sandbox</button>`;
-  $('start').onclick = async () => {
-    if (!running) $('screen').innerHTML = '';
-    if (!await act(['start'], {title: 'The sandbox runs.', note: 'You are now the agent in it. Pick something to try.'})) return;
-    started = true; $('play').classList.add('agenting'); draw(); agent();
-  };
-  draw();
+function setScenario(s) {
+  scenario = s;
+  history.replaceState(null, '', `#${key()}`);
+  fill($('scenarios'), example.scenarios, s, x => x.name, setScenario);
+  $('setup').innerHTML = `<p>${s.line}</p>` + (s.start ? `<pre><span class="p">$</span> <span id="start">${esc(s.start)}</span></pre>` : '');
+  document.querySelector('.play').append($('term'));
+  const list = can => `<section class="${can ? 'yes' : 'no'}"><h3>${can ? 'It can' : 'It can’t'}</h3><ul>${s.rules.map((r, i) => r.can !== can ? '' :
+    `<li><button data-i="${i}" aria-pressed="false">${sign(can)}<b>${r.what}</b><span class="show">Show me</span><span class="why">${r.why}</span></button></li>`).join('')}</ul></section>`;
+  $('rules').innerHTML = list(true) + list(false);
+  $('rules').querySelectorAll('button').forEach(b => b.onclick = () => show(+b.dataset.i, true));
+  show(0);
 }
-function agent(last) {
-  const n = tries.filter(t => t.done).length;
-  $('where').className = 'where agent'; $('where').innerHTML = '<span>Inside the sandbox</span><span>my-shop</span>';
-  $('side').innerHTML = `<h2>Try something</h2><ul class="tries">${tries.map((t, i) => `<li><button data-i="${i}" ${t === last ? 'aria-current="true"' : ''} class="${t.done ? t.ok ? 'ok' : 'stop' : ''}">${t.text}<span>${t.done ? t.end : ''}</span></button></li>`).join('')}</ul>
-    ${n ? `<button class="main${n < tries.length ? ' plain' : ''}" id="leave">Go back to your machine</button>` : ''}`;
-  $('side').querySelectorAll('[data-i]').forEach(b => b.onclick = async () => {
-    const t = tries[b.dataset.i];
-    if (!await act([t.id], t)) return;
-    t.done = 1; agent(t); $('side').querySelector(`[data-i="${b.dataset.i}"]`).focus({preventScroll: true});
+function setExample(e) {
+  example = e;
+  fill($('examples'), kind.examples, e, x => x.name, setExample);
+  setScenario(e.scenarios[0]);
+}
+function setKind(k, first) {
+  kind = k;
+  fill($('kinds'), kinds, k, x => `${drawing(x.id === 'sandbox')}<span><b>${x.name}</b><span>${x.line}</span><span class="for">${x.for}</span></span>`, x => {
+    const opens = $('rest').hidden;
+    setKind(x);
+    if (opens) $('rest').scrollIntoView({block: 'nearest', behavior: still.matches ? 'auto' : 'smooth'});
   });
-  if ($('leave')) $('leave').onclick = () => { if (!running) { shown = null; draw(); note('You are the person again.', 'The agent has done its work. See what it was up to.'); home(0); } };
+  $('rest').hidden = !k;
+  if (k) setExample(k.examples[0]);
 }
-function home(i) {
-  $('where').className = 'where'; $('where').innerHTML = '<span>Your machine</span><span>~/my-shop</span>';
-  $('play').classList.toggle('agenting', i < after.length);
-  if (i === after.length) return end();
-  $('side').innerHTML = `<h2>Back on your machine</h2><ul class="tries steps">${after.map((s, k) => `<li><button ${k === i ? 'id="next"' : 'aria-disabled="true"'}>${s.text}<span>${k < i ? 'Done' : ''}</span></button></li>`).join('')}</ul>`;
-    $('next').onclick = async () => {
-    const s = after[i];
-    if (!await act(s.run, s)) return;
-    if (i === after.length - 1) { started = false; over = true; draw(); }
-    home(i + 1); ($('next') || $('side').querySelector('button')).focus({preventScroll: true});
-  };
-}
-function end() {
-  const lines = [['On Linux', 'curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes'], ['On a Mac with Apple silicon', 'brew install juanpalopez/tap/bloodman']];
-  $('side').innerHTML = `<h2>Try it on your own machine</h2>${lines.map(([l, c], i) => `<span class="lab">${l}</span><div class="cmd"><code>${esc(c)}</code><button data-c="${i}">Copy</button></div>`).join('')}
-    <div class="row"><a class="main" href="https://github.com/juanpalopez/bloodman/blob/main/docs/agents.md">Run a real agent</a><button class="main plain" id="hello">Run a plain container</button><button class="main plain" id="again">Start over</button></div>`;
-  $('side').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
-    try { await navigator.clipboard.writeText(lines[b.dataset.c][1]); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Selected'; }
-  });
-  $('again').onclick = () => { if (!running) begin(); };
-  $('hello').onclick = async () => { if (await act(['hello'], {title: 'Plain containers work too.', note: 'The commands are the ones you know from Docker.'})) end(); };
-}
-begin();
-let wide = innerWidth;
-addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; if (!running) draw(); } });
+
+const lines = [['On Linux', 'curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes'], ['On a Mac with Apple silicon', 'brew install juanpalopez/tap/bloodman']];
+$('install').innerHTML = lines.map(([l, c], i) => `<div><span class="lab">${l}</span><div class="cmd"><code>${esc(c)}</code><button data-c="${i}">Copy</button></div></div>`).join('');
+$('install').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText(lines[b.dataset.c][1]); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Selected'; }
+});
+$('version').textContent = version;
+small.onchange = () => { if (kind) { const on = $('rules').querySelector('[aria-pressed=true]'); show(on ? +on.dataset.i : 0); } };
+
+// A link such as /demo/#sandbox-agent-ready opens that scenario.
+const [k, e, s] = location.hash.slice(1).split('-'), at = kinds.find(x => x.id === k);
+setKind(at);
+const ex = at?.examples.find(x => x.id === e), sc = ex?.scenarios.find(x => x.id === s);
+if (ex) setExample(ex);
+if (sc) setScenario(sc);
 }
 </script>
 </body>

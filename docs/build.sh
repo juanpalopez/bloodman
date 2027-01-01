@@ -8,4 +8,4 @@ mkdir -p site/fonts
 cp assets/fonts/* site/fonts/
 # The interactive demo, at bloodman.dev/demo/.
 mkdir -p site/demo
-cp demo/index.html demo/recording.js site/demo/
+cp demo/index.html demo/scenarios.js demo/recording.js site/demo/
