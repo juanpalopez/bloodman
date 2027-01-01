@@ -96,7 +96,10 @@ pub fn known_image(data: str, word: str) -> Image needs { System } fails { Troub
 /// Gives an image one more name.
 pub fn tag_image(data: str, i: Image, name: ImageName) needs { System } fails { Trouble } {
     if is_digest(name.reference) { fail trouble("${name.full} is a digest, which an image cannot be given as a name") }
-    save_image(data, Image { name: name.full.clone(), public: false, only: i.arch != "", ..i.clone() })?
+    // No registry is known to have it under a name in another place.
+    let repo = name.full[..name.full.len() - name.reference.len() - 1].clone()
+    let digest = if i.name.starts_with("$repo:") || i.name.starts_with("$repo@") { i.digest.clone() } else { "" }
+    save_image(data, Image { name: name.full.clone(), public: false, only: i.arch != "", digest, ..i.clone() })?
     // The name is this image's alone now, and not that of one for another processor too.
     for a in joined([""], other_kinds()) { if a != i.arch { std.sys.Fs.remove(image_file(data, name.full, a)) ?? () } }
     // It has a name now, and is not kept a second time without one.

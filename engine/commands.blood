@@ -37,7 +37,7 @@ pub fn pause_container(e: Engine, c: Container, freeze: bool) needs { System } f
 /// The image by that name, downloaded first when it is not here.
 pub fn need_image(e: Engine, word: str, arch: str = "") -> Image needs { System } fails { Trouble } {
     let name = parse_image(word)?
-    if find_image(e.data, name, arch) is .Some(i) { i } else { pull(e.data, name, arch)? }
+    if find_image(e.data, name, arch) is .Some(i) { i } else { fetch_missing(e.data, name, arch)? }
 }
 
 /// The image that everybody gets by that name from Docker Hub. One that is here under the same name counts

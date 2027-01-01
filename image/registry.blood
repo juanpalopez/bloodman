@@ -330,6 +330,8 @@ pub fn pull(data: str, name: ImageName, arch: str = "", openly: bool = false, ke
     if keep {
         keep_config(data, image.id, raw)?
         save_image(data, image)?
+        // What this machine's kind had under the name is not there any more, and would be started instead.
+        if image.only { std.sys.Fs.remove(image_file(data, name.full, "")) ?? () }
         note_event(data, about_thing("image", "pull", name.full))
     }
     image
@@ -348,6 +350,16 @@ priv fn get_layer(data: str, r: Registry, d: Descriptor, diff: str, i: u64) need
     let to = layer_dir(data, diff)
     if (try std.sys.Fs.rename("$box/fs", to)).is_err() && !(std.sys.Fs.exists(to) ?? false) { fail trouble("cannot put the layer in $to") }
     std.sys.Stdio.eprintln("  ${diff[7..19]} ready, ${(d.size + 524288) / 1048576} MB")
+}
+
+/// Downloads an image that somebody only wants to use. Where the name is that of an image from here for another
+/// kind of processor, a registry may have a stranger's under it, so that takes a `pull` in so many words.
+pub fn fetch_missing(data: str, name: ImageName, arch: str) -> Image needs { System } fails { Trouble } {
+    if kept_image(data, name) is .Some(i) && i.digest == "" {
+        let want = if arch == "" { machine() } else { arch.clone() }
+        fail trouble("${name.full} was made here, and only for ${platform_of(i)}. Build it for linux/$want too, or get one of that name from its registry with bloodman pull --platform linux/$want ${name.full}")
+    }
+    pull(data, name, arch)?
 }
 
 priv fn manifest_for(m: Manifest, arch: str) -> Option<str> {

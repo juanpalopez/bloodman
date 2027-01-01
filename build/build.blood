@@ -267,7 +267,7 @@ priv fn base_image(b: Builder, word: str, arch: str) -> Image needs { System } f
     let name = parse_image(word)?
     // An image that was only built here is nowhere to be had newer.
     if find_image(b.e.data, name, arch) is .Some(i) { if i.digest == "" { return i } }
-    pull(b.e.data, name, arch)?
+    fetch_missing(b.e.data, name, arch)?
 }
 
 /// The variables that an instruction can use. `ENV` goes before `ARG`.

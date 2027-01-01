@@ -56,6 +56,7 @@ There are `linux/amd64`, for Intel and AMD, and `linux/arm64`. If an image isn't
 
 - **An emulator runs these programs**, much slower than your own kind. On a Mac, Bloodman [installs it](mac.md#images-for-intel-processors). On Linux, install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
 - **Both can be here under one name.** The name alone means the one for your processor.
+- **An image you built** is only for the processor you built it for. `run --platform` with another one refuses, and doesn't look for the name in a registry, where it may be somebody else's.
 - **On a Mac, `sudo` and other programs that change the user** gain no rights in such a container. Start it with `--user root` instead.
 - **Some programs don't work in the emulator**, such as debuggers, and others that look closely at the system.
 - **Sandboxes** run only images for your own processor.

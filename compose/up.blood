@@ -94,7 +94,7 @@ pub fn image_for(e: Engine, s: PlannedService, pull_word: str, build: str) -> Im
     if policy == "always" { return pull(e.data, name, s.arch)? }
     if here is .Some(i) { return i }
     if policy == "never" { fail trouble("the image ${s.image} is not here, and is not to be downloaded") }
-    pull(e.data, name, s.arch)?
+    fetch_missing(e.data, name, s.arch)?
 }
 
 /// Builds the image of a service, in a process of its own because a build changes what its process sees.

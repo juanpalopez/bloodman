@@ -65,6 +65,16 @@ check "built again for this kind, the name moves on" "$CPU $OWN $OWN $CPU linux/
 check "and only one has it" "linux/$OWN" "$("$V" images | awk '/\/cross:/ { print $NF }')"
 printf 'FROM --platform=linux/%s alpine\nRUN apk --print-arch >/k\n' $OTHER | "$V" build -q -t named - >/dev/null 2>&1
 check "the Dockerfile names the kind" "$FAR" "$(run named cat /k)"
+# Names of images on Docker Hub, which must not be taken from there for one that was made here.
+printf 'FROM alpine\nCMD echo own\n' | "$V" build -q -t hello-world - >/dev/null 2>&1; "$V" tag alpine busybox
+for n in hello-world busybox; do
+  has "run does not get a stranger's $n" "was made here, and only for linux/$OWN" "$(run --platform "$OTHER" $n true)"
+  has "nor does a build" "was made here, and only for linux/$OWN" "$(echo "FROM $n" | "$V" build --platform "$OTHER" - 2>&1)"
+  has "nor Compose" "was made here, and only for linux/$OWN" "$(printf 'services: {a: {image: %s, platform: linux/%s}}' $n $OTHER | "$V" compose -p strange -f - up -d 2>&1)"
+done
+"$V" compose -p strange down >/dev/null 2>&1
+check "what was made here stays" "own" "$(run hello-world)"
+"$V" pull --platform "$OTHER" hello-world >/dev/null 2>&1; has "until somebody asks for the other" "Hello from Docker" "$(run --platform "$OTHER" hello-world)"
 has "two at once" "one platform at a time" "$("$V" build --platform linux/amd64,linux/arm64 "$BOX/c" 2>&1)"
 
 # An image that there is for the other kind only.
@@ -74,6 +84,12 @@ T=$("$V" run --rm "$R/only" uname -m 2>"$BOX/e"); check "the only kind there is"
 has "and words on that" "there is none for linux/$OWN, so this is the one for linux/$OTHER" "$(cat "$BOX/e")"
 check "the second time it is known" "$FAR" "$(run "$R/only" uname -m)"
 has "asked for this kind, it is not there" "there is no image for linux/$OWN, only for linux/$OTHER" "$(run --platform "$OWN" "$R/only" true)"
+
+# A name that had this machine's kind, and has only the other now.
+"$V" tag alpine "$R/moved"; "$V" push "$R/moved" >/dev/null 2>&1; 
+"$V" --data "$BOX/second" pull --platform "$OTHER" alpine >/dev/null 2>&1
+"$V" --data "$BOX/second" tag alpine "$R/moved"; "$V" --data "$BOX/second" push "$R/moved" >/dev/null 2>&1
+"$V" pull "$R/moved" >/dev/null 2>&1; check "a pull takes the place of the old one" "$FAR" "$(run "$R/moved" uname -m)"
 
 # Files.
 printf 'image: alpine\nplatform: linux/%s\ncommand: uname -m\n' $OTHER >"$BOX/one.yaml"
