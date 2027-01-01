@@ -328,6 +328,25 @@ pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { System } {
     true
 }
 
+/// Shows `title` in the list of processes in place of the words this program was started with, which
+/// every user of the machine can read there. Nothing may use those words from then on, only copies.
+pub fn show_as(title: str) needs { System } {
+    let text = std.sys.Fs.read_text("/proc/self/stat") ?? ""
+    let after = text.rfind(")") ?? 0
+    // Counted from the third field on, because the second may hold spaces.
+    let rest = text[after..].clone()
+    let fields = rest.split(" ")
+    if fields.len() < 48 { return }
+    let from = std.num.parse_u64(fields[46]) ?? 0
+    let to = std.num.parse_u64(fields[47]) ?? 0
+    if from == 0 || to <= from || to - from > 4 << 20 { return }
+    let room = to - from
+    let words: std.bytes.Bytes = std.bytes.Bytes.new()
+    words.push_bytes(std.bytes.of_str(title)[..std.num.min<u64>(title.len(), room - 1)])
+    while words.len() < room { words.push_byte(0) }
+    let _ = Linux.c_copy_in(from, words.view_of(), room)
+}
+
 /// How a step that does not wait went.
 pub enum Moved { Some(u64), NotNow, End, Unable }
 

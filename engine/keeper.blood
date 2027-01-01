@@ -234,6 +234,7 @@ pub fn keep_apart(e: Engine, mut c: Container) needs { System } fails { Trouble 
         close_fd(ours)
         try {
             new_session()
+            show_as("bloodman keeper ${c.id[..12]}")
             let nothing = open_fd("/dev/null", O_RDWR)?
             for i in 0..3 { move_fd(nothing, i.to_i32())? }
             let _ = keep(e, mut c, false, theirs)?
