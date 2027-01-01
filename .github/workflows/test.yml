@@ -47,6 +47,7 @@ jobs:
       - run: blood test
       - run: blood build -o out/bloodman --target aarch64-unknown-linux-musl
       - run: sudo bash e2e/engine.sh out/bloodman
+      - uses: ./.github/actions/setup-docker
       - run: sudo bash e2e/build.sh out/bloodman
 
   # A minute on a Mac costs ten of the minutes that a private repository has, so there it waits for main.
@@ -81,6 +82,8 @@ jobs:
           name: bloodman
           path: out
       - run: chmod +x out/bloodman
+      - uses: ./.github/actions/setup-docker
+        if: matrix.test == 'build'
       - name: Get the network plugins and crictl, to test as Kubernetes does
         if: matrix.test == 'containerd'
         env:

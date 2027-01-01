@@ -1,0 +1,20 @@
+name: Set up Docker
+description: Install the Docker version whose builds e2e/build.sh compares with. Older ones read fewer options, and set some owners and modes differently.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 29.10.2
+      run: |
+        . /etc/os-release
+        sudo install -d /etc/apt/keyrings
+        sudo curl -fsSL --retry 3 -o /etc/apt/keyrings/bloodman-docker.asc https://download.docker.com/linux/ubuntu/gpg
+        sudo rm -f /etc/apt/sources.list.d/docker*
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/bloodman-docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" |
+          sudo tee /etc/apt/sources.list.d/docker.list
+        sudo apt-get update -qq
+        package="5:$VERSION-1~ubuntu.$VERSION_ID~$VERSION_CODENAME"
+        sudo apt-get install -y -qq --allow-downgrades "docker-ce=$package" "docker-ce-cli=$package" containerd.io docker-buildx-plugin
+        dockerd --version

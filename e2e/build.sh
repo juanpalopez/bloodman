@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the same Dockerfiles with Bloodman and with Docker, pushes both to a registry and compares every file.
 # usage: [PART=compare|own] e2e/build.sh out/bloodman    (as root, with Docker's own programs, python3 and access to Docker Hub)
+# It compares with Docker 29.10.2. Older ones differ in some owners and modes.
 # As another user it leaves out all that needs Docker.
 set -u
 V=$(realpath "$1"); HERE=$(dirname "$(realpath "$0")")

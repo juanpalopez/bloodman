@@ -96,9 +96,9 @@ COPY . /all
 CMD ["sh", "-c", "cat /got/arg /got/file /got/word /all/sub/link; ls /all"]
 D
   is "builds a directory of the Mac" 0 "$(cd "$c" && FROM_MAC=arg VAR=var "$B" build -t made --build-arg FROM_MAC --secret "id=file,src=$HOME/.bloodman-test-secret" --secret id=var,env=VAR . > "$T/built" 2>&1; echo $?)"
+  check "the second time nothing is done again" "done before" "$("$B" build --build-arg FROM_MAC=arg "$c" 2>&1)"
   rm -f "$HOME/.bloodman-test-secret"
   is "with its variables, secrets and links" "arg on the Mac var one Dockerfile sub" "$("$B" run --rm made 2>&1 | xargs)"
-  check "the second time nothing is done again" "done before" "$("$B" build "$c" 2>&1)"
   is "a Dockerfile from the input" "typed" "$(printf 'FROM alpine\nCMD echo typed\n' | "$B" build -q -t typed - >/dev/null && "$B" run --rm typed)"
   is "a Dockerfile elsewhere" "elsewhere" "$(printf 'FROM alpine\nCMD echo elsewhere\n' > "$T/other.txt"; cd "$T" && "$B" build -q -t other -f other.txt context >/dev/null && "$B" run --rm other)"
   check "a directory that is not shared" "cannot see" "$("$B" build /usr 2>&1)"
