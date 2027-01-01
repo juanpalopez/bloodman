@@ -91,6 +91,10 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         let owner = must_run(["stat", "-c", "%u %g", workspace.clone()])?.trim().split(" ")
         s.uid = number(owner[0], "user")?.to_u32()
         s.gid = number(owner[1], "group")?.to_u32()
+    } else {
+        // With nothing to share, QEMU needs no rights of anyone here.
+        s.uid = NOBODY
+        s.gid = NOBODY
     }
     let image = need_image(e, w.rest[0])?
     let id = new_id()?
