@@ -1,0 +1,11 @@
+Package {
+    name: "heartcell"
+    version: "0.1.0"
+    toolchain: "0.0.29"
+    entry: "heartcell.main"
+    deps: []
+    ffi: Ffi {
+        // Datagram sockets on Unix addresses, which Blood's own library does not have.
+        symbols: ["socket", "bind", "sendto", "recv"]
+    }
+}

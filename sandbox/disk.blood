@@ -99,6 +99,10 @@ pub struct GuestFacts {
     pub gid: u32 = 0
     pub sessions: u64 = 0
     pub modules: Vec<str> = []
+    /// On a Mac the kernel and its modules are those of Alpine Linux, which come on a disk of their own.
+    pub alpine: bool = false
+    /// Set in the machine that runs a Mac's containers, and not in a sandbox.
+    pub machine: Option<MachineFacts> = .None
 }
 
 /// Writes the first file system: this program as `init`, the modules, and the facts.
@@ -137,16 +141,23 @@ pub fn base_disk(e: Engine, image_id: str, layers: Vec<str>) -> str needs { Syst
     let path = "${e.data}/disks/${image_id[7..]}.ext4"
     if std.sys.Fs.exists(path) ?? false { return path }
     make_dirs("${e.data}/disks")?
-    make_dirs("${e.data}/tmp")?
     std.sys.Stdio.eprintln("making a disk from the image")
+    write_disk(e, layers, path)?
+    path
+}
+
+/// Writes the files of `layers` to a new disk at `path`.
+pub fn write_disk(e: Engine, layers: Vec<str>, path: str) needs { System } fails { Trouble } {
+    make_dirs("${e.data}/tmp")?
     let box = std.os.temp_dir("${e.data}/tmp", "disk") catch { std.os.Errno { code } => fail trouble("make a directory: ${why(code)}") }
     defer { std.sys.Fs.remove_tree(box) ?? () }
     for d in ["upper", "work", "merged"] { make_dirs("$box/$d")? }
     mount_layers(e, layers, box)?
+    let part = "$path.${new_id()?[..8]}.part"
+    defer { std.sys.Fs.remove(part) ?? () }
     // The file takes only the space that is used. 64 GB is what a sandbox sees.
-    let made = try must_run("mkfs.ext4 -q -F -L bloodman -m 0 -E lazy_itable_init=1,lazy_journal_init=1,root_owner=0:0 -d $box/merged $box/disk 64G".split(" "))
+    let made = try must_run(joined("mkfs.ext4 -q -F -L bloodman -m 0 -E lazy_itable_init=1,lazy_journal_init=1,root_owner=0:0 -d $box/merged".split(" "), [part.clone(), "64G"]))
     unmount_quiet("$box/merged")
     let _ = made?
-    std.sys.Fs.rename("$box/disk", path) catch { std.sys.IoError { kind, .. } => fail trouble("put the disk at $path: $kind") }
-    path
+    std.sys.Fs.rename(part, path) catch { std.sys.IoError { kind, .. } => fail trouble("put the disk at $path: $kind") }
 }

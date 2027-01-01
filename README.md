@@ -3,7 +3,7 @@
   <img src="assets/brand/readme-banner-light.svg" alt="bloodman: containers and agent sandboxes, written in Blood" width="100%">
 </picture>
 
-Bloodman runs containers, and sandboxes for AI agents, on Linux. It is a single program written in [Blood](https://blood-lang.org), with no background service and no C code of its own.
+Bloodman runs containers, and sandboxes for AI agents, on Linux and on a Mac. It is a single program written in [Blood](https://blood-lang.org), with no background service and no C code of its own.
 
 > [!WARNING]
 > Bloodman is at version 0.1.0 and has had **no security review**. It isn't ready for hostile code. [Security and limits](docs/security.md) says what is missing and untested.
@@ -15,7 +15,7 @@ $ sudo bloodman run --rm alpine echo hello
 hello
 ```
 
-[Install it](docs/install.md) on Linux on x86-64, as root. Then run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+[Install it](docs/install.md) on Linux on x86-64, as root, or [on a Mac](docs/mac.md) with Apple silicon, without `sudo`. Then run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
 
 ## What it does
 
@@ -41,6 +41,10 @@ Both start from the same images. They differ in what stands between the program 
 | Network | Open, unless you turn it off | Closed, except for hosts you allow |
 | API keys | Visible inside if you pass them | Can stay outside, added by a proxy |
 | Use it for | Services and tools you trust | Programs that decide for themselves what to run |
+
+## See it
+
+[Heartbeat](showcase/heartbeat/README.md) starts a thousand containers that have to find one heartbeat. You kill some by dragging over the logo, and it heals.
 
 ## License
 

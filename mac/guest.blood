@@ -1,0 +1,208 @@
+/// The Linux side of a Mac: what the machine that runs its containers does besides taking commands.
+/// The sandboxes of a Mac share the first part, because they start from the same kernel.
+namespace bloodman
+
+/// Where the Mac is in the network of its virtual machines.
+pub const MAC_ADDRESS: str = "10.0.2.2"
+/// Is there in the machine that runs a Mac's containers, and nowhere else.
+priv const MARK: str = "/run/bloodman-mac"
+/// There while the machine is being switched off.
+priv const ENDS: str = "/run/bloodman-ends"
+/// The directories of the Mac that are here now.
+priv const SHARED_NOW: str = "/run/bloodman-shares"
+/// Is there once the disk is complete.
+priv const DISK_MARK: str = "etc/bloodman-machine"
+/// What the engine needs, as packages of Alpine Linux.
+priv const PACKAGES: str = "alpine-baselayout alpine-release alpine-keys apk-tools busybox busybox-binsh musl-utils ca-certificates curl iproute2 iptables e2fsprogs procps-ng coreutils xz"
+
+/// What the machine that runs a Mac's containers has to know.
+@derive(std.Json)
+pub struct MachineFacts {
+    /// The directories of the Mac that it sees, at the same paths.
+    pub shares: Vec<str> = []
+    /// Where its packages come from.
+    pub repository: str = ""
+    /// The disk holds nothing yet that somebody could miss.
+    pub fresh: bool = false
+    /// The Mac's own proxy settings, as `NAME=value`.
+    pub proxy: Vec<str> = []
+}
+
+pub fn in_mac_machine() -> bool needs { System } { std.sys.Fs.exists(MARK) ?? false }
+
+/// Loads the drivers from Alpine's first file system, and then the rest from the disk with all modules.
+pub fn load_alpine() needs { System } fails { Trouble } {
+    for m in "virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtio_rng virtio_balloon af_packet loop squashfs".split(" ") { let _ = try run_tool(["/sbin/modprobe", m.clone()]) }
+    for _ in 0..200 {
+        if (std.sys.Fs.exists("/dev/vda") ?? false) && (std.sys.Fs.exists("/dev/vdb") ?? false) { break }
+        std.time.sleep(std.time.millis(20))
+    }
+    make_dirs("/modloop")?
+    make_dirs("/lib/modules")?
+    mount("/dev/vdb", "/modloop", "squashfs", MS_RDONLY | MS_NODEV, "")?
+    mount("/modloop/modules", "/lib/modules", "", MS_BIND, "")?
+    for m in joined(["ext4"], [n.clone() for n in NEEDED]) {
+        let t = run_tool(["/sbin/modprobe", m.clone()])?
+        if t.code != 0 { fail trouble("load the module $m: ${t.err}") }
+    }
+    for m in USEFUL { let _ = try run_tool(["/sbin/modprobe", m.clone()]) }
+}
+
+/// Whether a directory is one of the Mac's, or in one. Others of that name are only in the machine, such
+/// as what is left of a directory that is not shared any more.
+pub fn is_shared(path: str) -> bool needs { System } {
+    for s in (std.sys.Fs.read_text(SHARED_NOW) ?? "").split("\n") { if s != "" && (path == s || path.starts_with("$s/")) { return true } }
+    false
+}
+
+/// Installs Linux on the machine's disk, when it is new or the last try did not come to its end.
+pub fn ready_disk(m: MachineFacts) needs { System } fails { Trouble } {
+    if (try mount("/dev/vda", "/new", "ext4", MS_NOATIME, "")).is_ok() {
+        let done = std.sys.Fs.exists("/new/$DISK_MARK") ?? false
+        unmount("/new")?
+        if done { return }
+    }
+    if !m.fresh { fail trouble("the disk of the Linux machine is damaged. bloodman machine rm --force makes a new one, and deletes its images, containers and volumes") }
+    raise_loopback()?
+    set_address("eth0", address_bits("10.0.2.15")?, 0xffffff00)?
+    let _ = must_run("/bin/busybox ip route add default via $MAC_ADDRESS".split(" "))?
+    make_dirs("/etc")?
+    save_text("/etc/resolv.conf", "nameserver 10.0.2.3\n")?
+    // First in memory, because the program that makes file systems is a package too.
+    make_dirs("/setup")?
+    mount("tmpfs", "/setup", "tmpfs", MS_NODEV, "mode=755,size=70%")?
+    let argv = "/bin/busybox env".split(" ")
+    for p in m.proxy { argv.push(p.clone()) }
+    for w in "/sbin/apk add --quiet --no-progress --no-cache --initdb --root /setup --keys-dir /etc/apk/keys --repository ${m.repository}/main --repository ${m.repository}/community".split(" ") { argv.push(w.clone()) }
+    for p in PACKAGES.split(" ") { argv.push(p.clone()) }
+    let t = run_tool(argv)?
+    if t.code != 0 { fail trouble("install Linux from ${m.repository}: ${if t.err == "" { std.text.from_utf8_lossy(t.out.view_of()).trim().replace("\n", " ") } else { t.err.replace("\n", " ") }}") }
+    save_text("/setup/etc/apk/repositories", "${m.repository}/main\n${m.repository}/community\n")?
+    make_dirs("/setup/dev")?
+    mount("/dev", "/setup/dev", "", MS_BIND, "")?
+    let _ = must_run("/bin/busybox chroot /setup /sbin/mkfs.ext4 -q -F -L bloodman -m 0 -E lazy_itable_init=1,lazy_journal_init=1 /dev/vda".split(" "))?
+    unmount("/setup/dev")?
+    mount("/dev/vda", "/new", "ext4", MS_NOATIME, "")?
+    let _ = must_run("/bin/busybox cp -a /setup/. /new/".split(" "))?
+    let _ = must_run("/bin/busybox sync".split(" "))?
+    save_text("/new/$DISK_MARK", "$VERSION\n")?
+    unmount("/new")?
+    unmount("/setup")?
+}
+
+/// Takes the disk with the modules along to the new root, where the kernel asks for more of them later.
+pub fn keep_modules() needs { System } fails { Trouble } {
+    make_dirs("/new/modloop")?
+    make_dirs("/new/lib")?
+    mount("/modloop", "/new/modloop", "", MS_MOVE, "")?
+    if (std.sys.Fs.read_link("/new/lib/modules") ?? "") == "" {
+        std.sys.Fs.remove_tree("/new/lib/modules") ?? ()
+        symlink("/modloop/modules", "/new/lib/modules")?
+    }
+}
+
+/// Brings in the directories and the network of the Mac.
+pub fn join_mac(m: MachineFacts) needs { System } fails { Trouble } {
+    let _ = must_run("/sbin/ip route replace default via $MAC_ADDRESS".split(" "))?
+    save_text("/etc/resolv.conf", "nameserver 10.0.2.3\n")?
+    let options = "trans=virtio,version=9p2000.L,msize=512000,cache=mmap,access=any"
+    make_dirs("/mac/disks")?
+    mount("disks", "/mac/disks", "9p", MS_NOSUID | MS_NODEV, options)?
+    for i in 0..m.shares.len() {
+        make_dirs(m.shares[i])?
+        mount("share$i", m.shares[i], "9p", MS_NOSUID | MS_NODEV, options)?
+    }
+    for d in std.sys.Fs.list("/sys/class/virtio-ports") ?? [] {
+        let name = (std.sys.Fs.read_text("/sys/class/virtio-ports/${d.name}/name") ?? "").trim().clone()
+        if name == "mac.ports" { symlink("/dev/${d.name}", "/run/bloodman-ports")? }
+    }
+    if fork_now()? == 0 { follow_clock() }
+    save_text(SHARED_NOW, std.text.join(m.shares, "\n"))?
+    save_text(MARK, "")?
+    // The Mac may have an older list, when the machine was not ended in good order.
+    tell_names(open_engine("", "")?)
+}
+
+/// Sets the clock to what the Mac says, because it stands still while the Mac sleeps.
+priv fn follow_clock() needs { System } {
+    while true {
+        let there = (std.num.parse_u64((try ask_mac("time")).ok() ?? "") ?? 0).to_i64()
+        let apart = there - std.time.wall_ns() / 1_000_000_000
+        if there > 0 && (apart > 1 || apart < -1) { let _ = try run_tool("/bin/busybox date -u -s @$there".split(" ")) }
+        std.time.sleep(std.time.millis(10_000))
+    }
+}
+
+/// Asks the Mac something. It answers `ok`, maybe with something after it, or what is wrong.
+priv fn ask_mac(question: str) -> str needs { System } fails { Trouble } {
+    let lock = open_fd("/run/bloodman-ports.lock", O_RDWR | O_CREAT)?
+    defer close_fd(lock)
+    lock_fd(lock)?
+    let fd = open_fd("/run/bloodman-ports", O_RDWR)?
+    defer close_fd(fd)
+    // The number tells the answer from one that came too late for somebody else.
+    let number = new_id()?[..8].clone()
+    say(fd, "$number $question")
+    let clock = std.time.Timer.start()
+    while clock.elapsed_ms() < 10_000 {
+        if wait_fd([fd], [1], 200)[0] & 1 == 0 { continue }
+        let answer = hear(fd)
+        if answer.starts_with("$number ok") { return answer[number.len() + 3..].trim().clone() }
+        if answer.starts_with("$number ") { fail trouble(answer[number.len() + 1..].clone()) }
+    }
+    fail trouble("the Mac does not answer")
+}
+
+/// Writes down for the Mac which containers there are, because names there are shared with its sandboxes.
+pub fn tell_names(e: Engine) needs { System } {
+    if !in_mac_machine() { return }
+    let Ok(lock) = try open_fd("${e.data}/names.lock", O_RDWR | O_CREAT) else { return }
+    defer close_fd(lock)
+    let _ = try lock_fd(lock)
+    let _ = try save_text("/mac/disks/containers", std.text.join(["${c.id} ${c.name}" for c in all_containers(e)], "\n"))
+}
+
+/// Has the Mac listen on a port and pass on what comes, for the container `id`.
+pub fn open_on_mac(id: str, p: Port) needs { System } fails { Trouble } {
+    let where = if p.address == 0 { "" } else { "${p.address >> 24}.${p.address >> 16 & 255}.${p.address >> 8 & 255}.${p.address & 255}" }
+    let _ = ask_mac("open $id ${p.outside} $where")?
+}
+pub fn close_on_mac(id: str) needs { System } {
+    // All ports close with the machine, and its keeper may be gone already.
+    if !(std.sys.Fs.exists(ENDS) ?? false) { let _ = try ask_mac("close $id") }
+}
+
+/// What the Mac asks for with words of its own, which people do not need.
+pub fn mac_request(args: Vec<str>) -> Option<i32> needs { System } fails { Trouble } {
+    if args.is_empty() || !in_mac_machine() { return .None }
+    let e = open_engine("", "")?
+    match args[0] {
+        // Ends all containers, before the machine is switched off.
+        "stop-all" => {
+            // All at once, so that one that does not listen keeps no other from its own ten seconds.
+            save_text(ENDS, "")?
+            let helpers: Vec<i32> = []
+            for c in all_containers(e) {
+                if !runs_now(e, c) { continue }
+                let helper = fork_now() catch { Trouble { .. } => { let _ = try stop_container(e, c, 10); continue } }
+                if helper == 0 { let _ = try stop_container(e, c, 10); exit_now(0) }
+                helpers.push(helper)
+            }
+            for h in helpers { let _ = try wait_for(h) }
+        }
+        // Makes the disk of an image for a sandbox, and writes down what the image says.
+        "make-disk" => {
+            if args.len() != 3 { fail trouble("make-disk needs an image and a name for the answer") }
+            let image = need_image(e, args[1])?
+            let path = "/mac/disks/${image.id[7..]}.ext4"
+            if !(std.sys.Fs.exists(path) ?? false) {
+                std.sys.Stdio.eprintln("making a disk from the image")
+                write_disk(e, image.layers, path)?
+            }
+            check_id(args[2])?
+            save_text("/mac/disks/${args[2]}", std.json.encode(image))?
+        }
+        _ => return .None,
+    }
+    .Some(0)
+}

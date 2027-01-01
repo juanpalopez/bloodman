@@ -28,28 +28,58 @@ priv const SPARE: i64 = 512 << 20
 
 pub fn qemu_name() -> str needs { System } { if is_arm() { "qemu-system-aarch64" } else { "qemu-system-x86_64" } }
 
-/// The command line of the virtual machine. All paths are those of its container.
-pub fn qemu_arguments(s: SandboxWishes, arm: bool, kvm: bool) -> Vec<str> {
-    let text: str = "qemu-system-${if arm { "aarch64" } else { "x86_64" }} -nodefaults -no-user-config -display none -no-reboot -serial stdio"
-    text.push(" -machine ${if arm { "virt,gic-version=max" } else { "q35,usb=off,vmport=off" }}")
-    text.push(if kvm { " -accel kvm -cpu host" } else { " -accel tcg,thread=multi -cpu max" })
-    text.push(" -smp ${s.cpus} -m ${s.memory >> 20}")
+/// What the virtual machine runs on, and the files it is given.
+pub struct Hardware {
+    pub arm: bool
+    /// `kvm`, `hvf` on a Mac, or nothing for an emulated processor.
+    pub accel: str
+    pub kernel: str
+    pub first: str
+    pub disk: str
+    /// A disk with the kernel's modules, where the first file system does not have them.
+    pub modules: str = ""
+    pub workspace: str = ""
+    /// Where the lines are.
+    pub run: str
+    /// This program, which joins a connection to the proxy.
+    pub program: str
+}
+
+/// A path as an option of QEMU takes it, where a comma would end it.
+pub fn in_option(path: str) -> str { path.replace(",", ",,") }
+
+/// The part of QEMU's command line that the sandboxes and the machine of a Mac share.
+pub fn common_arguments(h: Hardware, cpus: u64, memory: i64) -> Vec<str> {
+    let text: str = "qemu-system-${if h.arm { "aarch64" } else { "x86_64" }} -nodefaults -no-user-config -display none -no-reboot -serial stdio"
+    text.push(" -machine ${if h.arm { "virt,gic-version=max" } else { "q35,usb=off,vmport=off" }}")
+    text.push(if h.accel == "" { " -accel tcg,thread=multi -cpu max" } else { " -accel ${h.accel} -cpu host" })
+    text.push(" -smp $cpus -m ${memory >> 20} -device virtio-rng-pci -device virtio-balloon-pci")
+    let out = text.split(" ")
+    for more in ["-kernel", h.kernel.clone(), "-initrd", h.first.clone(), "-append", "console=${if h.arm { "ttyAMA0" } else { "ttyS0" }} quiet loglevel=3 panic=-1 rdinit=/init"] { out.push(more.clone()) }
+    out
+}
+
+/// The command line of a sandbox's virtual machine.
+pub fn qemu_arguments(s: SandboxWishes, h: Hardware) -> Vec<str> {
+    let out = common_arguments(h, s.cpus, s.memory)
     // Its container gives no privileges and no way to gain any, so QEMU need not forbid that itself,
     // which would also stop it from starting the program that joins a connection to the proxy.
-    text.push(" -sandbox on,obsolete=deny,resourcecontrol=deny")
-    text.push(" -kernel /vm/kernel -initrd /vm/first")
-    text.push(" -drive file=/vm/disk,if=virtio,format=qcow2,discard=unmap,cache=writeback -device virtio-rng-pci -device virtio-balloon-pci")
+    if h.accel != "hvf" { for w in ["-sandbox", "on,obsolete=deny,resourcecontrol=deny"] { out.push(w.clone()) } }
+    for w in ["-drive", "file=${in_option(h.disk)},if=virtio,format=qcow2,discard=unmap,cache=writeback"] { out.push(w.clone()) }
+    if h.modules != "" { for w in ["-drive", "file=${in_option(h.modules)},if=virtio,format=raw,readonly=on"] { out.push(w.clone()) } }
     // The network reaches exactly one address, and behind it waits the proxy.
-    text.push(" -device virtio-net-pci,netdev=n,romfile= -device virtio-serial-pci,max_ports=${SESSIONS + 1}")
+    let join = "'${h.program.replace("'", "'\\''")}' join-proxy ${h.run}/proxy"
+    for w in [
+        "-netdev", "user,id=n,restrict=on,ipv6=off,guestfwd=tcp:$PROXY_ADDRESS:$PROXY_PORT-cmd:${in_option(join)}",
+        "-device", "virtio-net-pci,netdev=n,romfile=", "-device", "virtio-serial-pci,max_ports=${SESSIONS + 1}",
+    ] { out.push(w.clone()) }
     if s.workspace != "" {
-        text.push(" -fsdev local,id=w,path=/vm/workspace,security_model=none,multidevs=remap${if s.read_only { ",readonly=on" } else { "" }} -device virtio-9p-pci,fsdev=w,mount_tag=workspace")
+        out.push("-fsdev")
+        out.push("local,id=w,path=${in_option(h.workspace)},security_model=none,multidevs=remap${if s.read_only { ",readonly=on" } else { "" }}")
+        out.push("-device")
+        out.push("virtio-9p-pci,fsdev=w,mount_tag=workspace")
     }
-    for i in 0..SESSIONS { text.push(" -chardev socket,id=c$i,path=/vm/run/line$i,server=on,wait=off -device virtserialport,chardev=c$i,name=bloodman.$i") }
-    let out = text.split(" ")
-    for more in [
-        "-netdev", "user,id=n,restrict=on,ipv6=off,guestfwd=tcp:$PROXY_ADDRESS:$PROXY_PORT-cmd:/vm/bloodman join-proxy /vm/run/proxy",
-        "-append", "console=${if arm { "ttyAMA0" } else { "ttyS0" }} quiet loglevel=3 panic=-1 rdinit=/init",
-    ] { out.push(more.clone()) }
+    for i in 0..SESSIONS { for w in ["-chardev", "socket,id=c$i,path=${h.run}/line$i,server=on,wait=off", "-device", "virtserialport,chardev=c$i,name=bloodman.$i"] { out.push(w.clone()) } }
     out
 }
 
@@ -125,7 +155,7 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
     }
     Spec {
         process: .Some(Process {
-            args: qemu_arguments(s, is_arm(), kvm), env: ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/"], user: User { uid: s.uid, gid: s.gid, keep_groups: if kvm && in_user_ns() { .Some(true) } else { .None } }, no_new_privileges: true,
+            args: qemu_arguments(s, Hardware { arm: is_arm(), accel: if kvm { "kvm" } else { "" }, kernel: "/vm/kernel", first: "/vm/first", disk: "/vm/disk", workspace: "/vm/workspace", run: "/vm/run", program: "/vm/bloodman" }), env: ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/"], user: User { uid: s.uid, gid: s.gid, keep_groups: if kvm && in_user_ns() { .Some(true) } else { .None } }, no_new_privileges: true,
             capabilities: .Some(Caps {}),
         }),
         root: .Some(Root { path: "$box/root", readonly: true }), hostname: "bloodman", mounts,

@@ -49,6 +49,7 @@ check "from another container" "web works" "$("$V" run --rm alpine sh -c "wget -
 check "no network" "1" "$("$V" run --rm --network none alpine sh -c 'ls /sys/class/net | wc -l')"
 check "ps" "web running" "$("$V" ps | awk 'NR == 2 { for (i = 1; i <= NF; i++) if ($i == "running") print $NF, $i }')"
 check "logs" "started" "$("$V" logs web | head -1)"
+check "exec passes a variable by name" "here" "$(Y=here "$V" exec -e Y web sh -c 'echo $Y')"
 check "exec" "x root" "$("$V" exec -e X=x web sh -c 'echo $X $(whoami)')"
 check "exec exit code" 5 "$("$V" exec web sh -c 'exit 5'; echo $?)"
 check "exec input" "typed" "$(echo typed | "$V" exec -i web cat)"
@@ -82,6 +83,12 @@ fi
 check "secrets do not show in the list of processes" 0 "$(ps -eo args | grep -v "sh -c" | grep -c 'TOKEN=hush-hus[h]')"; wait $!
 check "but arrive" "hush-hush hush-hush" "$(cat "$BLOODMAN_DATA/told") $("$V" exec quiet sh -c 'echo $TOKEN')"; "$V" rm -f quiet >/dev/null
 check "exec leaves the person's terminal alone" "$(id -u)" "$(script -qec "$V exec -u 1234 web true; stat -c %u \$(tty)" /dev/null </dev/null | tr -d '\r' | tail -1)"
+check "a name is free again after rm and --rm" "one two" "$(echo $("$V" run --name again --network none alpine echo one; "$V" rm again >/dev/null; "$V" run --rm --name again --network none alpine echo two; "$V" run --rm --name again --network none alpine true))"
+mv "$BLOODMAN_DATA/names" "$BLOODMAN_DATA/../names-gone-$$" 2>/dev/null
+check "a name from before names were kept" "125 kept" "$("$V" run --name web --network none alpine true >/dev/null 2>&1; echo $?) $("$V" exec web echo kept)"; rm -rf "$BLOODMAN_DATA/../names-gone-$$"
+whole=$(cd "$BLOODMAN_DATA/containers"; grep -lE '"name": ?"web"' */container.json | cut -d/ -f1)
+like=$("$V" run -d --name "$whole" --network none alpine sleep 60)
+check "a whole ID comes before a name like it" "64 ${whole:0:12}" "${#whole} $("$V" exec "$whole" hostname)"; "$V" rm -f "$like" >/dev/null
 "$V" exec web touch /mark
 check "stop" "web" "$("$V" stop -t 1 web)"
 check "status after stop" "exited (137)" "$("$V" ps -a | grep -o 'exited ([0-9?]*)')"

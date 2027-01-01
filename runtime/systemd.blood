@@ -80,8 +80,9 @@ priv fn ask_systemd(method: str, rest: Vec<str>) -> Told needs { System } fails 
     run_tool(words)?
 }
 
-/// Makes the scope at `path` with the process in it, and waits until the process is there.
-pub fn start_scope(path: str, id: str, pid: i32, r: Resources) needs { System } fails { Trouble } {
+/// Makes the scope at `path` with the process in it, and waits until the process is there. Answers
+/// its real path, which for a user's own systemd starts where that one is.
+pub fn start_scope(path: str, id: str, pid: i32, r: Resources) -> str needs { System } fails { Trouble } {
     let parts = path.split("/")
     let unit = parts[parts.len() - 1].clone()
     let slice = if parts.len() > 2 { parts[parts.len() - 2].clone() } else { "-.slice" }
@@ -107,7 +108,8 @@ pub fn start_scope(path: str, id: str, pid: i32, r: Resources) needs { System } 
         std.time.sleep(std.time.millis(20))
     }
     for _ in 0..3000 {
-        if (std.sys.Fs.read_text("/proc/$pid/cgroup") ?? "").trim().ends_with("::$path") { return }
+        let now = (std.sys.Fs.read_text("/proc/$pid/cgroup") ?? "").trim().clone()
+        if now.starts_with("0::") && now.ends_with(path) { return now[3..].clone() }
         std.time.sleep(std.time.millis(if std.sys.Fs.exists("/proc/$pid") ?? false { 5 } else { 0 }))
         if !(std.sys.Fs.exists("/proc/$pid") ?? false) { fail trouble("the container's process ended before systemd made $unit") }
     }

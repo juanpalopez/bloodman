@@ -121,7 +121,7 @@ priv fn build(s: Setup, o: CreateOptions, spec: Spec, text: str, mut r: Record) 
                 r.pid = (std.num.parse_u64(words[1]) ?? 0).to_i32()
                 let _ = wait_for(helper)?
                 r.began = if process_facts(r.pid) is .Some((_, began)) { began } else { 0 }
-                r.has_cgroup = enter_cgroup(spec, r)?
+                r.has_cgroup = enter_cgroup(spec, mut r)?
                 if p.oom_score_adj is .Some(n) { put_file("/proc/${r.pid}/oom_score_adj", "$n")? }
                 save_record(s, r)?
                 say(ours, "ok")
@@ -147,9 +147,9 @@ pub fn connect_to(path: str) -> i32 needs { System } fails { Trouble } {
     std.os.into_raw(move std.sys.Unix.connect(path) catch { std.sys.IoError { kind, .. } => fail trouble("connect to $path: $kind") })
 }
 
-priv fn enter_cgroup(spec: Spec, r: Record) -> bool needs { System } fails { Trouble } {
+priv fn enter_cgroup(spec: Spec, mut r: Record) -> bool needs { System } fails { Trouble } {
     let res = spec.linux.resources.clone() ?? Resources {}
-    if r.scope { start_scope(r.cgroup, r.id, r.pid, res)? }
+    if r.scope { r.cgroup = start_scope(r.cgroup, r.id, r.pid, res)? }
     let made = r.scope || make_cgroup(r.cgroup)
     let joined: Result<(), Trouble> = if r.scope { .Ok(()) } else if made { try join_cgroup(r.cgroup, r.pid) } else { .Err(trouble("make the cgroup ${r.cgroup}: permission denied")) }
     if joined is .Err(e) {

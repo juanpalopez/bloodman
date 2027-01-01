@@ -3,7 +3,7 @@ namespace bloodman
 
 pub const VERSION: str = "0.1.0"
 
-priv const HELP: str = """
+pub const HELP: str = """
     Bloodman runs containers and sandboxes for AI agents.
 
     usage: bloodman [--data DIR] COMMAND ...
@@ -137,6 +137,7 @@ pub fn Words.id(w: Words) -> str fails { Trouble } {
 
 pub fn main() -> u8 {
     provide { System } {
+        if std.os.target() is .MacOs { return mac_main(std.os.args()).to_u8() }
         if my_pid() == 1 && std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()) == "/init" { guest_main(); return 1 }
         // Copied byte by byte: a plain clone still points to where `show_as` writes.
         let args: Vec<str> = []
@@ -181,6 +182,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
     if !args.is_empty() && args[0] == "oci" { return oci_command(args.slice(1, args.len()), all_args(args), mut s)? }
     if args.len() == 2 && args[0] == "join-proxy" { join_proxy(args[1])?; return 0 }
     if args.len() == 1 && args[0] == "ready" { return 0 }
+    if mac_request(args)? is .Some(code) { return code }
     let top = split_words(args, "help version", "data", "h=help v=version", 1)?
     if top.has("version") {
         out("bloodman version $VERSION\n")
@@ -356,7 +358,7 @@ priv fn run_bundle(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Tro
 }
 
 /// As people use it: a name or the start of an ID, and no input unless asked for.
-priv fn exec_by_name(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+pub fn exec_by_name(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let all = args.clone()
     for i in 0..all.len() {
         // The first word that is neither an option nor the value of one names the container.
@@ -392,7 +394,7 @@ pub fn exec_command(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Tr
         own.args = w.rest.slice(1, w.rest.len())
         own.terminal = w.has("tty")
         own.size = .None
-        for e in w.all("env") { own.env.push(e.clone()) }
+        for e in w.all("env") { pass_on(mut own.env, e) }
         if w.get("cwd") != "" { own.cwd = w.get("cwd") }
         if w.get("workdir") != "" { own.cwd = w.get("workdir") }
         if w.get("user") != "" { own.user = find_user(read_record(s, id)?.rootfs, w.get("user"))? }
@@ -460,7 +462,7 @@ priv fn features() -> str {
     "{\"ociVersionMin\":\"1.0.0\",\"ociVersionMax\":\"1.3.0\",\"hooks\":[\"prestart\",\"createRuntime\",\"createContainer\",\"startContainer\",\"poststart\",\"poststop\"],\"mountOptions\":[$options],\"linux\":{\"namespaces\":$ns,\"capabilities\":[$caps],\"cgroup\":{\"v1\":true,\"v2\":true,\"systemd\":true,\"systemdUser\":true},\"seccomp\":{\"enabled\":true,\"actions\":[$acts],\"operators\":[$ops]},\"apparmor\":{\"enabled\":true},\"selinux\":{\"enabled\":false}}}"
 }
 
-priv fn last_part(path: str) -> str {
+pub fn last_part(path: str) -> str {
     let parts = path.split("/")
     parts[parts.len() - 1].clone()
 }

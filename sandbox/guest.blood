@@ -15,6 +15,7 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
     mount("sys", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "")?
     let text = std.sys.Fs.read_text("/facts.json") catch { _ => fail trouble("there is no /facts.json") }
     let facts = std.json.decode<GuestFacts>(text) catch { _ => fail trouble("/facts.json is damaged") }
+    if facts.alpine { load_alpine()? }
     for m in facts.modules {
         // Only the first few are needed, and a mount that misses one says so.
         load_module(m) catch { Trouble { what } => std.sys.Stdio.eprintln("sandbox: $what") }
@@ -23,12 +24,14 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
         if std.sys.Fs.exists("/dev/vda") ?? false { break }
         std.time.sleep(std.time.millis(50))
     }
+    if facts.machine is .Some(m) { ready_disk(m)? }
     mount("/dev/vda", "/new", "ext4", MS_NOATIME, "")?
     for d in ["dev", "proc", "sys", "run", "tmp", "etc", "usr/local/bin"] { make_dirs("/new/$d")? }
     for d in ["dev", "proc", "sys"] { mount("/$d", "/new/$d", "", MS_MOVE, "")? }
     let program = std.sys.Fs.read("/init") catch { _ => fail trouble("read /init") }
     std.sys.Fs.write_atomic("/new/usr/local/bin/bloodman", program) catch { std.sys.IoError { kind, .. } => fail trouble("put bloodman into the sandbox: $kind") }
     chmod("/new/usr/local/bin/bloodman", 0o755)?
+    if facts.machine is .Some(_) { keep_modules()? }
     chdir("/new")?
     move_root()?
 
@@ -51,6 +54,7 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
     save_text("/etc/hosts", "127.0.0.1\tlocalhost ${facts.hostname}\n::1\tlocalhost\n$PROXY_ADDRESS\t$PROXY_HOST\n")?
     raise_loopback()?
     set_address("eth0", address_bits("10.0.2.15")?, 0xffffff00)?
+    if facts.machine is .Some(m) { join_mac(m)? }
 
     let lines = find_lines()
     if lines.is_empty() { fail trouble("there are no lines to the machine") }
@@ -88,6 +92,8 @@ priv fn find_lines() -> Vec<str> needs { System } {
 priv fn start_worker(line: str) -> i32 needs { System } fails { Trouble } {
     let pid = fork_now()?
     if pid == 0 {
+        // A command may end before it has read all its input, and this process must not end with it.
+        ignore_signals([13], true)
         try { serve_line(line)? } catch { Trouble { what } => std.sys.Stdio.eprintln("sandbox: $line: $what") }
         std.time.sleep(std.time.millis(500))
         exit_now(1)
@@ -101,12 +107,16 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
     let fd = open_fd(line, O_RDWR)?
     defer close_fd(fd)
     let f = Frames { fd }
+    // Callers take the first free line, so the later ones are mostly idle and need not look as often.
+    let first = last_part(line).ends_with("p1") || last_part(line).ends_with("p2") || last_part(line).ends_with("p3")
+    let quiet = std.time.Timer.start()
     while true {
         if wait_fd([fd], [1], -1)[0] & 1 == 0 || !f.fill() {
             // Nobody is there. What the last caller left half sent means nothing any more.
             f.buf = []
             f.at = 0
-            std.time.sleep(std.time.millis(50))
+            // Seldom when nobody came for a while, to spare the battery.
+            std.time.sleep(std.time.millis(if !first { 500 } else if quiet.elapsed_ms() < 30_000 { 50 } else { 150 }))
             continue
         }
         while f.next() is .Some((letter, body)) {
@@ -117,12 +127,16 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
             if letter != 'R' { continue }
             let r = std.json.decode<Request>(std.text.from_utf8_lossy(body)) catch { _ => { let _ = send_frame(fd, 'F', b"the request is damaged"); continue } }
             // The request can arrive before the news that its caller has.
-            for _ in 0..200 {
-                if wait_fd([fd], [1], 0)[0] & 16 == 0 { break }
+            let heard = false
+            for _ in 0..100 {
+                if wait_fd([fd], [1], 0)[0] & 16 == 0 { heard = true; break }
                 std.time.sleep(std.time.millis(10))
             }
+            // The news got lost, as it can while the system starts. An answer would wait for ever, so the caller has to try again.
+            if !heard { continue }
             let _ = send_frame(fd, 'H', std.bytes.of_str(r.nonce))
             run_request(mut f, r) catch { Trouble { what } => { let _ = send_frame(fd, 'F', std.bytes.of_str(what)) } }
+            quiet = std.time.Timer.start()
         }
     }
 }
@@ -157,6 +171,7 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
     if pid == 0 {
         try {
             new_session()
+            ignore_signals([13], false)
             for i in 0..3 { move_fd(theirs[i], i.to_i32())? }
             if r.tty { take_terminal(0)? }
             set_umask(18)
@@ -204,6 +219,7 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
             match letter {
                 'I' => if input >= 0 { let _ = write_fd(input, body) },
                 'E' => if r.tty { } else { close_fd(input); input = -1 },
+                'S' => { let _ = try signal_to(-pid, (std.num.parse_u64(std.text.from_utf8_lossy(body)) ?? 15).to_i32()) }
                 'W' => {
                     let w = std.text.from_utf8_lossy(body).split(" ")
                     if w.len() == 2 && r.tty { set_terminal_size(input, (std.num.parse_u64(w[0]) ?? 24).to_u32(), (std.num.parse_u64(w[1]) ?? 80).to_u32()) }
@@ -216,6 +232,11 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
         if has & 17 == 16 && code is .None {
             // The person is gone, and with them the command, as when a terminal is closed.
             let _ = signal_to(-pid, 1)?
+            if r.patient {
+                let _ = try signal_to(printer, SIGKILL)
+                let _ = try wait_for(printer)
+                break
+            }
             std.time.sleep(std.time.millis(100))
             let _ = try signal_to(-pid, SIGKILL)
             let _ = try signal_to(printer, SIGKILL)

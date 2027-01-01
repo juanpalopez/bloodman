@@ -16,6 +16,8 @@ group: Know it
 
 **A sandbox** has its own kernel. To reach your machine, a program would have to break out of QEMU, and then out of the container around it, where it has no network, no capabilities and only the user ID of whoever owns the shared directory. That is root if root owns it. If nothing is shared, it is a user that owns nothing.
 
+**On a Mac** the container around QEMU is replaced by rules of macOS's `sandbox-exec`. QEMU runs as you, and can read its own files, the image and the workspace. It can also connect to ports on the Mac itself, which a container would not let it do. Containers share the kernel of one virtual machine, and that machine can read and change the directories it is given, by default all of `/Users`. [On a Mac](mac.md#your-files) shows how to give it less.
+
 ## What a sandbox doesn't protect
 
 - **The shared directory.** [Your Git data is protected](sandboxes.md#your-git-data-is-protected), but the program can change everything else in it, including scripts you may run later. Look at the changes first, or share it with `:ro`.
@@ -30,7 +32,7 @@ group: Know it
 | --- | --- |
 | Commands | `build`, `push`, `load`, `login`, `cp`, compose, restart policies |
 | Network | UDP ports, IPv6, lookup of containers by name, published ports for sandboxes |
-| Platforms | ARM is untested. There is no version for macOS or Windows. |
+| Platforms | There is no version for Windows or for Macs with Intel processors. ARM was only tested in the virtual machines on a Mac. |
 | Rights | Running without root |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |
 | Runtime | SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
