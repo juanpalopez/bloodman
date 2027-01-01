@@ -1,36 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 474" width="640" height="474" role="img" aria-label="Start without a network: Bloodman 9 ms, Docker 141 ms, Podman 216 ms. Start with the usual network: Bloodman 70 ms, Docker 218 ms, Podman 456 ms. Run a command in a running container: Bloodman 3 ms, Docker 69 ms, Podman 127 ms" font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
-<rect width="640" height="474" rx="14" fill="#18171c"/>
-<text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Start a container, without a network</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 538" width="640" height="538" role="img" aria-label="Start a container: Bloodman 73 ms, Docker 293 ms, Podman 523 ms. Start one without a network: Bloodman 14 ms, Docker 177 ms, Podman 243 ms, containerd 102 ms. Run a command in a running container: Bloodman 4.5 ms, Docker 79 ms, Podman 145 ms, containerd 39 ms." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<rect width="640" height="538" rx="14" fill="#18171c"/>
+<text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Start a container</text>
 <path d="M139.5 54v96" stroke="#36353a"/>
 <text x="128" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
-<path fill="#d71c2a" d="M140 60h3.7a3.7 3.7 0 0 1 3.7 3.7v10.6a3.7 3.7 0 0 1 -3.7 3.7h-3.7z"/>
-<text x="157.4" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">9 ms</text>
+<path fill="#d71c2a" d="M140 60h41.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-41.5z"/>
+<path d="M176.8 69H209.2M176.8 65v8M209.2 65v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="219.2" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">73 ms</text>
 <text x="128" y="107" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
-<path fill="#77767d" d="M140 92h112.3a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-112.3z"/>
-<text x="266.3" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">141 ms</text>
+<path fill="#77767d" d="M140 92h178.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-178.1z"/>
+<path d="M302.6 101H346.4M302.6 97v8M346.4 97v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="356.4" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">293 ms</text>
 <text x="128" y="139" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Podman</text>
-<path fill="#77767d" d="M140 124h174.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-174.1z"/>
-<text x="328.1" y="139" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">216 ms</text>
-<text x="24" y="190" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Start a container, with the usual network</text>
-<path d="M139.5 204v96" stroke="#36353a"/>
+<path fill="#77767d" d="M140 124h321.3a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-321.3z"/>
+<path d="M414.3 133H516.0M414.3 129v8M516.0 129v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="526.0" y="139" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">523 ms</text>
+<text x="24" y="190" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Start one without a network</text>
+<path d="M139.5 204v128" stroke="#36353a"/>
 <text x="128" y="225" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
-<path fill="#d71c2a" d="M140 210h53.7a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-53.7z"/>
-<text x="207.7" y="225" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">70 ms</text>
+<path fill="#d71c2a" d="M140 210h4.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-4.4z"/>
+<path d="M147.1 219H158.6M147.1 215v8M158.6 215v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="168.6" y="225" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">14 ms</text>
 <text x="128" y="257" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
-<path fill="#77767d" d="M140 242h175.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-175.8z"/>
-<text x="329.8" y="257" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">218 ms</text>
+<path fill="#77767d" d="M140 242h105.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-105.8z"/>
+<path d="M241.0 251H267.4M241.0 247v8M267.4 247v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="277.4" y="257" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">177 ms</text>
 <text x="128" y="289" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Podman</text>
-<path fill="#77767d" d="M140 274h372.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-372.0z"/>
-<text x="526.0" y="289" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">456 ms</text>
-<text x="24" y="340" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Run a command in a running container</text>
-<path d="M139.5 354v96" stroke="#36353a"/>
-<text x="128" y="375" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
-<path fill="#d71c2a" d="M140 360h1.5a1.5 1.5 0 0 1 1.5 1.5v15.0a1.5 1.5 0 0 1 -1.5 1.5h-1.5z"/>
-<text x="153.0" y="375" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">3 ms</text>
-<text x="128" y="407" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
-<path fill="#77767d" d="M140 392h52.9a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-52.9z"/>
-<text x="206.9" y="407" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">69 ms</text>
-<text x="128" y="439" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Podman</text>
-<path fill="#77767d" d="M140 424h100.7a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-100.7z"/>
-<text x="254.7" y="439" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">127 ms</text>
+<path fill="#77767d" d="M140 274h146.9a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-146.9z"/>
+<path d="M283.8 283H306.2M283.8 279v8M306.2 279v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="316.2" y="289" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">243 ms</text>
+<text x="128" y="321" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">containerd</text>
+<path fill="#77767d" d="M140 306h59.6a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-59.6z"/>
+<path d="M195.6 315H219.6M195.6 311v8M219.6 311v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="229.6" y="321" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">102 ms</text>
+<text x="24" y="372" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Run a command in a running container</text>
+<path d="M139.5 386v128" stroke="#36353a"/>
+<text x="128" y="407" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
+<path fill="#d71c2a" d="M140 392h1.5a1.5 1.5 0 0 1 1.5 1.5v15.0a1.5 1.5 0 0 1 -1.5 1.5h-1.5z"/>
+<text x="153.0" y="407" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">4.5 ms</text>
+<text x="128" y="439" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
+<path fill="#77767d" d="M140 424h45.3a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-45.3z"/>
+<path d="M184.2 433H199.3M184.2 429v8M199.3 429v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="209.3" y="439" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">79 ms</text>
+<text x="128" y="471" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Podman</text>
+<path fill="#77767d" d="M140 456h85.9a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-85.9z"/>
+<path d="M216.4 465H241.8M216.4 461v8M241.8 461v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="251.8" y="471" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">145 ms</text>
+<text x="128" y="503" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">containerd</text>
+<path fill="#77767d" d="M140 488h20.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-20.4z"/>
+<path d="M157.3 497H188.2M157.3 493v8M188.2 493v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="198.2" y="503" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">39 ms</text>
 </svg>

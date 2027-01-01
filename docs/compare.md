@@ -40,11 +40,11 @@ We can't say how fast Bloodman's sandboxes are. They have only run on an emulate
 
 ### Starting
 
-![Start without a network: Bloodman 9 ms, Docker 141 ms, Podman 216 ms. Start with the usual network: Bloodman 70 ms, Docker 218 ms, Podman 456 ms. Run a command in a running container: Bloodman 3 ms, Docker 69 ms, Podman 127 ms.](images/compare-start.svg)
+![Start a container: Bloodman 73 ms, Docker 293 ms, Podman 523 ms. Start one without a network: Bloodman 14 ms, Docker 177 ms, Podman 243 ms, containerd 102 ms. Run a command in a running container: Bloodman 4.5 ms, Docker 79 ms, Podman 145 ms, containerd 39 ms.](images/compare-start.svg)
 
-![Start 20 containers at once: Bloodman 0.32 s, Docker 2.1 s, Podman 2.0 s.](images/compare-many.svg)
+![Start 20 containers at once: Bloodman 0.4 s, Docker 2.2 s, Podman 2.1 s.](images/compare-many.svg)
 
-Less is better. Part of the gap is work that Bloodman doesn't do: Docker and Podman also handle events, health checks, plugins and names between containers.
+Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Part of the gap is work that Bloodman doesn't do: Docker and Podman also handle events, health checks, plugins and names between containers. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
 
 ### In the place of runc
 
@@ -52,29 +52,30 @@ Docker, Podman and containerd leave the last step of a start to a smaller progra
 
 ![Checks that gave the same answer as runc: 45 of 45 under Docker, 41 of 41 under Podman, 36 of 36 under containerd.](images/compare-same.svg)
 
-Docker and Podman also start containers faster with it:
+All three also start containers faster with it, here without a network:
 
-![docker run: 99 ms with Bloodman, 141 ms with runc. podman run: 86 ms with Bloodman, 216 ms with runc.](images/compare-under.svg)
+![docker run: with Bloodman 129 ms, with runc 177 ms. podman run: with Bloodman 105 ms, with runc 243 ms. ctr run (containerd): with Bloodman 87 ms, with runc 102 ms.](images/compare-under.svg)
 
 [Use it under Docker](docker.md) shows how to set that up.
 
 ### Where Bloodman is behind
 
-![Data through a published port: Bloodman 1.9 GB/s, Docker 2.4 GB/s, Podman 2.1 GB/s. Memory for 10 idle containers: Bloodman 21 MB, Docker 212 MB, Podman 4 MB.](images/compare-behind.svg)
+![Data through a published port: Bloodman 1.6 GB/s, Docker 2.6 GB/s, Podman 1.9 GB/s. Memory of the engine for 10 idle containers: Bloodman 21 MB, Docker 213 MB, Podman 4 MB, containerd 101 MB.](images/compare-behind.svg)
 
-Published ports are slower than with both others, and each container takes more memory than with Podman. Of 65 everyday commands, 64 gave the same answer as Docker's. The missing one is `cp`, and [more is missing](security.md#what-is-missing) that we didn't count.
+Published ports are slower than with both others, and each idle container takes more memory than with Podman. Of 65 everyday commands, 64 gave the same answer as Docker's. The missing one is `cp`, and [more is missing](security.md#what-is-missing) that we didn't count.
 
 ## How we tested
 
-On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 CPUs, 15 GB and cgroup v1. Other machines give other numbers.
+On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon, 2.1 GHz), 15 GB and cgroup v1. Other machines give other numbers.
 
 - **Versions:** Docker 29.10.2, Podman 4.9.3, containerd 2.4.3, runc 1.5.3, gVisor release-20261231.0, sandbox-runtime 0.0.84, Bloodman 0.1.0.
-- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions.
-- **Times are medians:** of 30 runs for one container or command, and of 5 for 20 containers and for ports. A start is `run --rm alpine true`. The graph for Docker and Podman with Bloodman is without a network.
-- **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 149 MB, and Bloodman and Podman take none.
+- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions. With crun, Podman may be quicker than shown.
+- **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
+- **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: Docker took 4.0 times as long as Bloodman for a start in the first pass, and 3.8 times in the second.
+- **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 162 MB, containerd 44 MB, and Bloodman and Podman none.
 - **In sandboxes,** Bloodman had one shared directory, one allowed host and `--key`.
 
-To measure on your own machine, with all the tools installed:
+The numbers are in [benchmarks.json](images/benchmarks.json). To measure on your own machine, with all the tools installed:
 
 ```bash
 sudo bash e2e/bench.sh out/bloodman

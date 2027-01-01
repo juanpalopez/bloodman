@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Draws the charts of docs/compare.md. usage: python3 docs/images/charts.py
 
-The numbers are from e2e/bench.sh and the scripts beside it. After a new run, change them here and in
-the tables of compare.md.
+The times are in benchmarks.json, from e2e/bench.sh. The thin line on a bar goes from the lowest to the
+highest run. It prints the texts that describe the charts, for compare.md.
 """
 
+import json
 from html import escape
 from pathlib import Path
 
@@ -12,15 +13,31 @@ HERE = Path(__file__).resolve().parent
 RED, GREY, TEXT, MUTED, LINE, PANEL, PAGE = "#d71c2a", "#77767d", "#f8f8f8", "#a1a1a3", "#36353a", "#18171c", "#100f14"
 WIDTH, LEFT, RIGHT = 640, 24, 616
 
-# A row: name, median, lowest, highest, and how to write the median.
-START_ALONE = [("Bloodman", 9, None, None, "9 ms"), ("Docker", 141, None, None, "141 ms"), ("Podman", 216, None, None, "216 ms")]
-START_NET = [("Bloodman", 70, None, None, "70 ms"), ("Docker", 218, None, None, "218 ms"), ("Podman", 456, None, None, "456 ms")]
-EXEC = [("Bloodman", 3, None, None, "3 ms"), ("Docker", 69, None, None, "69 ms"), ("Podman", 127, None, None, "127 ms")]
-MANY = [("Bloodman", 320, None, None, "0.32 s"), ("Docker", 2100, None, None, "2.1 s"), ("Podman", 2000, None, None, "2.0 s")]
-UNDER_DOCKER = [("with Bloodman", 99, None, None, "99 ms"), ("with runc", 141, None, None, "141 ms")]
-UNDER_PODMAN = [("with Bloodman", 86, None, None, "86 ms"), ("with runc", 216, None, None, "216 ms")]
-PORT = [("Bloodman", 1.9, None, None, "1.9 GB/s"), ("Docker", 2.4, None, None, "2.4 GB/s"), ("Podman", 2.1, None, None, "2.1 GB/s")]
-MEMORY = [("Bloodman", 21, None, None, "21 MB"), ("Docker", 212, None, None, "212 MB"), ("Podman", 4, None, None, "4 MB")]
+NAMES = {"bloodman": "Bloodman", "docker": "Docker", "podman": "Podman", "containerd": "containerd"}
+
+
+def rows(test, names=None):
+    """A row: name, median, lowest, highest, and how to write the median."""
+    found = {d["program"]: d for d in json.loads((HERE / "benchmarks.json").read_text()) if d["test"].startswith(test)}
+    out = []
+    for program, name in (names or {n: NAMES[n] for n in ("bloodman", "docker", "podman")}).items():
+        d = found[program]
+        m = d["median"]
+        shown = f"{m / 1000:.1f} s" if "20 containers" in test else f"{m:.1f} {d['unit']}" if m < 10 and m % 1 else f"{m:.0f} {d['unit']}"
+        out.append((name, m, d["low"], d["high"], shown))
+    return out
+
+
+START_NET = rows("`run --rm alpine true`, usual")
+START_ALONE = rows("`run --rm alpine true`, no", NAMES)
+EXEC = rows("`exec", NAMES)
+MANY = rows("20 containers")
+PORT = rows("4 GB")
+MEMORY = rows("Engine memory, 10", NAMES)
+UNDER = [(f"{command}", rows("`run --rm alpine true`, no", {with_it: "with Bloodman", without: "with runc"})) for command, with_it, without in (
+    ("docker run", "docker with bloodman as runtime", "docker"),
+    ("podman run", "podman with bloodman as runtime", "podman"),
+    ("ctr run (containerd)", "containerd with bloodman", "containerd"))]
 
 PROBE = [  # what is tried, and whether it was blocked in: Bloodman, gVisor, sandbox-runtime, plain Docker
     ("Use your machine's kernel", 1, 1, 0, 0),
@@ -67,8 +84,8 @@ def bars(name, groups, label, names=116):
             body.append(text(x0 - 12, y + 19, who, 19, TEXT if first else MUTED, 600 if first else 400, "end"))
             body.append(bar(x0, y + 4, w, 18, RED if first else GREY))
             end = x0 + w
-            if low is not None:
-                a, b = x0 + low / scale * room, x0 + high / scale * room
+            a, b = x0 + low / scale * room, x0 + high / scale * room
+            if b - a > 4:
                 body.append(f'<path d="M{a:.1f} {y + 13}H{b:.1f}M{a:.1f} {y + 9}v8M{b:.1f} {y + 9}v8" stroke="{TEXT}" stroke-width="1.5" fill="none"/>')
                 end = max(end, b)
             body.append(text(f"{end + 10:.1f}", y + 19, shown, 19, TEXT, 600 if first else 400))
@@ -114,23 +131,28 @@ def same():
     save("compare-same.svg", 164, "Checks that gave the same answer as runc: " + ", ".join(f"{a} of {b} under {u}" for u, a, b in SAME), body)
 
 
-def label(what, rows):
-    return f"{what}: " + ", ".join(f"{r[0]} {r[4]}" for r in rows)
-
-
 probe()
 same()
-bars("compare-start.svg", [
-    ("Start a container, without a network", "", START_ALONE, 456),
-    ("Start a container, with the usual network", "", START_NET, 456),
-    ("Run a command in a running container", "", EXEC, 456),
-], ". ".join([label("Start without a network", START_ALONE), label("Start with the usual network", START_NET), label("Run a command in a running container", EXEC)]))
-bars("compare-many.svg", [("Start 20 containers at once", "", MANY, 2100)], label("20 containers at once", MANY))
-bars("compare-under.svg", [
-    ("docker run", "", UNDER_DOCKER, 216),
-    ("podman run", "", UNDER_PODMAN, 216),
-], label("docker run", UNDER_DOCKER) + ". " + label("podman run", UNDER_PODMAN), names=160)
-bars("compare-behind.svg", [
-    ("Data through a published port", "More is better", PORT, 2.4),
-    ("Memory for 10 idle containers", "Less is better", MEMORY, 212),
-], label("Data through a published port", PORT) + ". " + label("Memory for 10 idle containers", MEMORY))
+def most(*groups):
+    return max(r[3] for g in groups for r in g)
+
+
+def chart(name, groups, names=116):
+    """Draws groups of (title, note, rows, scale) and prints what compare.md says for those who can't see it."""
+    label = ". ".join(title + ": " + ", ".join(f"{r[0]} {r[4]}" for r in found) for title, _, found, _ in groups) + "."
+    bars(name, groups, label, names)
+    print(f"![{label}](images/{name})\n")
+
+
+times = most(START_NET, START_ALONE, EXEC)
+chart("compare-start.svg", [
+    ("Start a container", "", START_NET, times),
+    ("Start one without a network", "", START_ALONE, times),
+    ("Run a command in a running container", "", EXEC, times),
+])
+chart("compare-many.svg", [("Start 20 containers at once", "", MANY, most(MANY))])
+chart("compare-under.svg", [(title, "", found, most(*(u for _, u in UNDER))) for title, found in UNDER], names=160)
+chart("compare-behind.svg", [
+    ("Data through a published port", "More is better", PORT, most(PORT)),
+    ("Memory of the engine for 10 idle containers", "Less is better", MEMORY, most(MEMORY)),
+])
