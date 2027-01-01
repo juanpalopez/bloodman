@@ -42,55 +42,67 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.025em;font-w
 .say p{margin-top:10px;max-width:60ch;color:var(--muted);font-size:18px}
 h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 
-/* First choice: two large buttons. */
-.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
-.kinds button{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:center;gap:20px;padding:18px 24px 18px 18px;background:var(--panel);border:2px solid var(--line);border-radius:14px}
-.kinds svg{display:block;width:100%;height:auto}
-.kinds b{display:block;font-size:22px;letter-spacing:-.01em;line-height:1.3}
-.kinds span span{display:block;margin-top:4px}
-.kinds .for{color:var(--muted)}
+/* The choice: two large buttons, each with a drawing of what shares what. */
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.kinds button{display:flex;flex-direction:column;padding:20px 24px 22px;background:var(--panel);border:2px solid var(--line);border-radius:14px}
 .kinds button:hover{border-color:var(--edge)}
 .kinds [aria-pressed=true]{border-color:var(--surface)}
+.kinds svg:first-child{display:block;width:100%;height:auto;margin-bottom:18px}
+.kinds svg text{font:500 14px Inter,system-ui,sans-serif;fill:var(--surface);text-anchor:middle}
+.kinds svg .left{text-anchor:start}.kinds svg .dim{fill:#c4c4c8}
+.kinds b{font-size:24px;letter-spacing:-.01em;line-height:1.25}
+.kinds .line{font-size:17px}
+.kinds ul{display:grid;gap:2px;margin:12px 0;color:#c4c4c8}
+.kinds li{padding-left:18px;position:relative}
+.kinds li::before{content:"";position:absolute;left:2px;top:.68em;width:6px;height:6px;border-radius:1px;background:var(--edge)}
+.kinds .for{margin-top:auto;font-weight:600}
+.kinds .watch{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;margin-top:16px;border-radius:10px;background:var(--surface);color:var(--obsidian);font-weight:600}
+.kinds .watch svg{width:12px;height:13px;margin:0;fill:currentColor}
+.kinds button:hover .watch{background:#fff}
+.kinds [aria-pressed=true] .watch{background:var(--slate);color:var(--surface)}
 
-/* Second and third choice. */
-#rest{padding-top:28px;scroll-margin-top:0}
-.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.opts button{min-height:44px;padding:8px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-weight:500}
-.opts button:hover{border-color:var(--edge)}
-.opts [aria-pressed=true]{background:var(--surface);border-color:var(--surface);color:var(--obsidian)}
-
-.setup{margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}
-.setup p{font-size:18px}
-.setup pre{margin-top:12px;padding:12px 16px;background:var(--panel);border-radius:10px;font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
-mark{background:#4a2026;color:#ffd5da;border-radius:4px;box-shadow:0 0 0 3px #4a2026}
-
-.play{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px;margin-top:24px;align-items:start}
-.rules h3{display:flex;align-items:center;gap:10px;font-size:18px;line-height:1.3;font-weight:600}
-.yes h3{color:var(--yes)}.no h3{color:var(--no)}
-.rules section+section{margin-top:22px}
-.rules ul{display:grid;gap:8px;margin-top:10px}
-.rules button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;line-height:1.45}
-.rules button:hover{border-color:var(--edge)}
-.rules [aria-pressed=true]{background:var(--slate);border-color:var(--surface)}
-.rules b{font-weight:600}
-.rules .why{grid-column:2;color:#c4c4c8;font-size:15px}
-.rules .show{grid-column:3;grid-row:1/3;align-self:center;display:flex;align-items:center;justify-content:center;gap:8px;min-width:108px;min-height:40px;padding:0 14px;background:var(--line);border:1px solid var(--edge);border-radius:8px;font-size:15px;font-weight:600}
-.rules .show svg{width:11px;height:12px;fill:currentColor}
-.rules button:hover .show,.rules [aria-pressed=true] .show{background:var(--crimson);border-color:var(--crimson)}
-.hint{margin-bottom:14px;color:var(--muted)}
-.sign{width:22px;height:22px;flex:none}
-.yes .sign,.end.yes{color:var(--yes)}.no .sign,.end.no{color:var(--no)}
-
-.term{position:sticky;top:16px;background:#08070a;border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.term>p{padding:10px 18px;background:var(--slate);font-size:14px;font-weight:500}
-#screen{min-height:250px;max-height:60vh;overflow-y:auto;padding:16px 18px;font-size:14px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+/* The run: what is typed on the left, and what came of it on the right. */
+#run{margin-top:24px;scroll-margin-top:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:12px 16px;background:var(--slate)}
+#examples{display:flex;flex-wrap:wrap;gap:6px;margin-right:auto}
+.top button{min-height:44px;padding:8px 16px;background:transparent;border:1px solid transparent;border-radius:10px;font-weight:500}
+.top button:hover{border-color:var(--edge)}
+#examples [aria-pressed=true]{background:var(--surface);color:var(--obsidian)}
+.top #play{display:flex;align-items:center;justify-content:center;gap:10px;min-width:136px;background:var(--crimson);color:#fff;font-weight:600}
+.top #play:hover{background:#be1724}
+#play.pause{background:transparent;border-color:var(--edge)}#play.pause:hover{background:var(--line)}
+#play svg{width:12px;height:13px;fill:currentColor}
+.body{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
+.term{display:flex;flex-direction:column;background:#08070a}
+#where{padding:9px 20px;font-size:14px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line)}
+#where.inside{background:var(--line);color:#fff}
+#where.inside::before{content:"";display:inline-block;width:9px;height:9px;margin-right:9px;border-radius:2px;background:var(--crimson)}
+#screen{flex:1 0 440px;height:440px;overflow-y:auto;padding:16px 20px;font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+#screen .step+.step{margin-top:14px}
+#screen .n{font:500 15px/1.5 Inter,system-ui,sans-serif;color:var(--muted)}
 #screen .c{font-weight:600}
 .p,.y{color:var(--muted)}.b{font-weight:700}.g{color:var(--yes)}.r{color:var(--no)}.a{color:#a9c4f5}
-.end{display:flex;align-items:center;gap:10px;min-height:52px;margin:0;padding:12px 18px;border-top:1px solid var(--line);font-weight:600}
-.end:empty{display:none}
-.rules li .term{position:static;margin-top:8px}
-.rules li #screen{min-height:0;font-size:13px}
+#screen .in .p{color:#ff6b76}
+#say{display:flex;align-items:center;min-height:76px;padding:12px 20px;border-top:1px solid var(--line);font-size:16px;line-height:1.45}
+#say b{font-weight:600}
+#say.done{font-size:20px;font-weight:600;line-height:1.35;letter-spacing:-.01em}
+.side{display:flex;flex-direction:column;padding:18px 20px 20px;border-left:1px solid var(--line)}
+.side p{color:#c4c4c8;font-size:15px}
+#marks{margin-top:12px}
+#marks .head{padding:10px 0 6px;font-size:14px;font-weight:600;border-bottom:1px solid var(--line)}
+#marks .why{grid-column:2/4;color:#c4c4c8;font-size:15px;line-height:1.45}
+#marks button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:4px 12px;width:100%;min-height:44px;padding:7px 4px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--muted)}
+#marks button:hover .w{text-decoration:underline;text-underline-offset:.2em}
+#marks .w{line-height:1.35}
+#marks .tag{font-size:14px;font-weight:600}
+#marks .set{color:var(--surface)}
+#marks .now{background:var(--slate);box-shadow:-20px 0 0 var(--slate),20px 0 0 var(--slate)}
+.sign{display:block;width:22px;height:22px}
+.ok .sign,.ok .tag,.kept .sign,.kept .tag{color:var(--yes)}.stop .sign,.stop .tag{color:#c4c4c8}
+.leak .tag{padding:3px 8px;border-radius:6px;background:var(--crimson);color:#fff}
+#next{margin-top:auto;padding-top:18px}
+#next button{width:100%;min-height:48px;padding:10px 16px;background:var(--surface);color:var(--obsidian);border:0;border-radius:10px;font-weight:600;text-align:center}
+#next button:hover{background:#fff}
 
 .own{margin-top:48px;padding-top:28px;border-top:1px solid var(--line)}
 .own>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
@@ -109,10 +121,20 @@ footer p{max-width:80ch}
   header .wide{display:none}
 }
 @media(max-width:860px){
-  .kinds,.pick,.play,.own>div{grid-template-columns:minmax(0,1fr)}
-  .kinds{gap:10px}
-  .kinds button{grid-template-columns:92px minmax(0,1fr);gap:14px;padding:14px}
-  .pick{gap:20px}
+  .kinds,.body,.own>div{grid-template-columns:minmax(0,1fr)}
+  .kinds button{padding:16px}
+  .kinds ul{display:none}
+  .kinds .for{margin-top:8px}
+  .body{display:flex;flex-direction:column}.side{display:contents}
+  #about{padding:12px 16px;border-bottom:1px solid var(--line)}
+  #next{order:1;padding:12px 16px 0}#next:empty{display:none}#marks{order:2;margin:0;padding:4px 16px 12px}
+  #screen{flex:none;height:210px;padding-inline:16px;font-size:13px}
+  #about{order:-1}
+  #where,#say{padding-inline:16px}
+  #say{min-height:92px}
+  .top{padding:10px 12px;flex-wrap:nowrap}
+  #examples{flex-wrap:nowrap;overflow-x:auto}#examples button{flex:none;padding-inline:12px;font-size:15px}
+  .top #play{min-width:44px;width:44px;flex:none;padding:0;font-size:0;gap:0}
 }
 </style>
 </head>
@@ -124,28 +146,24 @@ footer p{max-width:80ch}
 <main class="wrap">
   <div class="say">
     <h1>See what’s allowed, and what isn’t</h1>
-    <p>Bloodman runs programs apart from the rest of your machine, in two ways. Choose one to see what a program in it can and can’t do.</p>
+    <p>Bloodman runs programs in two ways. Choose one and watch what a program in it can reach.</p>
   </div>
   <div class="kinds" id="kinds" role="group" aria-label="Sandbox or regular container"></div>
-  <div id="rest" hidden>
-    <div class="pick">
-      <div role="group" aria-labelledby="h-example"><h2 id="h-example">What runs in it?</h2><div class="opts" id="examples"></div></div>
-      <div role="group" aria-labelledby="h-setup"><h2 id="h-setup">How do you start it?</h2><div class="opts" id="scenarios"></div></div>
+  <section id="run" aria-label="The demo" hidden>
+    <div class="top"><div id="examples" role="group" aria-label="Example"></div><button id="play"></button></div>
+    <div class="body">
+      <div class="term">
+        <div id="where"></div>
+        <pre id="screen" tabindex="0" aria-label="Terminal"></pre>
+        <div id="say" role="status"></div>
+      </div>
+      <div class="side"><p id="about"></p><ul id="marks"></ul><div id="next"></div></div>
     </div>
-    <div class="setup" id="setup"></div>
-    <div class="play">
-      <div class="rules" id="rules"></div>
-      <section class="term" id="term" aria-label="Terminal">
-        <p>Your terminal, in ~/my-app</p>
-        <pre id="screen" tabindex="0" aria-label="Terminal output"></pre>
-        <div class="end" id="end" role="status"></div>
-      </section>
-    </div>
-  </div>
-  <section class="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
+  </section>
+  <section class="own" id="own" tabindex="-1"><h2>Try it on your own machine</h2><div id="install"></div></section>
 </main>
 <footer><div class="wrap">
-  <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. In the bug report example, we typed the agent’s commands ourselves, and bad-package is a harmless package that we wrote. collect.example.com isn’t a real site. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
+  <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. No AI was working: we typed the agent’s commands ourselves. bad-package is harmless, and collect.example.com is a test server. We wrote both. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
   <nav aria-label="More"><a href="../docs.html">Docs</a><a href="../guide/commands.html">Commands</a><a href="../guide/security.html">Security and limits</a><a href="https://github.com/juanpalopez/bloodman">Source</a><a href="https://github.com/juanpalopez/bloodman/issues">Report a problem</a></nav>
   <p>Apache 2.0 licensed. Not part of the Blood project.</p>
 </div></footer>
@@ -154,18 +172,32 @@ footer p{max-width:80ch}
 <script src="recording.js"></script>
 <script>
 {
-const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)'), small = matchMedia('(max-width: 860px)');
+const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)');
 const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
-const sign = can => `<svg class="sign" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${can ? 'M4 12l5 5L18 6' : 'M5 5l12 12M17 5L5 17'}"/></svg>`;
-const play = '<svg viewBox="0 0 11 12" aria-hidden="true"><path d="M0 0l11 6L0 12z"/></svg>';
-const flagged = (cmd, flag) => flag && cmd.includes(flag) ? esc(cmd).replace(esc(flag), f => `<mark>${f}</mark>`) : esc(cmd);
+const icon = d => `<svg class="sign" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const signs = {
+  wait: icon('<circle cx="11" cy="11" r="4" stroke-width="2"/>'), ok: icon('<path d="M4 12l5 5L18 6"/>'), stop: icon('<path d="M5 5l12 12M17 5L5 17"/>'),
+  kept: icon('<path d="M11 1.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z" stroke-width="2"/><path d="M7.5 11l2.5 2.5 4.5-5" stroke-width="2"/>'),
+  leak: `<svg class="sign" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 1l10.5 19H.5z" fill="#d71c2a"/><path d="M11 8v5m0 3v.1" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+};
+const pictures = {play: '<svg viewBox="0 0 12 13" aria-hidden="true"><path d="M1 0l11 6.5L1 13z"/></svg>', pause: '<svg viewBox="0 0 12 13" aria-hidden="true"><path d="M1 0h4v13H1zM7 0h4v13H7z"/></svg>'};
 
-// Both stand on your machine. The sandbox has a machine of its own around it.
+// Your machine, with its Linux at the bottom. A container stands on that Linux, a sandbox has walls and a Linux of its own.
+const narrow = matchMedia('(max-width: 600px)');
 function drawing(own) {
-  const face = (pts, style) => `<path d="M${pts.map(p => p.join(' ')).join('L')}Z" ${style}/>`;
-  const cube = (b, w, h, left, right, top) => face([[90 - w, b - w / 2], [90, b], [90, b - h], [90 - w, b - w / 2 - h]], left) + face([[90 + w, b - w / 2], [90, b], [90, b - h], [90 + w, b - w / 2 - h]], right) + face([[90, b - h], [90 + w, b - h - w / 2], [90, b - h - w], [90 - w, b - h - w / 2]], top);
-  const glass = 'fill="#f8f8f8" fill-opacity=".05" stroke="#f8f8f8" stroke-width="2" stroke-linejoin="round"';
-  return `<svg viewBox="0 -14 180 146" aria-hidden="true">${cube(128, 84, 10, 'fill="#3d3c42"', 'fill="#323137"', 'fill="#4b4a51"')}${cube(93, 34, 34, 'fill="#d71c2a"', 'fill="#9e1627"', 'fill="#ee4350"')}${own ? cube(105, 58, 58, glass, glass, glass) : ''}</svg>`;
+  const n = narrow.matches, w = n ? 146 : 212, m = n ? 256 : 372, net = n ? 316 : 472, mid = 18 + w / 2, files = n ? 176 : 252, gate = n ? 270 : 388;
+  const box = (x, y, w, h, fill, more = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fill}" ${more}/>`;
+  const label = (x, y, t, c = '') => `<text x="${x}" y="${y}" class="${c}">${t}</text>`;
+  const line = own ? '#77767d' : '#f8f8f8', r = n ? 26 : 30;
+  return `<svg viewBox="0 0 ${n ? 360 : 520} 226" aria-hidden="true">${box(1, 1, m, 224, '#252429')}${label(18, 23, 'Your machine', 'left dim')}
+    ${box(12, 182, m - 22, 34, '#4b4a51')}${label((m + 2) / 2, 204, 'Your Linux')}
+    ${box(files, own ? 104 : 118, m - files - 11, 64, '#36353a')}${label((files + m - 11) / 2, own ? 132 : 146, 'Your files', 'dim')}${label((files + m - 11) / 2, own ? 150 : 164, 'and keys', 'dim')}
+    ${own ? box(18, 36, w, 136, '#100f14', 'stroke="#f8f8f8" stroke-width="4"') + label(mid, 57, 'Sandbox') + box(30, 66, w - 24, 50, '#d71c2a') + label(mid, 96, 'Program') + box(30, 122, w - 24, 38, '#4b4a51') + label(mid, 146, 'Its own Linux')
+      : `<path d="M18 182V104q0-6 6-6h${w - 12}q6 0 6 6V182" fill="none" stroke="#c4c4c8" stroke-width="2" stroke-dasharray="6 5"/>` + label(mid, 119, 'Container') + box(30, 132, w - 24, 50, '#d71c2a') + label(mid, 162, 'Program')}
+    <path d="${own ? `M${20 + w} 74H${gate}` : `M${mid} 98V74H${net - r}`}" stroke="#f8f8f8" stroke-width="2.5" fill="none"/>
+    ${own ? `<path d="M${gate} 50v48" stroke="#f8f8f8" stroke-width="6" stroke-linecap="round"/>${n ? '' : '<path d="M400 74h40" stroke="#77767d" stroke-width="2.5" stroke-dasharray="3 7" stroke-linecap="round"/>'}` : ''}
+    <circle cx="${net}" cy="74" r="${r}" fill="#18171c" stroke="${line}" stroke-width="2.5"/><path d="M${net - r} 74h${2 * r}M${net} ${74 - r}c-20 ${r * .6}-20 ${r * 1.4} 0 ${2 * r}c20-${r * .6} 20-${r * 1.4} 0-${2 * r}" fill="none" stroke="${line}" stroke-width="1.5"/>${label(net, 30, 'Internet')}
+    ${own ? n ? label(net - 2, 122, 'Closed', 'dim') : label(450, 128, 'Closed until', 'dim') + label(450, 146, 'you allow a site', 'dim') : label(net, 126, 'Open', 'dim')}</svg>`;
 }
 
 // A small terminal: colours, and the redrawing that npm's spinner does.
@@ -187,72 +219,109 @@ function terminal(into) {
   };
 }
 
-let kind, example, scenario, turn = 0;
-const key = () => `${kind.id}-${example.id}-${scenario.id}`;
-const fill = (into, list, current, html, pick) => {
-  into.innerHTML = list.map(x => `<button aria-pressed="${x === current}">${html(x)}</button>`).join('');
-  [...into.children].forEach((b, i) => b.onclick = () => { pick(list[i]); into.children[i].focus({preventScroll: true}); });
+const seen = new Set(), show = (x, now) => x.scrollIntoView({block: 'start', behavior: now || still.matches ? 'auto' : 'smooth'});
+let kind, example, all, turn = 0, playing = false, done = false, resume = null;
+const marks = () => [...$('marks').querySelectorAll('button')];
+const wait = (ms, mine) => new Promise((go, stop) => {
+  const check = () => mine !== turn ? stop(0) : playing ? go() : resume = check;
+  setTimeout(check, ms);
+});
+// How long it takes to read a text.
+const reading = text => Math.max(1300, 900 + 250 * text.split(' ').length);
+function button() {
+  $('play').className = playing ? 'pause' : '';
+  $('play').innerHTML = playing ? pictures.pause + 'Pause' : done ? pictures.play + 'Play again' : pictures.play + 'Play';
+}
+const say = (title, text = '') => { $('say').innerHTML = `<span>${title ? `<b>${title}</b> ` : ''}${text}</span>`; };
+function set(i, quiet) {
+  const m = all[i], b = marks()[i];
+  marks().forEach(x => x.classList.remove('now'));
+  b.className = `set ${quiet ? '' : 'now'} ${m.end}`;
+  b.removeAttribute('aria-label');
+  b.setAttribute('aria-expanded', false);
+  b.innerHTML = `${signs[m.end]}<span class="w">${m.what}</span><span class="tag">${m.tag}</span>`;
+  if (!quiet) say(`${m.what}: ${m.tag.toLowerCase()}.`, m.why);
+}
+// A row that isn't played yet starts there. One that is opens its reason.
+function press(i) {
+  const b = marks()[i];
+  if (!b.classList.contains('set')) { play(all[i].step); marks()[i].focus({preventScroll: true}); return; }
+  if (playing) { playing = false; button(); }
+  const open = b.getAttribute('aria-expanded') !== 'true';
+  b.setAttribute('aria-expanded', open);
+  if (open) b.insertAdjacentHTML('beforeend', `<span class="why">${all[i].why}</span>`); else b.querySelector('.why').remove();
+  const row = $('screen').children[all[i].step];
+  if (open && row) $('screen').scrollTop = row.offsetTop - $('screen').offsetTop - 12;
+}
+
+// Plays the run from a step on. The steps before it are there at once.
+async function play(from = 0) {
+  const mine = ++turn, name = `${kind.id}-${example.id}`;
+  // The terminal follows, unless the visitor has scrolled up to read.
+  let follow = true;
+  $('screen').onscroll = () => { const s = $('screen'); follow = s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
+  const down = () => { if (follow) $('screen').scrollTop = $('screen').scrollHeight; };
+  playing = true; done = false; resume = null; button();
+  $('screen').innerHTML = ''; $('next').innerHTML = ''; $('say').className = ''; say('', example.steps[0].note + '.');
+  all = example.steps.flatMap((s, n) => s.marks.map(m => ({...m, step: n})));
+  const split = all.findIndex(m => ['kept', 'leak'].includes(m.end)), head = t => `<li class="head">${t}</li>`;
+  $('marks').innerHTML = all.map((m, i) => (example.groups && (i === 0 || i === split) ? head(example.groups[i && 1]) : '') +
+    `<li><button aria-label="${m.what}: play from here">${signs.wait}<span class="w">${m.what}</span><span class="tag"></span></button></li>`).join('');
+  marks().forEach((b, i) => b.onclick = () => press(i));
+  try {
+    for (const [n, step] of example.steps.entries()) {
+      const fast = n < from, row = document.createElement('div'), inside = step.at === 'inside', runs = recording[name][n];
+      const pause = ms => fast ? 0 : wait(ms, mine);
+      $('where').className = inside ? 'inside' : '';
+      $('where').textContent = inside ? `Inside the ${kind.id}` : 'Your machine, in ~/my-app';
+      row.className = `step${inside ? ' in' : ''}`;
+      row.innerHTML = `<div class="n">${step.note}</div><div><span class="p">${inside ? '#' : '$'}</span> <span class="c"></span></div><div></div>`;
+      $('screen').append(row); down();
+      await pause(450);
+      const typed = row.querySelector('.c'), out = row.lastChild, write = terminal(out);
+      if (!fast && !still.matches) for (let k = 2; k < step.cmd.length; k += 2) { typed.textContent = step.cmd.slice(0, k); down(); await pause(18); }
+      typed.textContent = step.cmd; down();
+      await pause(250);
+      let was = 0;
+      for (const [t, text] of runs) { await pause(Math.min(400, (t - was) * 1000)); was = t; write(text); down(); }
+      out.innerHTML = out.innerHTML.replace(/(\n|<span class="[^"]*"><\/span>)+$/, ''); down();
+      if (step.say && !fast) { say('', step.say); await pause(reading(step.say)); }
+      for (const [i, m] of all.entries()) if (m.step === n) { await pause(200); set(i, fast); await pause(reading(`${m.what} ${m.why}`)); }
+    }
+  } catch (stopped) { if (stopped) throw stopped; return; }
+  playing = false; done = true; button();
+  marks().forEach(x => x.classList.remove('now'));
+  $('say').className = 'done'; say('', example.done);
+  seen.add(`${kind.id}-${example.id}`);
+  const other = kinds.find(k => k !== kind), same = other.examples.find(x => x.id === example.id) || other.examples[0], both = seen.has(`${other.id}-${same.id}`);
+  $('next').innerHTML = `<button>${both ? 'Install Bloodman' : `${same.id === example.id ? 'Watch the same in' : 'Now watch'} a ${other.name.toLowerCase()}`}</button>`;
+  $('next').firstChild.onclick = () => {
+    if (both) { $('own').focus({preventScroll: true}); return show($('own')); }
+    choose(other, same); show($('run')); $('play').focus({preventScroll: true});
+  };
+}
+$('play').onclick = e => {
+  if (e.detail > 1) return;
+  if (done) return play();
+  playing = !playing; button();
+  if (playing && resume) { const go = resume; resume = null; go(); }
 };
 
-// Shows the command of a rule and what it printed: as it happened, or at once.
-async function show(i, live) {
-  const mine = ++turn, rule = scenario.rules[i], runs = recording[`${key()}-${i}`];
-  const wait = ms => new Promise(r => setTimeout(r, live && !still.matches ? ms : 0));
-  const buttons = [...$('rules').querySelectorAll('button')];
-  buttons.forEach(b => { const on = +b.dataset.i === i; b.setAttribute('aria-pressed', on); b.querySelector('.show').innerHTML = on ? 'Trying…' : play + 'Try it'; });
-  $('term').hidden = false;
-  const button = buttons.find(b => +b.dataset.i === i);
-  if (small.matches) button.after($('term')); else document.querySelector('.play').append($('term'));
-  if ($('start')) $('start').innerHTML = flagged(scenario.start, rule.flag);
-  $('screen').innerHTML = ''; $('end').className = 'end'; $('end').textContent = '';
-  if (live && small.matches) button.scrollIntoView({block: 'start', behavior: still.matches ? 'auto' : 'smooth'});
-  for (const [n, cmd] of rule.cmd.entries()) {
-    const typed = document.createElement('div'), out = document.createElement('div');
-    typed.innerHTML = '<span class="p">$</span> <span class="c"></span>';
-    $('screen').append(typed, out);
-    if (live && !still.matches) for (let k = 3; k < cmd.length; k += 3) { typed.lastChild.textContent = cmd.slice(0, k); await wait(16); if (mine !== turn) return; }
-    typed.lastChild.innerHTML = flagged(cmd, rule.flag);
-    await wait(150);
-    const write = terminal(out); let was = 0;
-    for (const [t, text] of runs[n]) { await wait(Math.min(350, (t - was) * 1000)); if (mine !== turn) return; was = t; write(text); }
-    out.innerHTML = out.innerHTML.replace(/\n+$/, '');
-    await wait(200); if (mine !== turn) return;
-  }
-  button.querySelector('.show').innerHTML = play + 'Try again';
-  $('end').className = `end ${rule.can ? 'yes' : 'no'}`;
-  $('end').innerHTML = `${sign(rule.can)}<span>${rule.you ? 'You can' : rule.can ? 'It can' : 'It can’t'} ${rule.what[0].toLowerCase() + rule.what.slice(1)}</span>`;
-}
-
-function setScenario(s) {
-  scenario = s;
-  history.replaceState(null, '', `#${key()}`);
-  fill($('scenarios'), example.scenarios, s, x => x.name, setScenario);
-  $('setup').innerHTML = `<p>${s.line}</p>` + (s.start ? `<pre><span class="p">$</span> <span id="start">${esc(s.start)}</span></pre>` : '');
-  document.querySelector('.play').append($('term'));
-  const list = (title, can, you) => s.rules.some(r => r.can === can && !!r.you === you) ? `<section class="${can ? 'yes' : 'no'}"><h3>${title}</h3><ul>${s.rules.map((r, i) => r.can !== can || !!r.you !== you ? '' :
-    `<li><button data-i="${i}" aria-pressed="false">${sign(can)}<b>${r.what}</b><span class="why">${r.why}</span><span class="show">${play}Try it</span></button></li>`).join('')}</ul></section>` : '';
-  $('rules').innerHTML = '<p class="hint">Press “Try it” to see each one happen in the terminal.</p>' + list('It can', true, false) + list('It can’t', false, false) + list('When you come back, you can', true, true);
-  $('rules').querySelectorAll('button').forEach(b => b.onclick = () => show(+b.dataset.i, true));
-  // Nothing has been tried yet.
-  turn++;
-  $('term').hidden = small.matches;
-  $('screen').innerHTML = '<span class="p">$</span> <span class="y">Nothing tried yet</span>';
-  $('end').className = 'end'; $('end').textContent = '';
-}
-function setExample(e) {
-  example = e;
-  fill($('examples'), kind.examples, e, x => x.name, setExample);
-  setScenario(e.scenarios[0]);
-}
-function setKind(k, first) {
-  kind = k;
-  fill($('kinds'), kinds, k, x => `${drawing(x.id === 'sandbox')}<span><b>${x.name}</b><span>${x.line}</span><span class="for">${x.for}</span></span>`, x => {
-    const opens = $('rest').hidden;
-    setKind(x);
-    if (opens) $('rest').scrollIntoView({block: 'nearest', behavior: still.matches ? 'auto' : 'smooth'});
+function choose(k, e) {
+  kind = k; example = e;
+  $('kinds').innerHTML = kinds.map(x => `<button aria-pressed="${x === k}">${drawing(x.id === 'sandbox')}<b>${x.name}</b><span class="line">${x.line}</span><ul>${x.points.map(p => `<li>${p}</li>`).join('')}</ul><span class="for">${x.for}</span><span class="watch">${x === k ? 'Playing below' : pictures.play + x.watch}</span></button>`).join('');
+  [...$('kinds').children].forEach((b, i) => b.onclick = () => {
+    choose(kinds[i], kinds[i].examples.find(x => x.id === example?.id) || kinds[i].examples[0]);
+    $('kinds').children[i].focus({preventScroll: true});
+    show($('run'));
   });
-  $('rest').hidden = !k;
-  if (k) setExample(k.examples[0]);
+  $('run').hidden = !k;
+  if (!k) return;
+  history.replaceState(null, '', `#${k.id}-${e.id}`);
+  $('examples').innerHTML = k.examples.map(x => `<button aria-pressed="${x === e}">${x.name}</button>`).join('');
+  [...$('examples').children].forEach((b, i) => b.onclick = () => { choose(k, k.examples[i]); $('examples').children[i].focus({preventScroll: true}); });
+  $('about').textContent = e.about;
+  play();
 }
 
 const lines = [['On Linux', 'curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes'], ['On a Mac with Apple silicon', 'brew install juanpalopez/tap/bloodman']];
@@ -261,14 +330,18 @@ $('install').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
   try { await navigator.clipboard.writeText(lines[b.dataset.c][1]); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Selected'; }
 });
 $('version').textContent = version;
-small.onchange = () => { if (kind) { const on = $('rules').querySelector('[aria-pressed=true]'); if (on) show(+on.dataset.i); else $('term').hidden = small.matches; } };
 
-// A link such as /demo/#sandbox-bug-alone opens that scenario.
-const [k, e, s] = location.hash.slice(1).split('-'), at = kinds.find(x => x.id === k);
-setKind(at);
-const ex = at?.examples.find(x => x.id === e), sc = ex?.scenarios.find(x => x.id === s);
-if (ex) setExample(ex);
-if (sc) setScenario(sc);
+narrow.onchange = () => [...$('kinds').querySelectorAll('svg:first-child')].forEach((d, i) => d.parentNode.tagName === 'BUTTON' && (d.outerHTML = drawing(kinds[i].id === 'sandbox')));
+
+// A link such as /demo/#sandbox-bug starts that run.
+function open() {
+  const [k, e] = location.hash.slice(1).split('-'), to = kinds.find(x => x.id === k);
+  if (!to && kind) return;
+  choose(to, to && (to.examples.find(x => x.id === e) || to.examples[0]));
+  if (to) show($('run'), true);
+}
+addEventListener('hashchange', open);
+open();
 }
 </script>
 </body>
