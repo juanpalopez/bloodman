@@ -2,6 +2,10 @@
 /// writes the log, answers published ports, and cleans up at the end. There is no daemon.
 namespace bloodman
 
+/// How many connections to its ports, or to its proxy, one container has at most at the same time.
+/// Each is a process.
+pub const MOST_VISITORS: u64 = 1000
+
 /// Mounts the file system of a container: its image's layers, and on top what it changes.
 priv fn mount_files(e: Engine, c: Container) -> str needs { System } fails { Trouble } {
     let box = box_of(e, c.id)
@@ -148,10 +152,12 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     let typing = attached && w.tty && w.interactive
     let part = [0u8; 16384]
     let over: Option<i32> = .None
+    let visitors: Vec<i32> = []
     loop {
         // After the end there may still be output in the pipes, but nothing to wait for.
         let fds: Vec<i32> = [out, err, if typing { 0 } else { -1 }]
-        for (door, _) in doors { fds.push(door) }
+        // A full house lets new visitors wait at the door, where the kernel keeps them.
+        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS { door } else { -1 }) }
         fds.push(life)
         let has = wait_fd(fds, [1u32 for _ in fds], if over is .None { 200 } else { 0 })
         if attached && w.tty {
@@ -173,8 +179,13 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
         }
         for i in 0..doors.len() {
             if has[3 + i] == 0 { continue }
-            let guest = accept_fd(doors[i].0)?
-            if fork_now()? == 0 {
+            // The container goes on when one connection fails, be it that this machine has no room for it.
+            let guest = accept_fd(doors[i].0) catch { Trouble { .. } => { std.time.sleep(std.time.millis(20)); continue } }
+            let helper = fork_now() catch { Trouble { .. } => { close_fd(guest); std.time.sleep(std.time.millis(20)); continue } }
+            visitors.push(helper)
+            if helper == 0 {
+                // A connection ends with the container: PR_SET_PDEATHSIG.
+                let _ = try control("end with the container", 1, SIGKILL.to_u64())
                 if w.sandbox is .Some(_) {
                     serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: keys.clone() }, guest)
                     exit_now(0)
@@ -192,7 +203,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
             if over is .None && number > 0 { let _ = try kill(e.setup, c.id, number, false) }
         }
         if over is .Some(code) { if quiet { return code } else { continue } }
-        while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } }
+        while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } else { visitors = [v for v in visitors if v != who] } }
     }
 }
 

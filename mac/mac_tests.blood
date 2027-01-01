@@ -24,6 +24,6 @@ test "the rules protect Git's data in every spelling" {
     g.lock("sub/.git")
     let rules = fence_rules(Fence { qemu: "/q", program: "/p", box: "/b", read: [], workspace: "/w", read_only: false, git: g })
     let allow = rules.find("(subpath \"/w\")")?
-    for word in ["(deny file-link)", "(deny file-write* (subpath \"/w/sub/.git\"))", "(deny file-write* (literal \"/w/sub\"))", "([sS]|\u{017F})[uU][bB]/[.][gG][iI][tT](/|$)"] { assert rules.find(word)? > allow }
+    for word in ["(deny file-link)", "(deny file-write-setugid)", "(deny file-write* (subpath \"/w/sub/.git\"))", "(deny file-write* (literal \"/w/sub\"))", "([sS]|\u{017F})[uU][bB]/[.][gG][iI][tT](/|$)"] { assert rules.find(word)? > allow }
     assert !fence_rules(Fence { qemu: "/q", program: "/p", box: "/b", read: [], workspace: "/w", read_only: true, git: GitPlaces {} }).contains("file-write* (subpath \"/w\")")
 }

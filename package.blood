@@ -11,7 +11,7 @@ Package {
             "unshare", "setns", "mount", "umount2", "pivot_root", "chroot", "chdir", "fchdir",
             "sethostname", "setdomainname", "umask",
             "setresuid", "setresgid", "setgroups", "capset", "prctl", "setrlimit",
-            "mknod", "mkdirat", "rmdir", "chmod", "lchown", "fchown", "symlink", "link", "sync", "ftruncate", "reboot", "flock", "shutdown", "lsetxattr", "getcwd",
+            "mknod", "mkdirat", "rmdir", "chmod", "lchown", "fchown", "symlink", "link", "sync", "ftruncate", "reboot", "flock", "splice", "shutdown", "lsetxattr", "getcwd",
             "open", "openat", "close", "read", "write", "dup2", "pipe", "fcntl", "socketpair", "pipe2", "poll", "ioctl",
             "memfd_create", "sendmsg", "recvmsg", "malloc", "free", "memcpy", "syscall"
         ]

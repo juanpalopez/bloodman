@@ -1,19 +1,20 @@
 #!/bin/bash
 # Runs the same containers under Podman with runc and with Bloodman, and compares what both answer.
 # usage: e2e/podman.sh path/to/bloodman   (as root, with podman and runc installed)
-set -u
+# DRIVER=systemd lets systemd make the cgroups, and OTHER=crun compares with crun.
+set -u; DRIVER=${DRIVER:-cgroupfs}; OTHER=${OTHER:-runc}
 BOX=$(mktemp -d /tmp/bloodman-podman.XXXX); BAD=0; RAN=0
 BIN=$BOX/bloodman-runc; ln -s "$(realpath "$1")" "$BIN"; mkdir "$BOX/vol"
 A=docker.io/library/alpine
-p() { podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager cgroupfs "$@"; }
+p() { podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager "$DRIVER" "$@"; }
 # Podman's helper leaves a file where it starts when a container runs out of memory.
 cd "$BOX"
 trap 'cd /; p rm -af -t 0 >/dev/null 2>&1; p system reset -f >/dev/null 2>&1; rm -rf "$BOX"' EXIT
 p pull -q $A >/dev/null || { echo "cannot pull alpine"; exit 2; }
 same() {
   local name=$1; shift; RAN=$((RAN+1)); local a b ra rb
-  (echo typed | timeout 40 podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager cgroupfs --runtime runc run --rm "$@" >"$BOX/a" 2>"$BOX/ae"; echo $? >"$BOX/ar") &
-  echo typed | timeout 40 podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager cgroupfs --runtime "$BIN" run --rm "$@" >"$BOX/b" 2>"$BOX/be"; rb=$?
+  (echo typed | timeout 40 podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager "$DRIVER" --runtime "$OTHER" run --rm "$@" >"$BOX/a" 2>"$BOX/ae"; echo $? >"$BOX/ar") &
+  echo typed | timeout 40 podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager "$DRIVER" --runtime "$BIN" run --rm "$@" >"$BOX/b" 2>"$BOX/be"; rb=$?
   wait $!; ra=$(cat "$BOX/ar")
   a=$(cat "$BOX/a"; tail -c 900 "$BOX/ae"); b=$(cat "$BOX/b"; tail -c 900 "$BOX/be")
   # The words of a failed start name the runtime, so there only the exit code is compared.
@@ -33,7 +34,8 @@ same "capabilities of a plain user" -u 12 $A grep -E 'Cap|NoNew|Seccomp:' /proc/
 same "no new privileges" --security-opt no-new-privileges $A grep -E 'NoNew|Seccomp:' /proc/self/status
 same "privileged" --privileged $A grep -E 'CapEff|Seccomp:' /proc/self/status
 same "devices" $A sh -c 'ls -l /dev | awk "{print \$1,\$3,\$4,\$5,\$6,\$NF}" | grep -v -e total -e pts -e shm -e mqueue'
-same "mounts" $A sh -c 'awk "{print \$2,\$3}" /proc/mounts | grep -v -e "^/ " | sort'
+# crun hides files behind the machine's /dev/null, and runc and Bloodman behind one of their own.
+same "mounts" $A sh -c 'awk "{print \$2,\$3}" /proc/mounts | grep -v -e "^/ " | sed "s/ devtmpfs/ tmpfs/" | sort'
 same "hidden files" $A sh -c 'wc -c < /proc/kcore; ls /proc/acpi /sys/firmware; grep -cE " /proc/(sys|sysrq-trigger|irq|bus|fs) " /proc/mounts'
 same "seccomp refuses" $A sh -c 'unshare -m true; mount -t tmpfs x /mnt; echo $?'
 same "read-only root" --read-only --read-only-tmpfs=false --tmpfs /t $A sh -c 'touch /x; touch /t/x && echo ok'

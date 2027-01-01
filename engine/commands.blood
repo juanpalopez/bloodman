@@ -14,7 +14,8 @@ pub fn open_engine(data: str) -> Engine needs { System } fails { Trouble } {
     let given = if data != "" { data.clone() } else { std.sys.Env.var("BLOODMAN_DATA") ?? DATA.clone() }
     make_dirs("$given/containers")?
     let full = std.sys.Fs.resolve(given) catch { std.sys.IoError { kind, .. } => fail trouble("open $given: $kind") }
-    chmod(full, 0o711)?
+    // Layers and volumes hold programs that run as root for whoever starts them, so nobody else may come in.
+    chmod(full, 0o700)?
     // Two data directories must not mix up what runs in them.
     Engine { setup: Setup { root: "/run/bloodman/engine-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(full)))[..8]}" }, data: full }
 }
@@ -212,9 +213,9 @@ pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
     let w = split_words(args, "", "time", "t=time", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
-        let old = locked_git(e, c)
+        let old_git = known_git(e, c)
         stop_container(e, c, number(w.get("time", "10"), "second")?)?
-        warn_of_new_git(c, old)
+        warn_of_new_git(c, old_git)
         out("$word\n")
     }
 }
@@ -233,7 +234,9 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
         let c = find_container(e, word)?
         if runs_now(e, c) {
             if !w.has("force") { fail trouble("$word runs; stop it first, or use rm --force") }
+            let old_git = known_git(e, c)
             stop_container(e, c, 0)?
+            warn_of_new_git(c, old_git)
         }
         // A keeper whose container has just ended still writes that down, and would bring the files back.
         for _ in 0..500 { if !keeper_lives(c) { break }; std.time.sleep(std.time.millis(10)) }

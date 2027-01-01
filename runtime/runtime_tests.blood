@@ -35,6 +35,26 @@ test "a device program ends with a refusal" {
     assert std.bytes.load_u32_le(b.view_of(), n - 12) == 0
 }
 
+test "systemd is told the limits in its own words" {
+    let r = Resources {
+        memory: .Some(Memory { limit: .Some(1048576), swap: .Some(-1) }), pids: .Some(Pids { limit: .Some(5) }),
+        cpu: .Some(Cpu { quota: .Some(33333), period: .Some(100000), cpus: "0-2,8" }),
+    }
+    assert unit_limits(r) == [
+        ["MemoryMax", "t", "1048576"], ["MemorySwapMax", "t", "18446744073709551615"],
+        ["CPUQuotaPerSecUSec", "t", "340000"], ["CPUQuotaPeriodUSec", "t", "100000"],
+        ["AllowedCPUs", "ay", "2", "7", "1"], ["TasksMax", "t", "5"],
+    ]
+    assert cgroup_path("system.slice:docker:x", "x", true) == "/system.slice/docker-x.scope"
+}
+
+test "CPU shares become the weight that runc gives" {
+    let known: Vec<(u64, u64)> = [(1, 1), (2, 1), (3, 2), (100, 17), (512, 59), (1000, 99), (1024, 100), (2048, 174), (100000, 4340), (262143, 10000), (300000, 10000)]
+    for (shares, weight) in known {
+        assert weight_of(shares) == weight
+    }
+}
+
 test "disk limits are written in the words of both kinds of cgroup" {
     let r = Resources { disk: .Some(DiskLimits { weight: .Some(1000), read_bytes: [DiskRate { major: 8, minor: 0, rate: 1000 }] }) }
     assert cgroup_writes(r, true) == [("io", "io.weight", "10000"), ("io", "io.max", "8:0 rbps=1000")]

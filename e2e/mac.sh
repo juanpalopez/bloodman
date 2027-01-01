@@ -100,10 +100,10 @@ lifecycle() {
 sandbox() {
   local w="$T/project"; mkdir -p "$w"; cd "$w"
   git init -q .; git config user.email t@example.com; git config user.name t; echo one > a; git add a; git commit -qm one; git config core.hooksPath Hooks
-  ready
+  ready; export KEY_FOR_TEST=the-real-key
   local small="--memory 1g --cpus 2"
   check "a sandbox runs" "Linux" "$("$B" sandbox run --rm $small alpine uname -a 2>&1)"
-  is "starts in the background" 0 "$("$B" sandbox run -d --name box $small --allow "$WEB" alpine/git >/dev/null; echo $?)"
+  is "starts in the background" 0 "$("$B" sandbox run -d --name box $small --allow "$WEB" --key "mine=api.example.com,x-api-key,KEY_FOR_TEST" alpine/git >/dev/null; echo $?)"
   check "ps shows it" "sandbox" "$("$B" ps)"
   is "sees the project at its path" "$w one" "$("$B" exec box sh -c 'echo $PWD $(cat a)')"
   is "writes reach the Mac" "two" "$("$B" exec box sh -c 'echo two > b'; cat b)"
@@ -126,11 +126,32 @@ sandbox() {
     echo bad >> .git/config; echo bad > .git/hooks/x; rm -f .git/HEAD; mv .git gone; chmod 777 .git/config
     ln .git/config second && echo bad >> second; mkdir .GIT/hooks/y; mkdir hooks; echo bad > hooks/pre-commit; echo bad > .Git/config.worktree' >/dev/null 2>&1
   is "Git's data cannot be changed" "clean" "$(grep -qx bad .git/config && echo config; [ -e .git/hooks/x ] && echo hook; [ -e .git/hooks/y ] && echo dir; [ -e Hooks ] && echo planted; [ -e second ] && echo link; [ -e .git/config.worktree ] && echo worktree; [ -f .git/HEAD ] || echo head; git status >/dev/null || echo broken; echo clean)"
+  "$B" exec box sh -c 'cp /bin/busybox tool; chmod 755 tool; chmod 4755 tool; chmod 2755 tool' 2>/dev/null
+  is "no setuid files in the shared directory" "-rwxr-xr-x" "$(ls -l tool | cut -c1-10)"
+  local refused=$("$B" exec box sh -c "(printf 'TRACE /mine/x HTTP/1.1\r\nHost: x\r\n\r\n'; sleep 1) | nc bloodman.internal 3128" | head -1 | tr -d '\r')
+  is "no request that is sent back with the key" "HTTP/1.1 405 Method Not Allowed" "$refused"
   is "a link does not lead out" "no" "$(echo secret > "$T/secret"; "$B" exec box sh -c "ln -s '$T/secret' out; cat out 2>/dev/null || echo no")"
 
   is "stop and start keep the disk" "kept" "$("$B" exec box sh -c 'echo kept > /root/f'; "$B" stop box >/dev/null; "$B" start box >/dev/null; "$B" exec box cat /root/f)"
   check "the machine is not needed" "Linux" "$("$B" machine stop; "$B" exec box uname)"
   is "rm" "box" "$("$B" rm -f box)"
+
+  # Git data under other names: a worktree layout around a bare repository, and a Git directory elsewhere.
+  local l="$T/layout"; mkdir -p "$l/apart" "$l/tree"; git init -q --bare "$l/.bare"; echo 'gitdir: ./.bare' > "$l/.git"; git init -q --separate-git-dir="$l/meta" "$l/apart"
+  mkdir -p "$l/.bare/worktrees/tree"; echo "gitdir: $l/.bare/worktrees/tree" > "$l/tree/.git"; echo ../.. > "$l/.bare/worktrees/tree/commondir"; echo ref: refs/heads/t > "$l/.bare/worktrees/tree/HEAD"
+  git_data() { cat "$l/.bare/config" "$l/meta/config" "$l/.git" "$l/apart/.git" "$l/tree/.git" "$l/.bare/worktrees/tree/commondir" | cksum; ls "$l/.bare/hooks" "$l/meta/hooks" | cksum; }
+  local before; before=$(git_data)
+  "$B" sandbox run -d --name layout --workspace "$l" $small alpine/git >/dev/null
+  is "Git works there too" "inside" "$("$B" exec -w "$l/apart" layout sh -c 'git config --global safe.directory "*"; git config user.name inside && git config user.name' 2>&1)"
+  "$B" exec layout sh -c '
+    mkdir -p /raw && mount --bind "$PWD" /raw && cd /raw || exit
+    for d in .bare meta .BARE Meta; do echo "[core]" >> $d/config; echo bad > $d/hooks/pre-commit; mv $d $d.old; done
+    for f in .git apart/.git tree/.git; do echo "gitdir: /tmp" > $f; rm -f $f; done; echo /tmp > .bare/worktrees/tree/commondir; mv tree tree.old; mv apart apart.old
+    git init -q --bare fresh; mkdir -p trap/.git; mkfifo trap/.git/config' >/dev/null 2>&1
+  is "Git data is protected under any name" "$before" "$(git_data)"
+  "$B" stop layout 2> "$T/said" >/dev/null
+  check "a new bare repository is reported" "layout/fresh." "$(cat "$T/said")"
+  "$B" rm -f layout >/dev/null
   is "nothing is left running" "" "$(pgrep -fl "${T%/work}/containers" | head -3)"
   cd /
 }

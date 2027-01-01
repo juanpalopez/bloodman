@@ -24,6 +24,11 @@ test "no path leads out of a layer" {
     for bad in ["../x", "a/../../x", "a/.."] { assert (try split_path(bad)).is_err() }
 }
 
+test "only files of the layers below are taken away" {
+    assert hidden_name(".wh.etc")? == "etc"
+    for bad in [".wh.", ".wh..", ".wh..."] { assert (try hidden_name(bad)).is_err() }
+}
+
 test "extra headers are read, and damaged ones refused" {
     let r = parse_records(b"12 path=abc\n20 SCHILY.xattr.a=b\n")?
     assert r.len() == 2

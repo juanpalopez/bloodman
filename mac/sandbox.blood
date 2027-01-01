@@ -73,6 +73,8 @@ pub fn fence_rules(f: Fence) -> str {
     for p in f.read { r.push("(allow file-read* (literal ${quoted(p)}))") }
     if f.workspace != "" {
         r.push("(allow file-read* ${if f.read_only { "" } else { "file-write* " }}(subpath ${quoted(f.workspace)}))")
+        // A program with its owner's rights would give them to whoever runs it on this Mac.
+        r.push("(deny file-write-setugid)")
         // A second name for a file would be a way around the rules for the first.
         r.push("(deny file-link)")
         // By any spelling, because most disks of a Mac take `.GIT` for `.git`.
@@ -146,15 +148,19 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
     let part = [0u8; 16384]
     let logs = true
+    let visitors: Vec<i32> = []
     loop {
-        let has = wait_fd([door, if logs { log_read } else { -1 }], [1, 1], 200)
+        let has = wait_fd([if visitors.len() < MOST_VISITORS { door } else { -1 }, if logs { log_read } else { -1 }], [1, 1], 200)
         if has[1] != 0 {
             let n = read_fd(log_read, mut part)
             if n == 0 { logs = false } else { write_log(log, 1, part[..n]) }
         }
         if has[0] != 0 {
-            let guest = accept_fd(door)?
-            if fork_now()? == 0 {
+            // The sandbox goes on when one connection fails, be it that this Mac has no room for it.
+            let guest = accept_fd(door) catch { Trouble { .. } => { std.time.sleep(std.time.millis(20)); continue } }
+            let helper = fork_now() catch { Trouble { .. } => { close_fd(guest); std.time.sleep(std.time.millis(20)); continue } }
+            visitors.push(helper)
+            if helper == 0 {
                 try {
                     move_fd(guest, 0)?
                     exec_now(own, [own.clone(), "--data", e.data.clone(), "serve-proxy", c.id.clone()], env)?
@@ -163,7 +169,7 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
             }
             close_fd(guest)
         }
-        while reap_one(false) is .Some((who, _)) { if who == vm { return } }
+        while reap_one(false) is .Some((who, _)) { if who == vm { return } else { visitors = [v for v in visitors if v != who] } }
     }
 }
 

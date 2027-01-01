@@ -102,6 +102,10 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         let owner = must_run(["stat", "-c", "%u %g", workspace.clone()])?.trim().split(" ")
         s.uid = number(owner[0], "user")?.to_u32()
         s.gid = number(owner[1], "group")?.to_u32()
+    } else {
+        // With nothing to share, QEMU needs no rights of anyone here.
+        s.uid = NOBODY
+        s.gid = NOBODY
     }
     let image = if std.os.target() is .MacOs { image_on_mac(e, w.rest[0])? } else { need_image(e, w.rest[0])? }
     let id = new_id()?
@@ -119,10 +123,10 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     if w.has("detach") { out("$id\n"); return 0 }
     let command = if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }
     let tty = terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
+    let old_git = known_git(e, c)
     let code = try run_inside(e, c, request_for(c, s, command, [], "", "", tty), true)
-    let old = locked_git(e, c)
     stop_container(e, c, 10)?
-    warn_of_new_git(c, old)
+    warn_of_new_git(c, old_git)
     if !w.has("rm") { std.sys.Stdio.eprintln("bloodman: the sandbox is stopped and keeps its files; bloodman start ${id[..12]} goes on with it, bloodman rm ${id[..12]} deletes it") }
     code?
 }

@@ -158,20 +158,43 @@ priv fn add_key(rules: ProxyRules, guest: i32, head: Head, rest: Vec<u8>) needs 
         if !head.target.starts_with("/${rule.name}/") { continue }
         let path = head.target[rule.name.len() + 1..].clone()
         note(rules, "key", "${head.method} ${rule.host}${path.split("?")[0]}")
-        send_with_key(guest, head, rest, rule, key)?
+        send_with_key(rules, guest, head, rest, rule, key)?
         return
     }
     refuse(guest, "404 Not Found", "there is no key for ${head.target.split("?")[0]} in this sandbox")
 }
 
-priv fn send_with_key(guest: i32, head: Head, rest: Vec<u8>, rule: KeyRule, key: str) needs { System } fails { Trouble } {
+/// A body up to this size does not wait for a turn.
+priv const SMALL_BODY: u64 = 64 << 10
+priv const BODY_SLOTS: u64 = 6
+
+/// Waits for one of the few turns to send a large body. Closing the answer gives the turn back.
+priv fn take_slot(rules: ProxyRules) -> i32 needs { System } fails { Trouble } {
+    for _ in 0..1200 {
+        for i in 0..BODY_SLOTS {
+            let fd = open_fd("${rules.log_file}.turn$i", O_RDWR | O_CREAT)?
+            if try_lock_fd(fd) { return fd }
+            close_fd(fd)
+        }
+        std.time.sleep(std.time.millis(50))
+    }
+    fail trouble("too many large requests at the same time")
+}
+
+priv fn send_with_key(rules: ProxyRules, guest: i32, head: Head, rest: Vec<u8>, rule: KeyRule, key: str) needs { System } fails { Trouble } {
     if head.get("transfer-encoding") is .Some(_) { refuse(guest, "411 Length Required", "send a Content-Length"); return }
+    // TRACE and its like ask a server to send back what it got, and that has the key in it.
+    if !"GET HEAD POST PUT PATCH DELETE OPTIONS".split(" ").contains(head.method) { refuse(guest, "405 Method Not Allowed", "${head.method} cannot be used with a key"); return }
     let length = number(head.get("content-length") ?? "0", "length")?
     if length > 64 << 20 { refuse(guest, "413 Content Too Large", "at most 64 MB can be sent at once"); return }
+    // Bodies are kept in the machine's memory, which no limit of the sandbox covers, so few large ones at a time.
+    let slot = if length > SMALL_BODY { take_slot(rules)? } else { -1 }
+    defer close_fd(slot)
     let body = rest.clone()
     let part = [0u8; 65536]
     if length > 0 && (head.get("expect") ?? "").lower() == "100-continue" { let _ = write_fd(guest, b"HTTP/1.1 100 Continue\r\n\r\n") }
     while body.len() < length {
+        if wait_fd([guest], [1], 60_000)[0] == 0 { return }
         let n = read_fd(guest, mut part)
         if n == 0 { return }
         body.push_bytes(part[..n])

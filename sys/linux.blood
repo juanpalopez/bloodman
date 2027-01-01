@@ -83,6 +83,7 @@ pub extern service Linux {
     priv fn c_socketpair(domain: i32, kind: i32, proto: i32, @ptr mut fds: [i32]) -> i32 fails { std.os.Errno } = "socketpair";
     priv fn c_pipe2(@ptr mut fds: [i32], flags: i32) -> i32 fails { std.os.Errno } = "pipe2";
     priv fn c_pipe(@ptr mut fds: [i32]) -> i32 fails { std.os.Errno } = "pipe";
+    priv fn c_splice(from: i32, from_at: u64, to: i32, to_at: u64, n: u64, flags: u32) -> i64 fails { std.os.Errno } = "splice";
     priv fn c_poll(@ptr mut fds: [u64], n: u64, ms: i32) -> i32 fails { std.os.Errno } = "poll";
     priv fn c_ioctl_n(fd: i32, request: u64, ...arg: u64) -> i32 fails { std.os.Errno } = "ioctl";
     priv fn c_ioctl_p(fd: i32, request: u64, ...@ptr mut arg: [u32]) -> i32 fails { std.os.Errno } = "ioctl";
@@ -357,6 +358,8 @@ pub fn open_fd(path: str, flags: i32) -> i32 needs { System } fails { Trouble } 
 pub fn close_fd(fd: i32) needs { System } { if fd >= 0 { let _ = (try Linux.c_close(fd)).ok() } }
 
 /// Reads once: how many bytes came, 0 at the end or when the other side is gone.
+/// 0 also stands for a failure, and for nothing to read yet on a descriptor that never waits. Files of
+/// a container are read so, and must not be able to keep this program waiting.
 pub fn read_fd(fd: i32, mut into: [u8]) -> u64 needs { System } {
     loop {
         try { return Linux.c_read(fd, mut into)?.to_u64() } catch {
@@ -375,6 +378,34 @@ pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { System } {
     }
     true
 }
+
+/// How a step that does not wait went.
+pub enum Moved { Some(u64), NotNow, End, Unable }
+
+/// Moves up to `n` bytes between a pipe and another descriptor inside the kernel, without a look at them.
+pub fn splice_fd(from: i32, to: i32, n: u64) -> Moved needs { System } {
+    if std.os.target() is .MacOs { return .Unable }
+    loop {
+        // SPLICE_F_MOVE and SPLICE_F_NONBLOCK
+        match try Linux.c_splice(from, 0, to, 0, n, 3) {
+            .Ok(got) => return if got <= 0 { .End } else { .Some(got.to_u64()) },
+            .Err(e) => {
+                if e.code == std.os.EINTR { continue }
+                // EINVAL says that one of the two cannot do this.
+                return if e.code == std.os.EAGAIN { .NotNow } else if e.code == 22 { .Unable } else { .End }
+            }
+        }
+    }
+}
+
+/// Lets nothing wait on `fd`. Only for a descriptor that no other process uses: it goes for them too.
+pub fn never_wait(fd: i32) needs { System } {
+    // F_GETFL, F_SETFL with O_NONBLOCK
+    if (try Linux.c_fcntl(fd, 3, 0)).ok() is .Some(now) { let _ = (try Linux.c_fcntl(fd, 4, (now | (if on_mac() { 4 } else { 2048 })).to_i64())).ok() }
+}
+
+/// Lets a pipe hold up to `n` bytes, if the kernel agrees.
+pub fn widen_pipe(fd: i32, n: u64) needs { System } { let _ = (try Linux.c_fcntl(fd, 1031, n.to_i64())).ok() }
 
 /// Writes a kernel file such as those of cgroups in one go.
 pub fn put_file(path: str, text: str) needs { System } fails { Trouble } {

@@ -20,6 +20,9 @@ pub struct SandboxWishes {
     pub gid: u32 = 0
 }
 
+/// Runs QEMU when no directory is shared. A number that no account should have.
+pub const NOBODY: u32 = 65533
+
 /// Memory for QEMU itself, on top of what the sandbox has.
 priv const SPARE: i64 = 512 << 20
 
@@ -78,6 +81,26 @@ pub fn qemu_arguments(s: SandboxWishes, h: Hardware) -> Vec<str> {
     }
     for i in 0..SESSIONS { for w in ["-chardev", "socket,id=c$i,path=${h.run}/line$i,server=on,wait=off", "-device", "virtserialport,chardev=c$i,name=bloodman.$i"] { out.push(w.clone()) } }
     out
+}
+
+/// The usual filter, and no setuid or setgid files: one that the sandbox makes in the shared directory would
+/// give its owner's rights to whoever runs it on the machine.
+pub fn machine_seccomp() -> Seccomp {
+    let s = usual_seccomp()
+    for (names, at) in [("chmod fchmod creat mkdir mknod", 1u64), ("fchmodat fchmodat2 mkdirat mknodat", 2u64)] {
+        for bit in [0o4000u64, 0o2000u64] {
+            s.syscalls.push(SyscallRule { names: names.split(" "), action: "SCMP_ACT_ERRNO", errno: .Some(1), args: [SyscallArg { index: at, value: bit, value_two: bit, op: "SCMP_CMP_MASKED_EQ" }] })
+        }
+    }
+    // The mode of an open counts only when it makes the file (O_CREAT).
+    for (name, at) in [("open", 1u64), ("openat", 2u64)] {
+        for bit in [0o4000u64, 0o2000u64] {
+            s.syscalls.push(SyscallRule { names: [name.clone()], action: "SCMP_ACT_ERRNO", errno: .Some(1), args: [
+                SyscallArg { index: at, value: 0x40, value_two: 0x40, op: "SCMP_CMP_MASKED_EQ" }, SyscallArg { index: at + 1, value: bit, value_two: bit, op: "SCMP_CMP_MASKED_EQ" },
+            ] })
+        }
+    }
+    s
 }
 
 /// Readies the files of a sandbox and the config of the container around its virtual machine.
@@ -139,7 +162,7 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
         linux: LinuxPart {
             namespaces: [Namespace { kind: k.clone() } for k in ["pid", "ipc", "uts", "mount", "cgroup", "network"]], cgroup: "/bloodman/${c.id}", devices,
             resources: .Some(Resources { devices: rules, memory: .Some(Memory { limit: .Some(s.memory + SPARE) }), pids: .Some(Pids { limit: .Some(1024) }) }),
-            seccomp: .Some(usual_seccomp()), masked: usual_masked(), read_only: usual_read_only(),
+            seccomp: .Some(machine_seccomp()), masked: usual_masked(), read_only: usual_read_only(),
         },
     }
 }
