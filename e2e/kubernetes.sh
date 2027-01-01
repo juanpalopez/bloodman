@@ -196,7 +196,7 @@ run() { # RUNTIME
   say "secret as file and variable" n $r exec tool -c main -- sh -c 'cat /key/word; echo " $WORD $(stat -Lc %a /key/word)"; test -n "$NODE_IP"'
   say "a directory in memory" n $r exec tool -c main -- sh -c 'grep " /fast " /proc/mounts | cut -d" " -f3'
   say "input, output and exit code of exec" sh -c "echo typed | timeout 60 $K3S kubectl -n with-$r exec -i tool -c main -- sh -c 'cat; echo said >&2; exit 5'; echo \$?"
-  say "a terminal" sh -c "timeout 60 script -qec '$K3S kubectl -n with-$r exec -it tool -c main -- tty' /dev/null </dev/null | tr -d '\r'"
+  say "a terminal" sh -c "timeout 60 script -qec '$K3S kubectl -n with-$r exec -it tool -c main -- tty' /dev/null </dev/null | grep -o '/dev/pts/[0-9]*'"
   say "user, groups and rights" n $r exec tool -c strict -- sh -c 'id; grep -E "CapEff|NoNewPrivs|Seccomp:" /proc/self/status; touch /x 2>&1'
   say "memory limit" n $r exec tool -c main -- sh -c 'cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null'
   say "processor limit" n $r exec deployment/web -- sh -c 'cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu.max 2>/dev/null'
