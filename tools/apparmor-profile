@@ -4,7 +4,7 @@
 abi <abi/4.0>,
 include <tunables/global>
 
-profile bloodman /{usr/,usr/local/,home/linuxbrew/.linuxbrew/}bin/bloodman flags=(unconfined) {
+profile bloodman /usr/local/bin/bloodman flags=(unconfined) {
   userns,
   include if exists <local/bloodman>
 }

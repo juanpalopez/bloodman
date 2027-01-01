@@ -13,7 +13,7 @@ A sandbox is an image in a virtual machine of its own. It is made for programs s
 
 ## Start one
 
-Sandboxes need a few more tools than containers. [Install](install.md) lists them. On a Mac, leave out `sudo` in the commands below.
+Sandboxes need a few more tools than containers. [Install](install.md) lists them. Leave out `sudo` in the commands below on a Mac, and on Linux if you run Bloodman [without root](install.md#sandboxes-without-root).
 
 Go to the project you want to share, and start a shell:
 
