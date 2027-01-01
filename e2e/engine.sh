@@ -83,8 +83,9 @@ were=$(echo $(carriers))
 check "who hangs up does not disturb others, and nobody gets their bytes" "100 right" "$(python3 -I -c '
 import os, socket, struct, threading, time
 right = []
-def one(i):
-    s = socket.create_connection(("127.0.0.1", 18777), 20); s.settimeout(20)
+def start():  # one after the other, because nc lets only a few wait, and Linux forgets the rest
+    s = socket.create_connection(("127.0.0.1", 18777), 20); s.sendall(b"x"); s.recv(1); return s
+def one(i, s):
     if i % 2:  # sends without ever reading, and then breaks the connection
         s.setblocking(False); end = time.time() + 1
         while time.time() < end:
@@ -93,11 +94,11 @@ def one(i):
         s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); s.close(); return
     for _ in range(20):
         part = os.urandom(5000); s.sendall(part); got = b""
-        while len(got) < 5000: got += s.recv(5000 - len(got))
+        while len(got) < 5000 and (b := s.recv(5000 - len(got))): got += b
         if got != part: return
         time.sleep(0.1)
     right.append(i)
-all = [threading.Thread(target=one, args=(i,)) for i in range(200)]
+all = [threading.Thread(target=one, args=(i, start())) for i in range(200)]
 for t in all: t.start()
 for t in all: t.join()
 print(len(right), "right")')"
