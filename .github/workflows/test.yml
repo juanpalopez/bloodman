@@ -47,6 +47,7 @@ jobs:
       - run: blood test
       - run: blood build -o out/bloodman --target aarch64-unknown-linux-musl
       - run: sudo bash e2e/engine.sh out/bloodman
+      - run: sudo bash e2e/build.sh out/bloodman
 
   # A minute on a Mac costs ten of the minutes that a private repository has, so there it waits for main.
   mac:

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the same Dockerfiles with Bloodman and with Docker, pushes both to a registry and compares every file.
 # usage: [PART=compare|own] e2e/build.sh out/bloodman    (as root, with Docker's own programs, python3 and access to Docker Hub)
+# As another user it leaves out all that needs Docker.
 set -u
 V=$(realpath "$1"); HERE=$(dirname "$(realpath "$0")")
 BOX=$(mktemp -d /tmp/bloodman-build.XXXX); export BLOODMAN_DATA=$BOX/data
@@ -13,13 +14,16 @@ check() { # name, what it should be, what it is
 has() { # name, words, text
   if [[ "$3" == *"$2"* ]]; then check "$1" yes yes; else check "$1" "...$2..." "$3"; fi
 }
+ROOT=; DAEMON=; [ "$(id -u)" = 0 ] && ROOT=yes
+if [ $ROOT ]; then
 dockerd --data-root "$BOX/dd" --exec-root "$BOX/exec" -H "unix://$BOX/s" -p "$BOX/pid" --bip 172.31.$((P % 100 + 2)).1/24 >"$BOX/log" 2>&1 &
 DAEMON=$!
-end() { [ -n "${KEEP:-}" ] && { echo $BOX; kill $DAEMON; return; }; "$V" rm -f registry locked >/dev/null 2>&1; kill $DAEMON; wait $DAEMON 2>/dev/null; rm -rf --one-file-system "$BOX"; }
+fi
+end() { [ -n "${KEEP:-}" ] && { echo $BOX; kill $DAEMON; return; }; "$V" rm -f registry locked >/dev/null 2>&1; [ -z "$DAEMON" ] || { kill $DAEMON; wait $DAEMON 2>/dev/null; }; rm -rf --one-file-system "$BOX" 2>/dev/null; }
 trap end EXIT
 d() { docker -H "unix://$BOX/s" "$@"; }
-for _ in $(seq 100); do d info >/dev/null 2>&1 && break; sleep 0.2; done
-d pull -q alpine >/dev/null & "$V" pull alpine >/dev/null 2>&1; "$V" pull registry:2 >/dev/null 2>&1; wait $!
+[ -z $ROOT ] || for _ in $(seq 100); do d info >/dev/null 2>&1 && break; sleep 0.2; done
+[ -z $ROOT ] || d pull -q alpine >/dev/null & "$V" pull alpine >/dev/null 2>&1; "$V" pull registry:2 >/dev/null 2>&1; wait $!
 "$V" run -d --name registry -p "$R:5000" registry:2 >/dev/null || { echo "cannot start a registry"; exit 2; }
 for _ in $(seq 50); do curl -s --noproxy 127.0.0.1 "http://$R/v2/" >/dev/null && break; sleep 0.1; done
 "$V" tag alpine "$R/base"; "$V" push "$R/base" >/dev/null 2>"$BOX/e"; check "push an image that was pulled" "0 " "$? $(grep -i error "$BOX/e")"
@@ -58,7 +62,7 @@ echo one >"$C/src/one"; echo two >"$C/src/sub/two"; echo three >"$C/src/sub/deep
 echo log >"$C/logs/a.log"; echo log >"$C/logs/keep/b.log"; echo text >"$C/logs/c.txt"; echo no >"$C/secret.env"
 echo 'a b' >"$C/odd/a b"; ln -s one "$C/src/link"; ln -s /etc/passwd "$C/src/far"; ln -s sub "$C/src/dirlink"
 ln "$C/src/one" "$C/src/hard"
-chmod 755 "$C/tool.sh"; chmod 4711 "$C/src/sub/two"; chmod 700 "$C/src/sub"; chmod 600 "$C/src/one"; chown 1234:2345 "$C/src/one"
+chmod 755 "$C/tool.sh"; chmod 4711 "$C/src/sub/two"; chmod 700 "$C/src/sub"; chmod 600 "$C/src/one"; [ -z $ROOT ] || chown 1234:2345 "$C/src/one"
 printf '# left out\n*.env\nlogs/**/*.log\n!logs/keep\n' >"$C/.dockerignore"
 (cd "$C/src" && tar -czf ../a.tar.gz --owner=7 --group=8 one sub link && tar -cf ../a.tar one && tar -cJf ../a.tar.xz sub && tar -cjf ../a.tar.bz2 one); gzip -c "$C/tool.sh" >"$C/plain.gz"
 find "$C" -exec touch -h -d '2011-02-03 04:05:06' {} +
@@ -282,7 +286,7 @@ own() {
 B=$BOX/b; mkdir -p "$B/sub"; echo file >"$B/f"
 make() { cat >"$B/Dockerfile"; (cd "$B" && "$V" build "$@" . 2>&1); } # the Dockerfile of the input
 run() { "$V" run --rm "$@" 2>&1; }
-count() { ls "$BLOODMAN_DATA/$1" 2>/dev/null | wc -l; }
+count() { ls "$BLOODMAN_DATA/$1" 2>/dev/null | grep -vcx none; } # an image without layers stands on "none"
 
 one='FROM alpine
 RUN cat /proc/sys/kernel/random/uuid > /time
@@ -319,9 +323,11 @@ check "secrets are in no file afterwards" "" "$(grep -rlE 's3cret|fromenv' "$BLO
 refused "a secret that is required" "is missing" <<<$'FROM alpine\nRUN --mount=type=secret,id=q,required=true true'
 check "a proxy from the command line is not in the image" "http://p:1 0" "$(make -t px --build-arg http_proxy=http://p:1 <<<$'FROM alpine\nRUN echo $http_proxy >/p' >/dev/null; echo "$(run px cat /p) $(run px env | grep -c proxy)")"
 python3 -I -m http.server -d "$B" -b 0.0.0.0 $((P + 2)) >/dev/null 2>&1 & WEB=$!; sleep 0.5
-gate=$(run alpine ip route | awk '/default/ { print $3 }')
+"$V" run -d --name files -v "$B:/b:ro" alpine sh -c 'while true; do { printf "HTTP/1.0 200 OK\r\n\r\n"; cat /b/f; } | nc -l -p 80; done' >/dev/null
+ip=$("$V" inspect files | sed -n 's/.*"ip": "\(.*\)".*/\1/p')
 check "the network of a RUN" "other" "$(make -t net <<<"FROM alpine
-RUN wget -qO /x http://$gate:$((P + 2))/f" >/dev/null; run net cat /x)"
+RUN wget -qO /x http://$ip/" >/dev/null; run net cat /x)"
+"$V" rm -f files >/dev/null
 sum=$(sha256sum "$B/f" | cut -d' ' -f1)
 check "ADD downloads" "600 other" "$(make -t add <<<"FROM alpine
 ADD --checksum=sha256:$sum http://127.0.0.1:$((P + 2))/f /dl/" 2>&1 >/dev/null; run add sh -c 'stat -c %a /dl/f; cat /dl/f' | xargs)"
@@ -374,19 +380,21 @@ for where in "$L" "$T"; do
 done
 check "the login is for its owner only" 600 "$(stat -c %a "$BLOODMAN_DATA/logins.json")"
 has "no password on the command line" "not taken from the command line" "$("$V" login -u user -p x "$L" 2>&1)"
+if [ $ROOT ]; then
 echo 'pass word' | d login -u user --password-stdin "$L" >/dev/null 2>&1
 check "the login of docker login" 0 "$("$V" push "$L/team/other" >/dev/null 2>&1; echo $?)"
+fi
 kill $DOOR
 
 "$V" tag c1 "$R/c1"; digest=$("$V" push "$R/c1" 2>/dev/null | tail -1)
-check "Docker runs a pushed image" "$t1" "$(d run --rm "$R/c1" cat /time 2>/dev/null)"
-check "push prints the digest" "$R/c1@$digest" "$(d inspect -f '{{index .RepoDigests 0}}' "$R/c1")"
+[ -z $ROOT ] || check "Docker runs a pushed image" "$t1" "$(d run --rm "$R/c1" cat /time 2>/dev/null)"
+[ -z $ROOT ] || check "push prints the digest" "$R/c1@$digest" "$(d inspect -f '{{index .RepoDigests 0}}' "$R/c1")"
 "$V" rmi -f c1 c2 "$R/c1" >/dev/null 2>&1
-"$V" builder prune >/dev/null 2>&1; check "prune keeps what images need" "$t1" "$(run "$L/team/other" cat /time)"
+"$V" builder prune >/dev/null 2>&1; check "prune keeps what images need" "$t1" "$(run "$T/team/other" cat /time)"
 "$V" rm -f registry locked >/dev/null
 for i in $("$V" images | awk 'NR > 1 { print $2 }'); do "$V" rmi -f "$i" >/dev/null 2>&1; done; "$V" builder prune >/dev/null 2>&1
 check "without images nothing is kept" "0 0 0" "$(count layers) $(count blobs) $(count cache)"
 }
 
-case ${PART:-all} in compare) compare_all ;; own) own ;; *) compare_all; own ;; esac
+case ${PART:-all} in compare) compare_all ;; own) own ;; *) [ -z $ROOT ] || compare_all; own ;; esac
 echo; echo "$pass of $all checks passed"; [ $pass = $all ]

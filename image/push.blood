@@ -23,7 +23,7 @@ priv fn Registry.header(r: Registry, key: str) -> str needs { System } {
 /// Sends a request with the file `body`, or with nothing, and answers the status code.
 priv fn Registry.send(r: Registry, method: str, url: str, body: str, kind: str) -> str needs { System } fails { Trouble } {
     let argv = curl_words()
-    for x in ["-sS", "--connect-timeout", "20", "-D", "${r.box}/headers", "-o", "${r.box}/answer", "-w", "%{http_code}"] { argv.push(x.clone()) }
+    for x in ["-sS", "-g", "--connect-timeout", "20", "-D", "${r.box}/headers", "-o", "${r.box}/answer", "-w", "%{http_code}"] { argv.push(x.clone()) }
     if method == "HEAD" { argv.push("--head") } else { argv.push("-X"); argv.push(method.clone()) }
     if body != "" {
         for x in ["-T", body.clone(), "-H", "Content-Type: $kind"] { argv.push(x.clone()) }
