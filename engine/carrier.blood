@@ -1,4 +1,5 @@
-/// A trial: one process answers all published TCP ports of a container, with a task of Cardio for each connection.
+/// Published TCP ports: a few processes for each container answer all their connections, each connection in a task
+/// of Cardio. Its bytes stay in the kernel.
 namespace bloodman
 
 /// Every kind of task in it.
@@ -36,14 +37,14 @@ priv fn flow_on(from: cardio.Conn, to: cardio.Conn, mut s: Lane, mut cx: cardio.
             }
             match splice_fd(a, s.pipe_out, RELAY_PART) {
                 .Some(n) => { s.held = n }
-                .NotNow => from.read_all(mut cx)?
+                .NotNow => from.read_blocked(mut cx)?
                 .End | .Unable => { s.open = false; break }
             }
         } else {
             if !to.can_write(mut cx)? { return .Waits }
             match splice_fd(s.pipe_in, b, s.held) {
                 .Some(n) => { s.held -= n }
-                .NotNow => to.is_full(mut cx)?
+                .NotNow => to.write_blocked(mut cx)?
                 .End | .Unable => { s.open = false; break }
             }
         }

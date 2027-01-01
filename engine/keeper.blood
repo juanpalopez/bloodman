@@ -3,7 +3,7 @@
 namespace bloodman
 
 /// How many connections to its ports, or to its proxy, one container has at most at the same time.
-/// Each is a process.
+/// Those to the proxy, which may handle keys, are a process each. Carriers share those to ports.
 pub const MOST_VISITORS: u64 = 1000
 
 /// Mounts the file system of a container: its image's layers, and on top what it changes.
@@ -233,12 +233,12 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
     save_container(e, c)?
     note_event(e.data, about_container(c, "start"))
     let carriers: Vec<i32> = []
-    let by_cardio = (std.sys.Env.var("BLOODMAN_RELAY") ?? "") == "cardio" && w.sandbox is .None && !doors.is_empty()
+    let carried = w.sandbox is .None && !doors.is_empty()
     // How often carriers ended lately, and since when one is missing.
     let falls: u64 = 0
     let fallen = std.time.Timer.start()
     let crew: Vec<i32> = []
-    if by_cardio { for _ in 0..CARRIERS { let one = start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)?; crew.push(one); helpers.push(one) } }
+    if carried { for _ in 0..CARRIERS { let one = start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)?; crew.push(one); helpers.push(one) } }
     for i in 0..mailboxes.len() {
         let helper = fork_now()?
         if helper == 0 {
@@ -286,7 +286,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
         // After the end there may still be output in the pipes, but nothing to wait for.
         let fds: Vec<i32> = [out, err, if typing { 0 } else { -1 }]
         // A full house lets new visitors wait at the door, where the kernel keeps them.
-        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS && !by_cardio { door } else { -1 }) }
+        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS && !carried { door } else { -1 }) }
         fds.push(life)
         let has = wait_fd(fds, [1u32 for _ in fds], if over is .None { 200 } else { 0 })
         if attached && w.tty {
@@ -315,15 +315,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
             if helper == 0 {
                 // A connection ends with the container: PR_SET_PDEATHSIG.
                 let _ = try control("end with the container", 1, SIGKILL.to_u64())
-                if w.sandbox is .Some(_) {
-                    serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: keys.clone() }, guest)
-                    exit_now(0)
-                }
-                try {
-                    if e.net != "" { join_net(e.net)? }
-                    let there = dial(address_bits(c.ip)?, doors[i].1)?
-                    relay(guest, guest, there)
-                } catch { Trouble { .. } => {} }
+                serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: keys.clone() }, guest)
                 exit_now(0)
             }
             close_fd(guest)
@@ -336,7 +328,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
         }
         if over is .Some(code) { if quiet { for fd in [out, err] { if fd >= 0 { close_fd(fd) } }; return code } else { continue } }
         // The pause doubles each time, up to half a minute.
-        if by_cardio && over is .None && crew.len() < CARRIERS && fallen.elapsed_ms() >= std.num.min<u64>(50 << std.num.min<u64>(falls, 10), 30_000) {
+        if carried && over is .None && crew.len() < CARRIERS && fallen.elapsed_ms() >= std.num.min<u64>(50 << std.num.min<u64>(falls, 10), 30_000) {
             if (try start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)) is .Ok(one) { crew.push(one); helpers.push(one) } else { falls += 1; fallen = std.time.Timer.start() }
         }
         while reap_one(false) is .Some((who, code)) { 
