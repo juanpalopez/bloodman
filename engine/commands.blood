@@ -31,7 +31,8 @@ pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "quiet", "", "q=quiet", 99)?
+    let w = split_words(args, "quiet json", "", "q=quiet", 99)?
+    if w.has("json") { out("${std.json.encode([image_row(i) for i in all_images(e.data)])}\n"); return }
     if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}DOWNLOAD\n") }
     for i in all_images(e.data) {
         let id = i.id[7..19].clone()
@@ -174,7 +175,12 @@ pub fn wait_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "all quiet", "", "a=all q=quiet", 99)?
+    let w = split_words(args, "all quiet json", "", "a=all q=quiet", 99)?
+    if w.has("json") {
+        let rows = [container_row(c, status_word(e, c)) for c in all_containers(e)]
+        out("${std.json.encode([r.clone() for r in rows if w.has("all") || r.status == "running" || r.status == "paused"])}\n")
+        return
+    }
     if !w.has("quiet") { out("${pad("ID", 14)}${pad("IMAGE", 38)}${pad("COMMAND", 26)}${pad("STATUS", 14)}${pad("KIND", 11)}${pad("PORTS", 22)}NAME\n") }
     for c in all_containers(e) {
         let status = status_word(e, c)

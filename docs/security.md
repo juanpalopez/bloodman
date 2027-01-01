@@ -24,6 +24,14 @@ group: Know it
 - **Logins made inside.** Only `--key` keeps a secret out.
 - **Use of the key.** The program can't read a key given with `--key`, but it can send the usual requests to that API with it, and you pay for them.
 
+## What an agent can do through `bloodman mcp`
+
+[It](operate.md) runs as root and takes requests from an agent. The agent chooses an image, a name, and commands that run inside a sandbox. The directory, the hosts, the keys and the number of sandboxes come only from the command line that you wrote, and sandboxes made under other limits are refused.
+
+- **Any image of Docker Hub**, unless you name some with `--image`. Your machine downloads and unpacks it as root.
+- **Disk space** has no limit.
+- **The path of the directory.** Its owner is checked when a sandbox is made. Someone with your user's rights who swaps the directory for a link at the right moment may get a sandbox to show files that others keep in closed directories. Don't count on the `sudo` rule against an attacker who already runs programs as you.
+
 ## What is missing
 
 | Area | Not there yet |

@@ -1,0 +1,76 @@
+---
+title: Let an agent use Bloodman
+description: "Sandboxes as tools for an agent on your machine, within limits that you set."
+order: 45
+group: Use Bloodman
+---
+
+# Let an agent use Bloodman
+
+[Run an AI agent](agents.md) puts the agent itself in a sandbox. This page is for an agent that runs on your machine, such as Claude Code in your terminal, and should start sandboxes for its own work: to run code it doesn't trust, to install things, or to test on another system.
+
+`bloodman mcp` gives it that as tools, over the [Model Context Protocol](https://modelcontextprotocol.io). You set the limits when you start it, and the agent can't change them.
+
+## Set it up
+
+Bloodman needs root, and an agent can't type your password. So allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
+
+```text
+ana ALL=(root) NOPASSWD: /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
+```
+
+Then give Claude Code the same command, word for word:
+
+```bash
+claude mcp add bloodman -- sudo -n /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
+```
+
+Any other program that speaks the protocol works the same way: it starts that command and talks to its input and output.
+
+> [!CAUTION]
+> Don't allow `bloodman` as a whole without a password. Whoever can run any Bloodman command as root can share your whole disk with a container, and so has root on your machine.
+
+## What the agent can do
+
+| Tool | What it does |
+| --- | --- |
+| `sandbox_start` | Make a sandbox from an image, or go on with a stopped one |
+| `sandbox_exec` | Run a command in it, with a time limit. It answers the exit code, both outputs, and the hosts that were refused. |
+| `sandbox_list` | List its sandboxes |
+| `sandbox_remove` | Delete one |
+
+The sandboxes are [the same as yours](sandboxes.md), with your Git data protected. They stop when the agent's session ends, and keep their files for the next one.
+
+## What only you can do
+
+| Limit | Set with | By default |
+| --- | --- | --- |
+| The directory they share | `--workspace DIR`, `DIR:ro` or `none` | None: you have to say |
+| The hosts they reach | `--allow`, as for `sandbox run` | No host |
+| The images | `--image NAME`, or the start of one, as in `--image 'ghcr.io/me/*'` | Any image of Docker Hub |
+| How many there may be | `--max N` | 4 |
+| Memory and processors of each | `--memory`, `--cpus` | As for `sandbox run` |
+
+The agent reaches only the sandboxes that were made under the same limits. It can't see your containers or other sandboxes. If you change a limit, it starts with none, and `sudo bloodman ps -a` still shows you the old ones.
+
+Through `sudo`, the directory has to belong to you, so that nobody can use the rule to get at files of others.
+
+When the agent needs another host, it is told to ask you. Open it for one sandbox while it runs:
+
+```bash
+sudo bloodman sandbox allow NAME docs.example.net
+```
+
+## If the agent uses the command line
+
+An agent that may run `bloodman` itself, for example as root in a virtual machine of its own, can do everything you can. Nothing holds it to a sandbox's limits but what you tell it. These help it to work well:
+
+- `bloodman skill` prints a skill file with what to use, what to leave out, and what to ask you first. For Claude Code, save it in your project:
+
+  ```bash
+  mkdir -p .claude/skills/bloodman
+  bloodman skill > .claude/skills/bloodman/SKILL.md
+  ```
+
+- `ps`, `images` and `sandbox log` [print JSON](commands.md#json) with `--json`.
+- No command asks a question, and [exit codes](commands.md#exit-codes) tell a failure of Bloodman from one of the program.

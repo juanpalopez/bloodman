@@ -1,0 +1,53 @@
+/// What `bloodman skill` prints: a skill file, as Claude Code and other agents read them.
+namespace bloodman
+
+pub const SKILL: str = """
+    ---
+    name: bloodman
+    description: Run containers and sandboxed commands with Bloodman. Use when a task needs an isolated machine, untrusted code, another Linux distribution or a container, and the bloodman command or its MCP tools are there.
+    ---
+
+    # Bloodman
+
+    Bloodman runs containers, and sandboxes: virtual machines that see one directory and reach only allowed hosts.
+
+    ## With the MCP tools
+
+    If you have `sandbox_start`, `sandbox_exec`, `sandbox_list` and `sandbox_remove`, use them, not the command line.
+
+    1. `sandbox_list`: there may be one to go on with.
+    2. `sandbox_start` with an image, such as `node:22`, and a name.
+    3. `sandbox_exec` as often as needed. To write a file, run `cat > FILE` with the text as `input`.
+    4. `sandbox_remove` when the work is done.
+
+    ## With the command line
+
+    Every command needs root: use `sudo -n bloodman ...`, which fails at once where a password is needed. Then ask the person; don't look for a way around it.
+
+    ```bash
+    bloodman sandbox run -d --name work --allow dev node:22   # shares the current directory
+    bloodman exec work sh -c 'npm ci && npm test'
+    bloodman sandbox log --json work                          # hosts it reached or was refused
+    bloodman rm -f work
+    ```
+
+    - Start with `-d` and a `--name`, and use `exec` for each command. Without `-d`, `run` stays until the program ends.
+    - Leave out `-t`. Give `-i` only when you send input.
+    - `bloodman ps -a --json`, `images --json`, `sandbox log --json` and `inspect NAME` print JSON.
+    - `run` and `exec` end with the program's own exit code. 125 means that the container could not be made, 126 that the program can't be run, 127 that it is not there.
+    - Limit the time of a command in a sandbox from outside: `timeout 120 bloodman exec work ...` ends it inside too.
+    - Options are as Docker's. `bloodman --help` lists all there are. There is no `build`, `cp` or `compose`; to move a file, use `exec -i NAME sh -c 'cat > FILE' < FILE`.
+
+    ## Ask the person first
+
+    These reach past a sandbox's limits. Don't use them on your own, and say what you need and why:
+
+    - `sandbox allow`, and `--allow` for hosts the task doesn't name
+    - `--share-git`, and `--key`
+    - `--privileged`, `--device`, `--cap-add`, `--network host`, and volumes outside the project
+    - Removing or stopping containers you didn't start
+
+    ## Git in a sandbox
+
+    The project's `.git` is read-only for a sandbox. Commits made inside stay inside, and are deleted with it. To take them out, run `git bundle create work.bundle HEAD` inside, then `git fetch work.bundle HEAD` outside. If stopping it warns of a new repository, tell the person before anyone uses Git there.
+    """

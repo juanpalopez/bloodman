@@ -1,0 +1,474 @@
+/// `bloodman mcp`: a server of the Model Context Protocol on its input and output, through which an
+/// agent works with sandboxes. Whoever starts it sets the limits on its command line. Nothing that
+/// comes in later can widen them, and it reaches only the sandboxes that were made under the same limits.
+namespace bloodman
+
+priv const MCP_HELP: str = """
+    Lets an agent make and use sandboxes, within limits that only you can set.
+    It speaks the Model Context Protocol on its input and output, so an agent's program starts it.
+
+    usage: bloodman mcp --workspace DIR[:ro] [OPTIONS]
+             --workspace DIR[:ro]   the one directory that every sandbox shares; none for nothing
+             --allow HOST[:PORT]    a host they may reach, *.example.com, or dev for the usual package
+                                    managers and GitHub; can be given more than once
+             --key NAME             an API key that stays out here, as for sandbox run
+             --image NAME           an image it may use, or the start of one and a *; can be given more
+                                    than once. Without it: any image of Docker Hub
+             --max N                how many sandboxes there may be, by default 4
+             --memory 4g, --cpus N, --kernel FILE   for each of them, as for sandbox run
+
+    The agent can't change these, reach other containers, or share another directory. Its sandboxes
+    stop when it goes, and keep their files. See bloodman skill for what to tell an agent.
+    """
+
+priv const NEW_MCP: str = "2026-07-28"
+/// Those that begin with a handshake, newest first.
+priv const OLD_MCP: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+priv const MOST_CALLS: u64 = 16
+priv const LONGEST_LINE: u64 = 16777216
+/// How much of each stream of a command an agent gets to see: this much of its start, and of its end.
+priv const SHOWN: u64 = 15000
+
+pub struct McpLimits {
+    /// Resolved, with `:ro` when it is read-only, or `none`.
+    pub workspace: str
+    pub allow: Vec<str>
+    pub keys: Vec<str>
+    pub images: Vec<str>
+    pub most: u64
+    pub memory: str
+    pub cpus: str
+    pub kernel: str
+    /// Who has to own the workspace: the person behind sudo.
+    pub owner: str
+    /// Marks the sandboxes made under these limits.
+    pub label: str
+}
+
+/// A call that is being worked on, by a process of its own.
+priv struct Call {
+    id: str
+    pid: i32
+    from: i32
+    /// Whether ending that process half way leaves nothing behind.
+    may_end: bool
+    said: Vec<u8>
+}
+
+pub fn mcp_help() -> i32 needs { System } { out("$MCP_HELP\n"); 0 }
+
+pub fn mcp_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let w = split_words(args, "", "workspace allow key image max memory cpus kernel", "m=memory", 99)?
+    if !w.rest.is_empty() { fail trouble("mcp: what is \"${w.rest[0]}\"? see bloodman mcp --help") }
+    let l = read_limits(w)?
+    serve_mcp(e, l)?
+    0
+}
+
+priv fn read_limits(w: Words) -> McpLimits needs { System } fails { Trouble } {
+    if w.get("workspace") == "" { fail trouble("mcp: say with --workspace which directory the agent's sandboxes share, or none") }
+    let (dir, read_only) = read_workspace(w.get("workspace"))?
+    let kernel = if w.get("kernel") == "" { "" } else { std.sys.Fs.resolve(w.get("kernel")) ?? w.get("kernel") }
+    for k in w.all("key") { let _ = parse_key(k)? }
+    for i in w.all("image") { if !i.ends_with("*") { let _ = parse_image(i)? } }
+    if w.get("memory") != "" { let _ = parse_size(w.get("memory"))? }
+    let l = McpLimits {
+        workspace: if dir == "" { "none" } else if read_only { "$dir:ro" } else { dir.clone() }, allow: parse_allow(w.all("allow"))?, keys: w.all("key"), images: w.all("image"),
+        most: number(w.get("max", "4"), "sandbox")?, memory: w.get("memory"), cpus: w.get("cpus"), kernel, owner: std.sys.Env.var("SUDO_UID") ?? "", label: "",
+    }
+    // Sandboxes of other limits stay out of reach: they may share more, or reach more hosts.
+    let all = quoted_list([l.workspace.clone(), quoted_list(l.allow), quoted_list(l.keys), quoted_list(l.images), l.memory.clone(), l.cpus.clone(), l.kernel.clone(), l.owner.clone()])
+    l.label = "bloodman.mcp=${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(all)))[..16]}"
+    l
+}
+
+priv fn serve_mcp(e: Engine, l: McpLimits) needs { System } fails { Trouble } {
+    let keeper = watch_over(e, l)?
+    let calls: Vec<Call> = []
+    let line: Vec<u8> = []
+    let part = [0u8; 65536]
+    loop {
+        // With too many calls at work, what comes next waits in the pipe.
+        let fds: Vec<i32> = [if calls.len() < MOST_CALLS { 0 } else { -1 }]
+        for c in calls { fds.push(c.from) }
+        let has = wait_fd(fds, [1u32 for _ in fds], -1)
+        let left: Vec<Call> = []
+        for i in 0..calls.len() {
+            if has[i + 1] != 0 {
+                let n = read_fd(calls[i].from, mut part)
+                if n == 0 {
+                    close_fd(calls[i].from)
+                    let _ = try wait_for(calls[i].pid)
+                    reply_line(if calls[i].said.is_empty() { rpc_error(calls[i].id, -32603, "the call ended without a word") } else { std.text.from_utf8_lossy(calls[i].said) })
+                    continue
+                }
+                calls[i].said.push_bytes(part[..n])
+            }
+            left.push(Call { id: calls[i].id.clone(), pid: calls[i].pid, from: calls[i].from, may_end: calls[i].may_end, said: calls[i].said.clone() })
+        }
+        calls = left
+        if has[0] == 0 { continue }
+        let n = read_fd(0, mut part)
+        if n == 0 { return }
+        let from: u64 = 0
+        for i in 0..n {
+            if part[i] != '\n' { continue }
+            line.push_bytes(part[from..i])
+            from = i + 1
+            hear_line(e, l, std.text.from_utf8_lossy(line), keeper, mut calls)?
+            line = []
+        }
+        line.push_bytes(part[from..n])
+        if line.len() > LONGEST_LINE { fail trouble("mcp: a message is too long") }
+    }
+}
+
+priv fn reply_line(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str("$text\n")) }
+
+pub fn rpc_error(id: str, code: i64, what: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quoted(what)}}}" }
+
+priv fn rpc_result(id: str, modern: bool, body: str) -> str {
+    let more = if modern { "\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":${server_info()}}," } else { "" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$more$body}}"
+}
+
+priv fn server_info() -> str { "{\"name\":\"bloodman\",\"title\":\"Bloodman sandboxes\",\"version\":\"$VERSION\"}" }
+
+/// The text at `path` in `v`, one key after the other.
+priv fn text_at(v: std.json.Value, path: Vec<str>) -> Option<str> {
+    let here = v.clone()
+    for k in path { if here.get_view(k) is .Some(next) { here = next.to_owned() } else { return .None } }
+    here.as_str()
+}
+
+priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Vec<Call>) needs { System } fails { Trouble } {
+    if line.trim() == "" { return }
+    let v = std.json.Value.parse(line) catch { _ => { reply_line(rpc_error("null", -32700, "this is not JSON")); return } }
+    let id = if v.get_view("id") is .Some(i) { i.encode() } else { "" }
+    let .Some(method) = text_at(v, ["method"]) else {
+        // An answer to a question: this server asks none.
+        if v.get_view("result") is .None && v.get_view("error") is .None { reply_line(rpc_error(if id == "" { "null" } else { id }, -32600, "this is not a request")) }
+        return
+    }
+    if id == "" {
+        if method == "notifications/cancelled" {
+            let which = if v.get_view("params") is .Some(p) { if p.get_view("requestId") is .Some(r) { r.encode() } else { "" } } else { "" }
+            let left: Vec<Call> = []
+            for c in calls {
+                if c.id == which && c.may_end {
+                    let _ = try signal_to(c.pid, SIGKILL)
+                    close_fd(c.from)
+                    let _ = try wait_for(c.pid)
+                } else { left.push(Call { id: c.id.clone(), pid: c.pid, from: c.from, may_end: c.may_end, said: c.said.clone() }) }
+            }
+            calls = left
+        }
+        return
+    }
+    let version = text_at(v, ["params", "_meta", "io.modelcontextprotocol/protocolVersion"])
+    let modern = version is .Some(_)
+    if version is .Some(asked) && asked != NEW_MCP {
+        reply_line("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"$NEW_MCP\"],\"requested\":${quoted(asked)}}}}")
+        return
+    }
+    match method {
+        "initialize" => {
+            let asked = text_at(v, ["params", "protocolVersion"]) ?? ""
+            let chosen = OLD_MCP[0].clone()
+            for o in OLD_MCP { if o == asked { chosen = o.clone() } }
+            reply_line(rpc_result(id, false, "\"protocolVersion\":\"$chosen\",\"capabilities\":{\"tools\":{}},\"serverInfo\":${server_info()},\"instructions\":${quoted(told_to_agent(l))}"))
+        }
+        "server/discover" => reply_line(rpc_result(id, true, "\"supportedVersions\":[\"$NEW_MCP\"],\"capabilities\":{\"tools\":{}},\"instructions\":${quoted(told_to_agent(l))},\"ttlMs\":0,\"cacheScope\":\"private\"")),
+        "ping" => reply_line(rpc_result(id, modern, "")),
+        "tools/list" => reply_line(rpc_result(id, modern, "\"tools\":${tool_list(l)}${if modern { ",\"ttlMs\":0,\"cacheScope\":\"private\"" } else { "" }}")),
+        "tools/call" => begin_call(e, l, id, modern, v, keeper, mut calls)?,
+        _ => reply_line(rpc_error(id, -32601, "there is no method $method")),
+    }
+}
+
+/// Works on a call in a process of its own, so that others can go on meanwhile.
+priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.Value, keeper: i32, mut calls: Vec<Call>) needs { System } fails { Trouble } {
+    let name = text_at(v, ["params", "name"]) ?? ""
+    if !"sandbox_start sandbox_exec sandbox_list sandbox_remove".split(" ").contains(name) { reply_line(rpc_error(id, -32602, "Unknown tool: $name")); return }
+    let given = (try (v.get("params") ?? v.clone()).get("arguments")).ok() ?? std.json.Value.from_u64(0)
+    let sandbox = text_at(given, [if name == "sandbox_start" { "name" } else { "sandbox" }]) ?? ""
+    if name == "sandbox_start" {
+        if sandbox == "" { sandbox = "agent-${new_id()?[..8]}" }
+        // Said before it starts, so that it is stopped later whatever happens here.
+        if (try check_id(sandbox)).is_ok() { let _ = write_fd(keeper, std.bytes.of_str("$sandbox\n")) }
+    }
+    let (ours, theirs) = pipe_pair()?
+    let pid = fork_now()?
+    if pid == 0 {
+        let _ = try control("end with the server", 1, SIGKILL.to_u64())
+        close_fd(keeper)
+        close_fd(ours)
+        let (text, bad) = match try {
+            match name {
+                "sandbox_start" => start_for_agent(e, l, sandbox, text_at(given, ["image"]) ?? "")?,
+                "sandbox_exec" => exec_for_agent(e, l, sandbox, given)?,
+                "sandbox_list" => list_for_agent(e, l),
+                _ => remove_for_agent(e, l, sandbox)?,
+            }
+        } { .Ok(t) => (t, false), .Err(t) => (t.what.clone(), true) }
+        let _ = write_fd(theirs, std.bytes.of_str(rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${quoted(text)}}],\"isError\":$bad")))
+        exit_now(0)
+    }
+    close_fd(theirs)
+    calls.push(Call { id: id.clone(), pid, from: ours, may_end: name == "sandbox_exec" || name == "sandbox_list", said: [] })
+}
+
+/// Starts a process that outlives this one, however it ends, and then stops the sandboxes whose names
+/// it was told. Answers where to tell them.
+priv fn watch_over(e: Engine, l: McpLimits) -> i32 needs { System } fails { Trouble } {
+    let (ours, theirs) = pipe_pair()?
+    if fork_now()? > 0 { close_fd(ours); return theirs }
+    close_fd(theirs)
+    new_session()
+    let _ = try {
+        let nothing = open_fd("/dev/null", O_RDWR)?
+        for i in 0..3 { move_fd(nothing, i.to_i32())? }
+        let told: Vec<u8> = []
+        let part = [0u8; 4096]
+        loop {
+            let n = read_fd(ours, mut part)
+            if n == 0 { break }
+            told.push_bytes(part[..n])
+        }
+        let names = std.text.from_utf8_lossy(told).split("\n")
+        // One that was just being started has its own process by now, and is stopped once it runs.
+        std.time.sleep(std.time.millis(200))
+        for c in own_sandboxes(e, l) {
+            if !names.contains(c.name) || !keeper_lives(c) { continue }
+            for _ in 0..200 { if runs_now(e, c) || !keeper_lives(c) { break }; std.time.sleep(std.time.millis(50)) }
+            let _ = try run_own(e, ["stop", c.id.clone()], "", 60)
+        }
+    }
+    exit_now(0)
+    -1
+}
+
+priv fn own_sandboxes(e: Engine, l: McpLimits) -> Vec<Container> needs { System } { [c.clone() for c in all_containers(e) if c.wishes.sandbox is .Some(_) && c.wishes.labels.contains(l.label)] }
+
+priv fn own_sandbox(e: Engine, l: McpLimits, name: str) -> Container needs { System } fails { Trouble } {
+    let all = own_sandboxes(e, l)
+    for c in all { if name != "" && (c.name == name || c.id == name) { return c.clone() } }
+    fail trouble("there is no sandbox \"$name\". ${if all.is_empty() { "Make one with sandbox_start" } else { "There are: ${std.text.join([c.name.clone() for c in all], ", ")}" }}")
+}
+
+/// Whether the person who set the limits lets the agent use this image.
+pub fn image_allowed(images: Vec<str>, word: str) -> bool fails { Trouble } {
+    let full = parse_image(word)?.full
+    if images.is_empty() { return full.starts_with("docker.io/") }
+    for i in images {
+        if i.ends_with("*") {
+            let start = i[..i.len() - 1].clone()
+            if word.starts_with(start) || full.starts_with(start) { return true }
+        } else if parse_image(i)?.full == full { return true }
+    }
+    false
+}
+
+priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str needs { System } fails { Trouble } {
+    check_id(name)?
+    let lock = open_fd("${e.data}/${l.label.replace("=", "-")}.lock", O_RDWR | O_CREAT)?
+    lock_fd(lock)?
+    let mine = own_sandboxes(e, l)
+    let known: Option<Container> = .None
+    for c in mine { if c.name == name { known = .Some(c.clone()) } }
+    if known is .Some(c) {
+        if image != "" && parse_image(image)?.full != c.image { fail trouble("the sandbox $name is made from ${c.image}. Choose another name, or remove it first") }
+        if runs_now(e, c) { return "$name is running already.\n${rules_of(c)}" }
+        let t = run_own(e, ["start", c.id.clone()], "", 300)?
+        if t.code != 0 { fail trouble(t.err.text()) }
+        return "$name runs again, with its files as they were.\n${rules_of(c)}"
+    }
+    if image == "" { fail trouble("say which image the sandbox is made from, such as debian:stable or node:22") }
+    if !image_allowed(l.images, image)? { fail trouble("the image $image is not allowed here. ${if l.images.is_empty() { "Use one of Docker Hub" } else { "Allowed: ${std.text.join(l.images, ", ")}" }}, or ask the person to start bloodman mcp with --image") }
+    for c in all_containers(e) { if c.name == name { fail trouble("the name $name is taken; choose another") } }
+    if mine.len() >= l.most { fail trouble("there are ${mine.len()} sandboxes, and ${l.most} are allowed: ${std.text.join([c.name.clone() for c in mine], ", ")}. Use one of them, or remove one that is not needed") }
+    let args: Vec<str> = ["sandbox", "run", "-d", "--name=$name", "--label=${l.label}", "--workspace=${l.workspace}"]
+    for a in l.allow { args.push("--allow=$a") }
+    for k in l.keys { args.push("--key=$k") }
+    for (option, value) in [("memory", l.memory.clone()), ("cpus", l.cpus.clone()), ("kernel", l.kernel.clone()), ("owner", l.owner.clone())] { if value != "" { args.push("--$option=$value") } }
+    args.push("--")
+    args.push(image.clone())
+    let t = run_own(e, args, "", 900)?
+    if t.code != 0 { fail trouble(if t.late { "the sandbox was not ready after 15 minutes" } else { t.err.text() }) }
+    "$name is ready.\n${rules_of(own_sandbox(e, l, name)?)}"
+}
+
+/// What a sandbox may do, for the agent to know before it tries.
+priv fn rules_of(c: Container) -> str {
+    let s = c.wishes.sandbox.clone() ?? SandboxWishes {}
+    let files = if s.workspace == "" { "It shares no files with the machine." } else { "It shares ${s.workspace}${if s.read_only { ", read-only" } else { "" }}, at the same path, and commands start there." }
+    "$files\n${if s.allow.is_empty() { "It reaches no hosts." } else { "It reaches only: ${std.text.join(s.allow, " ")}" }}"
+}
+
+priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value) -> str needs { System } fails { Trouble } {
+    let command = text_at(given, ["command"]) ?? ""
+    if command.trim() == "" { fail trouble("say which command to run, as a line for sh") }
+    let seconds: u64 = 120
+    if given.get_view("timeout_seconds") is .Some(t) { seconds = t.as_u64() ?? 0 }
+    if seconds == 0 || seconds > 3600 { fail trouble("timeout_seconds is a whole number from 1 to 3600") }
+    let c = own_sandbox(e, l, name)?
+    if !runs_now(e, c) { fail trouble("the sandbox ${c.name} is stopped. Call sandbox_start with its name to go on with it") }
+    let args: Vec<str> = ["exec", "-i"]
+    if text_at(given, ["workdir"]) is .Some(dir) && dir != "" {
+        if !dir.starts_with("/") { fail trouble("workdir is a path that starts with /") }
+        args.push("--workdir=$dir")
+    }
+    for a in [c.id.clone(), "sh", "-c", command.clone()] { args.push(a.clone()) }
+    let log = "${box_of(e, c.id)}/proxy.log"
+    let before = reach_rows(std.sys.Fs.read_text(log) ?? "").len()
+    let clock = std.time.Timer.start()
+    let t = run_own(e, args, text_at(given, ["input"]) ?? "", seconds)?
+    let took = clock.elapsed_ms()
+    if !t.late && t.code == 1 && t.err.text().starts_with("bloodman: ") { fail trouble(t.err.text()) }
+    let refused: Vec<str> = []
+    let rows = reach_rows(std.sys.Fs.read_text(log) ?? "")
+    if rows.len() > before { for r in rows.slice(before, rows.len()) { if r.verdict == "deny" && !refused.contains(r.target) { refused.push(r.target.clone()) } } }
+    let all = if t.late { "ended after $seconds seconds, its time limit" } else { "exit code ${t.code}, after ${took / 1000}.${took % 1000 / 100} seconds" }
+    for (title, text) in [("stdout", t.out.text()), ("stderr", t.err.text())] { if text != "" { all.push("\n--- $title\n$text") } }
+    if !refused.is_empty() {
+        all.push("\n--- refused hosts\n${std.text.join(refused, " ")}\nOnly the person can open a host: sudo bloodman sandbox allow ${c.name} HOST")
+    }
+    all
+}
+
+priv fn list_for_agent(e: Engine, l: McpLimits) -> str needs { System } {
+    let all = own_sandboxes(e, l)
+    if all.is_empty() { return "There are no sandboxes. Up to ${l.most} are allowed." }
+    let lines = ["${c.name}: ${if runs_now(e, c) { "running" } else { "stopped" }}, from ${c.image}, made ${c.created}" for c in all]
+    "${std.text.join(lines, "\n")}\n${all.len()} of ${l.most} allowed"
+}
+
+priv fn remove_for_agent(e: Engine, l: McpLimits, name: str) -> str needs { System } fails { Trouble } {
+    let c = own_sandbox(e, l, name)?
+    // Stopped first and not forced, so that what it wrote to the shared directory is complete.
+    let s = run_own(e, ["stop", c.id.clone()], "", 60)?
+    let t = run_own(e, ["rm", "-f", c.id.clone()], "", 60)?
+    if t.code != 0 { fail trouble(t.err.text()) }
+    "${c.name} is removed.${if s.err.text() == "" { "" } else { "\n${s.err.text()}" }}"
+}
+
+/// The start and the end of what may be a long text.
+pub struct Ends {
+    pub first: Vec<u8> = []
+    pub last: Vec<u8> = []
+    pub dropped: u64 = 0
+}
+
+pub fn Ends.add(mut s: Ends, bytes: [u8], room: u64) {
+    let fits = std.num.min<u64>(room - std.num.min<u64>(room, s.first.len()), bytes.len())
+    s.first.push_bytes(bytes[..fits])
+    s.last.push_bytes(bytes[fits..])
+    // Not at every turn, because it copies.
+    if s.last.len() > 2 * room + 65536 { s.cut(room) }
+}
+
+pub fn Ends.cut(mut s: Ends, room: u64) {
+    if s.last.len() <= room { return }
+    let over = s.last.len() - room
+    s.dropped += over
+    s.last = s.last[over..].to_vec()
+}
+
+pub fn Ends.text(s: Ends) -> str {
+    let first = std.text.from_utf8_lossy(s.first)
+    let last = std.text.from_utf8_lossy(s.last)
+    if s.dropped == 0 { "$first$last" } else { "$first\n[... ${s.dropped} bytes left out; write long output to a file and read parts of it ...]\n$last" }
+}
+
+priv struct Ran { code: i32, late: bool, out: Ends, err: Ends }
+
+/// Runs this same program with `args`, for at most `seconds`, and keeps the ends of what it prints.
+priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran needs { System } fails { Trouble } {
+    let argv: Vec<str> = ["bloodman", "--data", e.data.clone()]
+    for a in args { argv.push(a.clone()) }
+    let (in_read, in_write) = pipe_pair()?
+    let (out_read, out_write) = pipe_pair()?
+    let (err_read, err_write) = pipe_pair()?
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            let _ = control("end with the call", 1, SIGKILL.to_u64())?
+            move_fd(in_read, 0)?
+            move_fd(out_write, 1)?
+            move_fd(err_write, 2)?
+            exec_now("/proc/self/exe", argv, [w.to_str() ?? "" for w in std.os.environ_bytes()])?
+        } catch { Trouble { what } => say(2, "bloodman: $what") }
+        exit_now(1)
+    }
+    for fd in [in_read, out_write, err_write] { close_fd(fd) }
+    // Written by another process, because the program may print before it has read everything.
+    let writer = if input == "" { 0 } else { fork_now()? }
+    if input != "" && writer == 0 {
+        let _ = try control("end with the call", 1, SIGKILL.to_u64())
+        let _ = write_fd(in_write, std.bytes.of_str(input))
+        exit_now(0)
+    }
+    close_fd(in_write)
+    let r = Ran { code: 0, late: false, out: Ends {}, err: Ends {} }
+    let part = [0u8; 65536]
+    let clock = std.time.Timer.start()
+    while out_read >= 0 || err_read >= 0 {
+        let past = clock.elapsed_ms()
+        if past >= seconds * 1000 { r.late = true; break }
+        let has = wait_fd([out_read, err_read], [1, 1], (seconds * 1000 - past).to_i32())
+        if has[0] != 0 {
+            let n = read_fd(out_read, mut part)
+            if n == 0 { close_fd(out_read); out_read = -1 } else { r.out.add(part[..n], SHOWN) }
+        }
+        if has[1] != 0 {
+            let n = read_fd(err_read, mut part)
+            if n == 0 { close_fd(err_read); err_read = -1 } else { r.err.add(part[..n], SHOWN) }
+        }
+    }
+    if r.late { let _ = signal_to(pid, SIGKILL)? }
+    if writer > 0 { let _ = try signal_to(writer, SIGKILL); let _ = try wait_for(writer) }
+    close_fd(out_read)
+    close_fd(err_read)
+    r.code = wait_for(pid)?
+    r.out.cut(SHOWN)
+    r.err.cut(SHOWN)
+    r
+}
+
+/// What every agent is told once, before it uses a tool.
+priv fn told_to_agent(l: McpLimits) -> str {
+    let files = if l.workspace == "none" { "They share no files with the machine." } else { "They share one directory with the machine, ${l.workspace.replace(":ro", " (read-only)")}, at the same path." }
+    let hosts = if l.allow.is_empty() { "They reach no hosts." } else { "They reach only these hosts, through a proxy that the usual variables name: ${std.text.join(l.allow, " ")}." }
+    "Sandboxes are virtual machines, each from a container image, in which you can run anything as root without harm to the machine. $files $hosts A person set these limits, and you can't change them: when you need more, say what and why.\nStart one with sandbox_start, run commands with sandbox_exec, and use the same one again for the same work. Git commits made inside stay inside; to take them out, run git bundle create NAME.bundle HEAD there, and git fetch NAME.bundle HEAD outside."
+}
+
+priv fn tool(name: str, title: str, what: str, fields: str, required: Vec<str>, hints: str) -> str {
+    "{\"name\":\"$name\",\"title\":\"$title\",\"description\":${quoted(what)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$fields},\"required\":${quoted_list(required)},\"additionalProperties\":false},\"annotations\":{$hints}}"
+}
+
+priv fn field(name: str, kind: str, what: str) -> str { "\"$name\":{\"type\":\"$kind\",\"description\":${quoted(what)}}" }
+
+pub fn tool_list(l: McpLimits) -> str {
+    let images = if l.images.is_empty() { "An image of Docker Hub, such as debian:stable or node:22" } else { "One of: ${std.text.join(l.images, ", ")}" }
+    let which = field("sandbox", "string", "The sandbox's name")
+    let all: Vec<str> = [
+        tool(
+            "sandbox_start", "Start a sandbox",
+            "Makes a virtual machine from a container image and answers its name. With the name of one that is stopped, goes on with it, files and all. The first use of an image downloads it. Sandboxes stop when your session ends and keep their files; at most ${l.most} can exist.",
+            "${field("image", "string", "$images. Not needed to go on with a stopped sandbox")},${field("name", "string", "A name of your choice, of letters, digits, _ and -")}", [],
+            "\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":false,\"openWorldHint\":true",
+        ),
+        tool(
+            "sandbox_exec", "Run a command in a sandbox",
+            "Runs a line of sh as root in a running sandbox and answers its exit code, stdout, stderr, and any hosts it was refused. Nothing can be typed in while it runs. Long output is cut in the middle. To write a file, give its text as input to: cat > FILE",
+            "$which,${field("command", "string", "A line for sh, which may use pipes and &&")},${field("workdir", "string", "The directory to run in, by default the shared one or the image's own")},${field("input", "string", "Text for the command's standard input")},\"timeout_seconds\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":3600,\"description\":\"The command is ended after this time. By default 120\"}",
+            ["sandbox", "command"], "\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false,\"openWorldHint\":${!l.allow.is_empty()}",
+        ),
+        tool("sandbox_list", "List sandboxes", "Lists your sandboxes, running and stopped.", "", [], "\"readOnlyHint\":true,\"openWorldHint\":false"),
+        tool(
+            "sandbox_remove", "Remove a sandbox", "Ends a sandbox and deletes what is only in it, such as installed packages and Git commits made inside. Files in the shared directory stay.", which, ["sandbox"],
+            "\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false,\"openWorldHint\":false",
+        ),
+    ]
+    "[${std.text.join(all, ",")}]"
+}

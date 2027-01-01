@@ -6,7 +6,7 @@ priv const SANDBOX_HELP: str = """
     do anything inside it. It sees one directory of this machine, and reaches only the hosts it is allowed.
 
     usage: bloodman sandbox run [OPTIONS] IMAGE [COMMAND ...]
-             --name NAME, --rm, -d (leave it running), -e K=V, -w DIR, -u USER
+             --name NAME, --rm, -d (leave it running), -e K=V, -w DIR, -u USER, --label K=V
              --workspace DIR[:ro]   the directory it shares, by default the current one; none for nothing
              --share-git            lets it change the project's .git directory, which is read-only otherwise:
                                     its hooks and settings can run commands on this machine
@@ -16,7 +16,7 @@ priv const SANDBOX_HELP: str = """
                                     and is added to what the sandbox sends to that API
              --memory 4g, --cpus N, --kernel FILE
            bloodman sandbox allow NAME HOST ...   lets a sandbox reach more, at once
-           bloodman sandbox log NAME              what it reached, and what it was refused
+           bloodman sandbox log [--json] NAME     what it reached, and what it was refused
 
     ps, logs, exec, stop, start, rm and inspect work for sandboxes as they do for containers.
     """
@@ -36,8 +36,9 @@ pub fn sandbox_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails 
             0
         }
         "log" => {
-            let c = find_container(e, split_words(more, "", "", "", 99)?.id()?)?
-            out(std.sys.Fs.read_text("${box_of(e, c.id)}/proxy.log") ?? "")
+            let w = split_words(more, "json", "", "", 99)?
+            let text = std.sys.Fs.read_text("${box_of(e, find_container(e, w.id()?)?.id)}/proxy.log") ?? ""
+            out(if w.has("json") { "${std.json.encode(reach_rows(text))}\n" } else { text })
             0
         }
         "help" | "--help" | "-h" => { out("$SANDBOX_HELP\n"); 0 }
@@ -51,7 +52,7 @@ priv fn fact(file: str, name: str) -> u64 needs { System } {
     0
 }
 
-priv fn read_workspace(word: str) -> (str, bool) needs { System } fails { Trouble } {
+pub fn read_workspace(word: str) -> (str, bool) needs { System } fails { Trouble } {
     if word == "none" { return ("", false) }
     let read_only = word.ends_with(":ro")
     let given = if read_only { word[..word.len() - 3].clone() } else { word.clone() }
@@ -64,8 +65,8 @@ priv fn read_workspace(word: str) -> (str, bool) needs { System } fails { Troubl
 
 priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let w = split_words(
-        args, "detach rm interactive tty share-git", "name env workspace allow key workdir user memory cpus kernel",
-        "d=detach i=interactive t=tty e=env w=workdir u=user m=memory", 1,
+        args, "detach rm interactive tty share-git", "name env workspace allow key workdir user memory cpus kernel label owner",
+        "d=detach i=interactive t=tty e=env w=workdir u=user m=memory l=label", 1,
     )?
     if w.rest.is_empty() { fail trouble("sandbox run: which image?") }
     for tool in [qemu_name(), "qemu-img", "mkfs.ext4"] {
@@ -91,6 +92,8 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         let owner = must_run(["stat", "-c", "%u %g", workspace.clone()])?.trim().split(" ")
         s.uid = number(owner[0], "user")?.to_u32()
         s.gid = number(owner[1], "group")?.to_u32()
+        // Set by `bloodman mcp`: whoever may start that as root must not get at files of others with it.
+        if w.get("owner") != "" && w.get("owner") != owner[0] { fail trouble("$workspace does not belong to the user who started this, so it is not shared") }
     } else {
         // With nothing to share, QEMU needs no rights of anyone here.
         s.uid = NOBODY
@@ -102,7 +105,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         id: id.clone(), name: w.get("name"), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(), defaults: image.defaults.clone(), created: now_text(),
         wishes: Wishes {
             command: w.rest.slice(1, w.rest.len()), env, cwd: w.get("workdir"), user: w.get("user"), network: "none", hostname: if w.get("name") != "" { w.get("name") } else { id[..12].clone() },
-            remove: w.has("rm"), sandbox: .Some(s.clone()),
+            remove: w.has("rm"), labels: w.all("label"), sandbox: .Some(s.clone()),
         },
     }
     save_new(e, mut c)?
