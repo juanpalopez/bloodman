@@ -52,6 +52,28 @@ check "exec exit code" 5 "$("$V" exec web sh -c 'exit 5'; echo $?)"
 check "exec input" "typed" "$(echo typed | "$V" exec -i web cat)"
 check "same name twice" 125 "$("$V" run --name web alpine true >/dev/null 2>&1; echo $?)"
 check "rm needs force" 1 "$("$V" rm web >/dev/null 2>&1; echo $?)"
+"$V" run -d --name echo -p 127.0.0.1:18777:80 alpine nc -lk -p 80 -e cat >/dev/null; sleep 0.3
+check "a port carries all bytes both ways, and the end" "same same" "$(python3 -I -c '
+import hashlib, os, socket, threading
+data = os.urandom(1 << 20) * 16
+def one(slow):
+    s = socket.create_connection(("127.0.0.1", 18777), 20); got = hashlib.sha256()
+    t = threading.Thread(target=lambda: (s.sendall(data), s.shutdown(1))); t.start()
+    while b := s.recv(1 << 16): got.update(b)
+    t.join(); return "same" if got.digest() == hashlib.sha256(data).digest() else "different"
+print(one(0), one(0))')"
+"$V" rm -f echo >/dev/null
+check "the port is free again" 0 "$(ss -ltn | grep -c 127.0.0.1:18777)"
+check "nobody else may enter the data" 700 "$(stat -c %a "$BLOODMAN_DATA")"
+python3 -I -c "import socket,time; s=socket.create_server(('', 18778)); time.sleep(20)" & HERE=$!; sleep 0.5
+ip netns add bmnear; ip link add bmnear0 type veth peer name eth0 netns bmnear; ip addr add 10.214.77.1/24 dev bmnear0; ip link set bmnear0 up
+ip -n bmnear addr add 10.214.77.2/24 dev eth0; ip -n bmnear link set eth0 up; ip -n bmnear route add default via 10.214.77.1
+check "a neighbour reaches the machine, but no port that is not published" "open closed" "$(ip netns exec bmnear timeout 2 bash -c "echo >/dev/tcp/10.214.77.1/18778" 2>/dev/null && echo open || echo closed) $(ip netns exec bmnear timeout 2 bash -c "echo >/dev/tcp/$ip/80" 2>/dev/null && echo open || echo closed)"
+ip link del bmnear0; ip netns del bmnear; kill $HERE
+"$V" run -d --name quiet -e TOKEN=hush-hush alpine sleep 60 >/dev/null; "$V" exec -e TOKEN=hush-hush quiet sh -c 'sleep 2; echo $TOKEN' >"$BLOODMAN_DATA/told" & sleep 1
+check "secrets do not show in the list of processes" 0 "$(ps -eo args | grep -v "sh -c" | grep -c 'TOKEN=hush-hus[h]')"; wait $!
+check "but arrive" "hush-hush hush-hush" "$(cat "$BLOODMAN_DATA/told") $("$V" exec quiet sh -c 'echo $TOKEN')"; "$V" rm -f quiet >/dev/null
+check "exec leaves the person's terminal alone" 0 "$(script -qec "$V exec -u 1234 web true; stat -c %u \$(tty)" /dev/null </dev/null | tr -d '\r' | tail -1)"
 "$V" exec web touch /mark
 check "stop" "web" "$("$V" stop -t 1 web)"
 check "status after stop" "exited (137)" "$("$V" ps -a | grep -o 'exited ([0-9?]*)')"
@@ -61,6 +83,6 @@ check "rm --force" "web" "$("$V" rm -f web)"
 
 for i in 1 2 3 4 5 6; do "$V" run --rm alpine echo "$i" & done >"$BLOODMAN_DATA/many"; wait
 check "six at once" "1 2 3 4 5 6" "$(sort "$BLOODMAN_DATA/many" | tr '\n' ' ' | sed 's/ $//')"
-check "nothing left" "0 0 0" "$(ls "$BLOODMAN_DATA/containers" | wc -l) $(grep -c "$BLOODMAN_DATA" /proc/mounts) $(ls /sys/class/net | grep -c ^vs)"
+check "nothing left" "0 0 0" "$(ls "$BLOODMAN_DATA/containers" | wc -l) $(grep -c "$BLOODMAN_DATA" /proc/mounts) $(ls /sys/class/net | grep -cE '^bm[0-9a-f]{10}$')"
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

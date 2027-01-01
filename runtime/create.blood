@@ -62,7 +62,7 @@ pub fn create(s: Setup, o: CreateOptions) -> Record needs { System } fails { Tro
     }
     let group = cgroup_path(spec.linux.cgroup, o.id, s.systemd)
     let r = Record {
-        id: o.id.clone(), bundle: bundle.clone(), rootfs: rootfs.clone(), cgroup: group,
+        id: o.id.clone(), bundle: bundle.clone(), rootfs: rootfs.clone(), cgroup: group, scope: s.systemd && is_scope(group),
         created: std.time.format_rfc3339(std.sys.Clock.wall()),
     }
     for n in spec.linux.namespaces { if n.kind == "user" { r.user_ns = true } }
@@ -148,13 +148,14 @@ pub fn connect_to(path: str) -> i32 needs { System } fails { Trouble } {
 }
 
 priv fn enter_cgroup(spec: Spec, r: Record) -> bool needs { System } fails { Trouble } {
-    let made = make_cgroup(r.cgroup)
-    let joined: Result<(), Trouble> = if made { try join_cgroup(r.cgroup, r.pid) } else { .Err(trouble("make the cgroup ${r.cgroup}: permission denied")) }
+    let res = spec.linux.resources.clone() ?? Resources {}
+    if r.scope { start_scope(r.cgroup, r.id, r.pid, res)? }
+    let made = r.scope || make_cgroup(r.cgroup)
+    let joined: Result<(), Trouble> = if r.scope { .Ok(()) } else if made { try join_cgroup(r.cgroup, r.pid) } else { .Err(trouble("make the cgroup ${r.cgroup}: permission denied")) }
     if joined is .Err(e) {
         if (std.os.current_euid() ?? 0) != 0 { return false }
         fail trouble(e.what)
     }
-    let res = spec.linux.resources.clone() ?? Resources {}
     limit_cgroup(r.cgroup, res)?
     let rules = res.devices.clone()
     rules.append_move(usual_devices())

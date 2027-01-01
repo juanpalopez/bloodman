@@ -63,6 +63,7 @@ pub fn GitPlaces.lock(mut g: GitPlaces, path: str) {
 /// Looks through the whole shared directory, because Git also goes into the modules of a project.
 pub fn find_git(root: str) -> GitPlaces needs { System } fails { Trouble } {
     let g = GitPlaces {}
+    if is_store(root) { fail trouble("$root is a bare Git repository, so the sandbox could change Git's settings in it; share another directory, or give --share-git to allow that") }
     let todo: Vec<str> = [""]
     while (try todo.pop()).ok() is .Some(dir) {
         let here = if dir == "" { root.clone() } else { "$root/$dir" }
@@ -71,15 +72,72 @@ pub fn find_git(root: str) -> GitPlaces needs { System } fails { Trouble } {
             if f.name == ".git" {
                 if f.kind is .Symlink { fail trouble("$root/$path is a link, so the sandbox could change Git's data through it; share another directory, or give --share-git to allow that") }
                 g.lock(path)
-                if f.kind is .Dir {
-                    g.stores.push(path.clone())
-                    for file in ["config", "config.worktree"] { lock_named(mut g, root, dir, path, std.sys.Fs.read_text("$root/$path/$file") ?? "") }
-                }
-                lock_named(mut g, root, dir, path, std.sys.Fs.read_text("$here/.gitmodules") ?? "")
+                if f.kind is .Dir { lock_store(mut g, root, dir, path) } else { lock_named_store(mut g, root, dir, path)? }
+                lock_named(mut g, root, dir, path, read_some("$here/.gitmodules"))
             } else if f.kind is .Dir { todo.push(path) }
         }
+        // A bare repository has no `.git`, and Git uses its settings for whoever stands in it.
+        if dir != "" && is_store(here) { g.lock(dir); lock_store(mut g, root, dir, dir) }
     }
     g
+}
+
+/// The start of a file that the sandbox may have made. Never waits, as a pipe would make it, and never
+/// reads without end.
+priv fn read_some(path: str) -> str needs { System } {
+    let fd = open_fd(path, O_RDONLY | O_NONBLOCK | O_NOCTTY) catch { Trouble { .. } => return "" }
+    defer close_fd(fd)
+    let text: std.bytes.Bytes = std.bytes.Bytes.new()
+    let part = [0u8; 16384]
+    while text.len() < 1 << 20 {
+        let n = read_fd(fd, mut part)
+        if n == 0 { break }
+        text.push_bytes(part[..n])
+    }
+    std.text.from_utf8_lossy(text.view_of())
+}
+
+priv fn is_store(path: str) -> bool needs { System } {
+    for name in ["HEAD", "objects", "refs"] { if !(std.sys.Fs.exists("$path/$name") ?? false) { return false } }
+    true
+}
+
+/// Notes the Git directory `store` and what its settings name. `tree` is where its files are.
+priv fn lock_store(mut g: GitPlaces, root: str, tree: str, store: str) needs { System } {
+    let covered = false
+    for s in g.stores { if store == s || store.starts_with("$s/") { covered = true } }
+    if !covered { g.stores.push(store.clone()) }
+    for file in ["config", "config.worktree"] { lock_named(mut g, root, tree, store, read_some("$root/$store/$file")) }
+}
+
+/// Follows a `.git` that is a file. It names the Git directory, which can have any name and lie anywhere,
+/// and for a worktree that one names another in `commondir`.
+priv fn lock_named_store(mut g: GitPlaces, root: str, tree: str, path: str) needs { System } fails { Trouble } {
+    let line = read_some("$root/$path").split("\n")[0].trim().clone()
+    if !line.starts_with("gitdir:") { return }
+    let from = tree.clone()
+    let named = line[7..].trim().clone()
+    for _ in 0..2 {
+        let .Some(place) = real_place(mut g, root, from, named)? else { return }
+        g.lock(place)
+        lock_store(mut g, root, tree, place)
+        named = read_some("$root/$place/commondir").trim().clone()
+        if named == "" { return }
+        from = place
+    }
+}
+
+/// Where a Git directory named in a file really is, below `root`. Nothing when it is outside or missing.
+priv fn real_place(mut g: GitPlaces, root: str, from: str, named: str) -> Option<str> needs { System } fails { Trouble } {
+    let written = place_below(root, from, named)
+    let full = std.sys.Fs.resolve(if named.starts_with("/") { named.clone() } else { "$root/$from/$named" }) catch {
+        std.sys.IoError { .. } => { if written is .Some(p) { g.missing.push(p.clone()) }; return .None }
+    }
+    if full == root { fail trouble("the Git directory of a project in $root is $root itself, so the sandbox could change Git's settings; share another directory, or give --share-git to allow that") }
+    let inside = full.starts_with("$root/")
+    // By way of a link that the sandbox can change, it could lead Git somewhere else.
+    if written is .Some(p) { if !inside || full != "$root/$p" { fail trouble("$root/$p, where Git's data is, goes through a link that the sandbox could change; share another directory, or give --share-git to allow that") } }
+    if inside { .Some(full[root.len() + 1..].clone()) } else { .None }
 }
 
 priv fn lock_named(mut g: GitPlaces, root: str, tree: str, store: str, text: str) needs { System } {
@@ -117,14 +175,19 @@ pub fn git_mounts(root: str, at: str, g: GitPlaces) -> Vec<Mount> {
     out
 }
 
+/// The Git data that was there before the sandbox. To be read before the container ends, because
+/// `--rm` deletes the list with everything else.
+pub fn known_git(e: Engine, c: Container) -> Vec<str> needs { System } {
+    (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
+}
+
 /// Warns of Git data that came to be in the sandbox, which Git would trust like any other.
-pub fn warn_of_new_git(e: Engine, c: Container) needs { System } {
+pub fn warn_of_new_git(c: Container, old: Vec<str>) needs { System } {
     let .Some(s) = c.wishes.sandbox else { return }
     if s.workspace == "" || s.read_only || s.share_git { return }
-    let old = (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
     let now = find_git(s.workspace) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
     for p in now.locked {
-        if last_part(p) == ".git" && !old.contains(p) {
+        if (last_part(p) == ".git" || now.stores.contains(p)) && !old.contains(p) {
             std.sys.Stdio.eprintln("bloodman: careful: the sandbox made ${s.workspace}/$p. Its settings and hooks can run commands on this machine when you use Git there, so look at them first")
         }
     }

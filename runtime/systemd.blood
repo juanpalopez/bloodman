@@ -1,0 +1,123 @@
+/// The groups that systemd makes. Where it runs, Docker and Podman ask it for a *scope*, a unit around
+/// processes that it did not start, because a group that it knows nothing of can lose its limits when
+/// systemd sets its own. Only for cgroup version 2: on version 1 the group is made directly.
+namespace bloodman
+
+priv const MANAGER: str = "org.freedesktop.systemd1.Manager"
+priv const NO_LIMIT: str = "18446744073709551615"
+
+/// True when the group at `path` is for systemd to make.
+pub fn is_scope(path: str) -> bool needs { System } {
+    path.ends_with(".scope") && cgroup_two() && (std.sys.Fs.exists("/run/systemd/system") ?? false)
+}
+
+/// What systemd must know of the limits, as the words that `busctl` takes: name, type, value.
+pub fn unit_limits(r: Resources) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for (_, file, value) in cgroup_writes(r, true) {
+        let name = match file {
+            "memory.max" => "MemoryMax",
+            "memory.high" => "MemoryHigh",
+            "memory.low" => "MemoryLow",
+            "memory.min" => "MemoryMin",
+            "memory.swap.max" => "MemorySwapMax",
+            "cpu.weight" => "CPUWeight",
+            "io.weight" => "IOWeight",
+            "pids.max" => "TasksMax",
+            "cpu.max" => "CPUQuotaPerSecUSec",
+            "cpuset.cpus" => "AllowedCPUs",
+            "cpuset.mems" => "AllowedMemoryNodes",
+            _ => continue,
+        }
+        if file.starts_with("cpuset.") {
+            let bits = bits_of(value)
+            if bits.is_empty() { continue }
+            let words: Vec<str> = [name.clone(), "ay", "${bits.len()}"]
+            for b in bits { words.push("$b") }
+            out.push(words)
+        } else if file == "cpu.max" {
+            let words = value.split(" ")
+            let period = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 100000 }
+            if period == 0 { continue }
+            // systemd keeps hundredths of a processor, so it is rounded up to them.
+            let quota: Option<u64> = try std.num.parse_u64(words[0])
+            let share = if quota is .Some(quota) { "${(quota * 1000000 / period + 9999) / 10000 * 10000}" } else { NO_LIMIT.clone() }
+            out.push([name.clone(), "t", share])
+            out.push(["CPUQuotaPeriodUSec", "t", "$period"])
+        } else if value == "max" {
+            out.push([name.clone(), "t", NO_LIMIT.clone()])
+        } else {
+            let number: Option<u64> = try std.num.parse_u64(value)
+            if number is .Some(n) { out.push([name.clone(), "t", "$n"]) }
+        }
+    }
+    out
+}
+
+/// `0-2,8` as bytes, the lowest number in the lowest bit of the first. Empty when it cannot be read.
+priv fn bits_of(list: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for part in list.trim().split(",") {
+        let ends = part.trim().split("-")
+        let first = std.num.parse_u64(ends[0]) ?? 99999
+        let last = std.num.parse_u64(ends[ends.len() - 1]) ?? 99999
+        if last > 8191 || first > last { return [] }
+        for n in first..last + 1 {
+            let at = n / 8
+            while out.len() <= at { out.push(0) }
+            out[at] = out[at] | (1 << (n % 8))
+        }
+    }
+    out
+}
+
+priv fn ask_systemd(method: str, rest: Vec<str>) -> Told needs { System } fails { Trouble } {
+    let words: Vec<str> = ["busctl", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", MANAGER.clone(), method.clone()]
+    words.append_move(rest.clone())
+    run_tool(words)?
+}
+
+/// Makes the scope at `path` with the process in it, and waits until the process is there.
+pub fn start_scope(path: str, id: str, pid: i32, r: Resources) needs { System } fails { Trouble } {
+    let parts = path.split("/")
+    let unit = parts[parts.len() - 1].clone()
+    let slice = if parts.len() > 2 { parts[parts.len() - 2].clone() } else { "-.slice" }
+    let all = unit_limits(r)
+    let about: Vec<Vec<str>> = [
+        ["Description", "s", "Bloodman container $id"], ["Slice", "s", slice], ["PIDs", "au", "1", "$pid"],
+        // The container's own groups below this one are not systemd's business.
+        ["Delegate", "b", "true"], ["DefaultDependencies", "b", "false"],
+        // A scope that failed would stay, and its name could not be used again.
+        ["CollectMode", "s", "inactive-or-failed"],
+    ]
+    all.append_move(about)
+    let words: Vec<str> = ["ssa(sv)a(sa(sv))", unit.clone(), "fail", "${all.len()}"]
+    for p in all { for w in p { words.push(w.clone()) } }
+    words.push("0")
+    for turn in 0..100 {
+        let told = ask_systemd("StartTransientUnit", words.clone())?
+        if told.code == 0 { break }
+        let why = told.err.trim().clone()
+        // The last container of this name has ended, and systemd is about to forget it.
+        if turn == 99 || !(why.contains("already") || why.contains("exists")) { fail trouble("systemd does not make $unit: $why") }
+        let _ = ask_systemd("ResetFailedUnit", ["s", unit.clone()])?
+        std.time.sleep(std.time.millis(20))
+    }
+    for _ in 0..3000 {
+        if (std.sys.Fs.read_text("/proc/$pid/cgroup") ?? "").trim().ends_with("::$path") { return }
+        std.time.sleep(std.time.millis(if std.sys.Fs.exists("/proc/$pid") ?? false { 5 } else { 0 }))
+        if !(std.sys.Fs.exists("/proc/$pid") ?? false) { fail trouble("the container's process ended before systemd made $unit") }
+    }
+    fail trouble("systemd did not make $unit within 15 seconds")
+}
+
+/// Tells systemd of new limits, or it would put back the old ones.
+pub fn change_scope(path: str, r: Resources) needs { System } fails { Trouble } {
+    let all = unit_limits(r)
+    if all.is_empty() { return }
+    let parts = path.split("/")
+    let words: Vec<str> = ["sba(sv)", parts[parts.len() - 1].clone(), "true", "${all.len()}"]
+    for p in all { for w in p { words.push(w.clone()) } }
+    let told = ask_systemd("SetUnitProperties", words)?
+    if told.code != 0 { fail trouble("systemd does not change ${parts[parts.len() - 1]}: ${told.err.trim()}") }
+}

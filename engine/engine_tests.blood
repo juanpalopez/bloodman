@@ -67,3 +67,8 @@ test "limits and hosts" {
     assert hosts_line("far:1.2.3.4")? == "1.2.3.4\tfar\n"
     for bad in ["far", "far:x", "a b:1.2.3.4", "a\nb:1.2.3.4"] { assert (try hosts_line(bad)).is_err() }
 }
+
+test "a user number that would wrap around to root is refused" {
+    assert owner_number("1000", "user")? == 1000
+    for bad in ["4294967295", "4294967296", "18446744073709551616", "-1", "x", ""] { assert (try owner_number(bad, "user")).is_err() }
+}
