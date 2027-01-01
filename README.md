@@ -41,3 +41,7 @@ Both start from the same images. They differ in what stands between the program 
 | Network | Open, unless you turn it off | Closed, except for hosts you allow |
 | API keys | Visible inside if you pass them | Can stay outside, added by a proxy |
 | Use it for | Services and tools you trust | Programs that decide for themselves what to run |
+
+## License
+
+[Apache 2.0](LICENSE). Copyright 2026-2027 Juan Pablo Lopez. The fonts of the documentation site, Inter and JetBrains Mono, are under the [SIL Open Font License](assets/fonts).

@@ -26,7 +26,7 @@ toggle = false
 radius = "md"
 
 [footer]
-text = "Not part of the Blood project."
+text = "Apache 2.0 licensed. Not part of the Blood project."
 links = [
   { text = "Source", href = "https://github.com/juanpalopez/bloodman" },
   { text = "Report a problem", href = "https://github.com/juanpalopez/bloodman/issues" },
