@@ -200,14 +200,14 @@ jobs:
       - name: Install from a tap of our own, with the files of this run
         run: |
           # The same path as on GitHub, because Homebrew reads the version from it.
-          files="$PWD/releases/download/v$VERSION"
+          files="$PWD/github.com/juanpalopez/bloodman/releases/download/v$VERSION"
           mkdir -p "$files"
           cp release/bloodman-macos-arm64.tar.gz "$files/"
           brew tap-new --no-git juanpalopez/tap
           formula="$(brew --repository juanpalopez/tap)/Formula/bloodman.rb"
           cp release/bloodman.rb "$formula"
           brew style juanpalopez/tap/bloodman
-          sed -i '' "s|https://github.com/juanpalopez/bloodman/releases/download/v$VERSION|file://$files|" "$formula"
+          sed -i '' "/^  url /s|https://github.com/|file://$PWD/github.com/|" "$formula"
           sh < release/install.sh
           brew test juanpalopez/tap/bloodman
       - name: Check what was installed
