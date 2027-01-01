@@ -211,7 +211,15 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
     }
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
     if top.rest[0] == "mcp" && more.contains("--help") { return mcp_help() }
-    let e = open_engine(top.get("data"))?
+    let group = ""
+    if !is_root() && "run start restart exec build sandbox mcp".split(" ").contains(top.rest[0]) {
+        group = own_group()
+        let e = open_engine(top.get("data"), group)?
+        // Started again in there, or the kernel would count its memory, and that of the containers'
+        // first processes, as the machine's, and keep their files in /proc from it.
+        run_sealed(all_args(args), ["$INSIDE=${e.data}", "$INSIDE_GROUP=$group"])?
+    }
+    let e = open_engine(top.get("data"), group)?
     match top.rest[0] {
         "pull" => { pull_command(e, more)?; 0 }
         "images" => { images_command(e, more)?; 0 }
@@ -262,7 +270,10 @@ priv fn told_as_shell(done: Result<i32, Trouble>) -> i32 needs { System } {
 /// for Docker, containerd and Podman.
 priv fn oci_command(args: Vec<str>, sealed: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Trouble } {
     let top = split_words(args, "debug systemd-cgroup help version", "root log log-format criu rootless", "h=help v=version", 1)?
-    s.root = top.get("root", "/run/bloodman")
+    // Without root, what is kept of containers goes where such a user's other programs keep theirs.
+    let own = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let place = if own != "" && (!is_root() || in_user_ns()) { "$own/bloodman" } else { "/run/bloodman" }
+    s.root = top.get("root", place)
     s.log = top.get("log")
     s.log_json = top.get("log-format") == "json"
     s.systemd = top.has("systemd-cgroup")
@@ -375,6 +386,7 @@ pub fn exec_by_name(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         let before = i > 0 && "-e -u -w --env --user --workdir".split(" ").contains(all[i - 1])
         if all[i].starts_with("-") || before { continue }
         let c = find_container(e, all[i])?
+        if !runs_now(e, c) { fail trouble("the container ${all[i]} does not run") }
         if c.wishes.sandbox is .Some(s) { return exec_sandbox(e, c, s, all)? }
         all[i] = c.id.clone()
         let early = all.slice(0, i)
@@ -468,7 +480,7 @@ priv fn features() -> str {
     let options = "\"ro\",\"rw\",\"nosuid\",\"suid\",\"nodev\",\"dev\",\"noexec\",\"exec\",\"bind\",\"rbind\",\"remount\",\"noatime\",\"relatime\",\"strictatime\",\"private\",\"rprivate\",\"slave\",\"rslave\",\"shared\",\"rshared\",\"rro\",\"rnosuid\",\"rnodev\",\"rnoexec\""
     let ops = "\"SCMP_CMP_NE\",\"SCMP_CMP_LT\",\"SCMP_CMP_LE\",\"SCMP_CMP_EQ\",\"SCMP_CMP_GE\",\"SCMP_CMP_GT\",\"SCMP_CMP_MASKED_EQ\""
     let acts = "\"SCMP_ACT_KILL\",\"SCMP_ACT_KILL_PROCESS\",\"SCMP_ACT_KILL_THREAD\",\"SCMP_ACT_TRAP\",\"SCMP_ACT_ERRNO\",\"SCMP_ACT_TRACE\",\"SCMP_ACT_ALLOW\",\"SCMP_ACT_LOG\""
-    "{\"ociVersionMin\":\"1.0.0\",\"ociVersionMax\":\"1.3.0\",\"hooks\":[\"prestart\",\"createRuntime\",\"createContainer\",\"startContainer\",\"poststart\",\"poststop\"],\"mountOptions\":[$options],\"linux\":{\"namespaces\":$ns,\"capabilities\":[$caps],\"cgroup\":{\"v1\":true,\"v2\":true,\"systemd\":true,\"systemdUser\":false},\"seccomp\":{\"enabled\":true,\"actions\":[$acts],\"operators\":[$ops]},\"apparmor\":{\"enabled\":true},\"selinux\":{\"enabled\":false}}}"
+    "{\"ociVersionMin\":\"1.0.0\",\"ociVersionMax\":\"1.3.0\",\"hooks\":[\"prestart\",\"createRuntime\",\"createContainer\",\"startContainer\",\"poststart\",\"poststop\"],\"mountOptions\":[$options],\"linux\":{\"namespaces\":$ns,\"capabilities\":[$caps],\"cgroup\":{\"v1\":true,\"v2\":true,\"systemd\":true,\"systemdUser\":true},\"seccomp\":{\"enabled\":true,\"actions\":[$acts],\"operators\":[$ops]},\"apparmor\":{\"enabled\":true},\"selinux\":{\"enabled\":false}}}"
 }
 
 pub fn last_part(path: str) -> str {

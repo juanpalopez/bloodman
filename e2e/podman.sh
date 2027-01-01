@@ -22,6 +22,8 @@ same() {
   if [ "$a" = "$b" ] && [ $ra = $rb ]; then echo "ok    $name"; else
     BAD=$((BAD+1)); echo "FAIL  $name"; echo "  runc     ($ra): ${a:0:900}"; echo "  bloodman ($rb): ${b:0:900}"; cat "$BOX/be" | head -c 400; fi
 }
+# The same, for what ends one way or another by chance, with runc too: up to eight tries to be alike.
+eventually() { local i bad=$BAD ran=$RAN; for i in 1 2 3 4 5 6 7 8; do BAD=$bad; RAN=$ran; same "$@" >"$BOX/said"; [ $BAD = $bad ] && break; done; cat "$BOX/said"; }
 check() { local name=$1; shift; RAN=$((RAN+1)); if "$@" >"$BOX/out" 2>&1; then echo "ok    $name"; else BAD=$((BAD+1)); echo "FAIL  $name"; head -c 900 "$BOX/out"; fi; }
 q() { p --runtime "$BIN" "$@"; }
 is() { [ "$("${@:2}" 2>&1 | tr -d '\r' | tr '\n' ' ')" = "$1 " ]; }
@@ -41,7 +43,8 @@ same "seccomp refuses" $A sh -c 'unshare -m true; mount -t tmpfs x /mnt; echo $?
 same "read-only root" --read-only --read-only-tmpfs=false --tmpfs /t $A sh -c 'touch /x; touch /t/x && echo ok'
 same "volumes" -v "$BOX/vol:/r:ro" -v "$BOX/vol:/b" $A sh -c 'echo hi > /b/f; cat /r/f; touch /r/x'
 same "limits" -m 64m --cpus 0.5 --pids-limit 50 --ulimit nofile=100:200 $A sh -c 'ulimit -n; ulimit -Hn; cat /sys/fs/cgroup/memory*/memory.limit_in_bytes /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids*/pids.max /sys/fs/cgroup/pids.max 2>/dev/null'
-same "out of memory" -m 16m $A sh -c '(head -c 64m /dev/zero | tail | wc -c) 2>/dev/null; echo done'
+# On GitHub's machines, 1 of 10 such containers ended with 137 as a whole, with runc as with Bloodman, and the others lost only tail.
+eventually "out of memory" -m 16m $A sh -c '(head -c 64m /dev/zero | tail | wc -c) 2>/dev/null; echo done'
 same "network" $A sh -c 'ip -4 addr show eth0 | grep -c inet'
 same "host network" --net host $A readlink /proc/self/ns/net
 same "no network" --network none $A sh -c 'ping -c1 -W1 127.0.0.1 | grep received'

@@ -211,12 +211,12 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
     }
     Spec {
         process: .Some(Process {
-            args: qemu_arguments(s, Hardware { arm: is_arm(), accel: if kvm { "kvm" } else { "" }, kernel: "/vm/kernel", first: "/vm/first", disk: "/vm/disk", workspace: "/vm/workspace", run: "/vm/run", program: "/vm/bloodman" }), env: ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/"], user: User { uid: s.uid, gid: s.gid }, no_new_privileges: true,
+            args: qemu_arguments(s, Hardware { arm: is_arm(), accel: if kvm { "kvm" } else { "" }, kernel: "/vm/kernel", first: "/vm/first", disk: "/vm/disk", workspace: "/vm/workspace", run: "/vm/run", program: "/vm/bloodman" }), env: ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/"], user: User { uid: s.uid, gid: s.gid, keep_groups: if kvm && in_user_ns() { .Some(true) } else { .None } }, no_new_privileges: true,
             capabilities: .Some(Caps {}),
         }),
         root: .Some(Root { path: "$box/root", readonly: true }), hostname: "bloodman", mounts,
         linux: LinuxPart {
-            namespaces: [Namespace { kind: k.clone() } for k in ["pid", "ipc", "uts", "mount", "cgroup", "network"]], cgroup: "/bloodman/${c.id}", devices,
+            namespaces: [Namespace { kind: k.clone() } for k in ["pid", "ipc", "uts", "mount", "cgroup", "network"]], cgroup: "${e.group}/${c.id}", devices,
             resources: .Some(Resources { devices: rules, memory: .Some(Memory { limit: .Some(s.memory + SPARE) }), pids: .Some(Pids { limit: .Some(1024) }) }),
             seccomp: .Some(machine_seccomp()), masked: usual_masked(), read_only: usual_read_only(),
         },

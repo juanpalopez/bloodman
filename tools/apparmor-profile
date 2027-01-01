@@ -1,0 +1,10 @@
+# Lets Bloodman make user namespaces, which it needs to run without root. Ubuntu since 23.10 allows that
+# only to programs with a profile. It restricts nothing else, just like those of Podman and Chrome there.
+# Goes to /etc/apparmor.d/bloodman, and is loaded with: sudo apparmor_parser -r /etc/apparmor.d/bloodman
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bloodman /{usr/,usr/local/,home/linuxbrew/.linuxbrew/}bin/bloodman flags=(unconfined) {
+  userns,
+  include if exists <local/bloodman>
+}

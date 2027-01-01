@@ -7,7 +7,7 @@ group: Use Bloodman
 
 # Build and push images
 
-Bloodman reads the Dockerfiles you have. On a Mac, leave out `sudo`.
+Bloodman reads the Dockerfiles you have. On a Mac, and on a Linux machine set up to run [without root](security.md#without-root), leave out `sudo`.
 
 ## Build
 

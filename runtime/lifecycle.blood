@@ -40,7 +40,7 @@ pub fn signal_number(word: str) -> i32 fails { Trouble } {
 pub fn kill(s: Setup, id: str, sig: i32, all: bool) needs { System } fails { Trouble } {
     let r = read_record(s, id)?
     if all {
-        for pid in cgroup_pids(r.cgroup) { let _ = signal_to(pid, sig)? }
+        for pid in pids_in(r) { let _ = signal_to(pid, sig)? }
         return
     }
     if !is_alive(r) { fail trouble("container not running") }
@@ -221,6 +221,7 @@ pub fn pause(s: Setup, id: str, frozen: bool) needs { System } fails { Trouble }
     let status = status_of(s, r)
     let want = if frozen { "running" } else { "paused" }
     if status != want && !(frozen && status == "created") { fail trouble("the container is $status, not $want") }
+    if !r.has_cgroup { fail trouble("the container has no cgroup, and cannot be paused without one") }
     freeze(r.cgroup, frozen)?
 }
 
@@ -232,7 +233,20 @@ pub fn update(s: Setup, id: str, text: str) needs { System } fails { Trouble } {
     limit_cgroup(r.cgroup, res)?
 }
 
-pub fn pids_of(s: Setup, id: str) -> Vec<i32> needs { System } fails { Trouble } { cgroup_pids(read_record(s, id)?.cgroup) }
+pub fn pids_of(s: Setup, id: str) -> Vec<i32> needs { System } fails { Trouble } { pids_in(read_record(s, id)?) }
+
+/// The processes of a container: those of its group, or where it has none, of its PID namespace.
+priv fn pids_in(r: Record) -> Vec<i32> needs { System } {
+    if r.has_cgroup { return cgroup_pids(r.cgroup) }
+    let own = std.sys.Fs.read_link("/proc/${r.pid}/ns/pid") ?? ""
+    let out: Vec<i32> = []
+    // Asked after the namespace was read: the number may belong to a process of another container by now.
+    if !is_alive(r) || own == "" || own == (std.sys.Fs.read_link("/proc/self/ns/pid") ?? "") { return out }
+    for p in std.sys.Fs.list("/proc") ?? [] {
+        if (std.sys.Fs.read_link("/proc/${p.name}/ns/pid") ?? "") == own { out.push((std.num.parse_u64(p.name) ?? 0).to_i32()) }
+    }
+    [p for p in out if p > 0]
+}
 
 pub fn all_records(s: Setup) -> Vec<Record> needs { System } {
     let out: Vec<Record> = []

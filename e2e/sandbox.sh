@@ -1,10 +1,12 @@
 #!/bin/bash
 # Starts a real sandbox and checks what it can and cannot reach.
-# usage: [KERNEL=FILE] e2e/sandbox.sh out/bloodman    (as root; the build has to be a static one)
+# usage: [KERNEL=FILE] e2e/sandbox.sh out/bloodman    (as root, or as a user with numbers in /etc/subuid; the build has to be a static one)
 V=$(realpath "$1"); HERE=$(dirname "$(realpath "$0")")
 BOX=$(mktemp -d /tmp/bloodman-sandbox.XXXX); chmod 755 "$BOX"
 export BLOODMAN_DATA=$BOX/data
 pass=0; all=0
+# As root, the project belongs to somebody else. A user has only their own.
+OWNER=1000; [ "$(id -u)" = 0 ] || OWNER=$(id -u)
 check() { # name, what it should be, what it is
   all=$((all + 1))
   if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok    $1"; else echo "FAIL  $1"; echo "  want: $2"; echo "  got:  ${3:0:600}"; fi
@@ -15,7 +17,7 @@ in_box() { timeout 20 "$V" exec box "$@"; }
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=api.example.com -addext subjectAltName=DNS:api.example.com -keyout "$BOX/key" -out "$BOX/cert" 2>/dev/null
 python3 "$HERE/server.py" 18090 18443 "$BOX/cert" "$BOX/key" & SERVER=$!
 trap 'kill $SERVER' EXIT
-mkdir "$BOX/home" "$BOX/work" "$BOX/other"; echo secret >"$BOX/other/file"; echo from-outside >"$BOX/work/note"; chown 1000:1000 "$BOX/work"
+mkdir "$BOX/home" "$BOX/work" "$BOX/other"; echo secret >"$BOX/other/file"; echo from-outside >"$BOX/work/note"; chown $OWNER:$OWNER "$BOX/work"
 printf 'connect-to = "::127.0.0.1:18443"\ncacert = "%s"\nnoproxy = "*"\n' "$BOX/cert" >"$BOX/home/.curlrc"
 ip=$(hostname -I | tr ' ' '\n' | grep -m1 '^[0-9.]*$')
 
@@ -27,7 +29,7 @@ check "a kernel of its own" "yes" "$([ "$(in_box cat /proc/sys/kernel/random/boo
 check "shared directory" "from-outside" "$(in_box cat "$BOX/work/note")"
 check "starts in the shared directory" "$BOX/work" "$(in_box pwd)"
 in_box sh -c 'echo made-inside >made'
-check "files come out as the owner's" "made-inside 1000" "$(cat "$BOX/work/made") $(stat -c %u "$BOX/work/made")"
+check "files come out as the owner's" "made-inside $OWNER" "$(cat "$BOX/work/made") $(stat -c %u "$BOX/work/made")"
 check "nothing else of the machine shows" "no" "$(in_box sh -c "cat $BOX/other/file 2>/dev/null || echo no")"
 check "exit code and both streams" "out 5 err" "$(echo $(in_box sh -c 'echo out; echo err >&2; exit 5' 2>"$BOX/err"; echo "$? $(cat "$BOX/err")"))"
 head -c 8000000 /dev/urandom >"$BOX/big"
@@ -55,7 +57,7 @@ check "key not inside" "0" "$(in_box sh -c 'cat /proc/*/environ /proc/*/cmdline 
 check "key not on the disk here" "" "$(grep -rl the-real-key "$BLOODMAN_DATA/containers" 2>/dev/null)"
 
 qemu=$(pgrep -P "$("$V" inspect box | sed -n 's/.*"keeper": \([0-9]*\).*/\1/p')" qemu)
-check "QEMU is confined" "CapEff: 0000000000000000 NoNewPrivs: 1 Seccomp: 2 uid 1000 net lo" "$(echo $(grep -E 'CapEff|NoNewPrivs|Seccomp:' /proc/$qemu/status) uid $(stat -c %u /proc/$qemu) net $(nsenter -t $qemu -n ls /sys/class/net 2>/dev/null | head -1 | sed 's/.*/lo/'))"
+check "QEMU is confined" "CapEff: 0000000000000000 NoNewPrivs: 1 Seccomp: 2 uid $OWNER net lo" "$(echo $(grep -E 'CapEff|NoNewPrivs|Seccomp:' /proc/$qemu/status) uid $(stat -c %u /proc/$qemu) net $(nsenter -t $qemu $([ "$OWNER" = 1000 ] || echo -U --preserve-credentials) -n ip -o link | cut -d: -f2 | tr -d " " | tr "\n" " " | sed "s/ $//"))"
 
 "$V" exec box sleep 4321 & cli=$!; sleep 1; kill -9 $cli; wait $cli 2>/dev/null; sleep 1
 check "a command ends with its caller" "0" "$(in_box sh -c 'ps | grep -c "[s]leep 4321"')"
@@ -76,7 +78,7 @@ check "remove" "box 0 0" "$("$V" rm -f box) $([ -d "/proc/$qemu" ] && echo 1 || 
 W=$BOX/repo; G="git -c user.name=a -c user.email=a@b.c"
 mkdir -p "$W/sub" "$W/.husky"; (cd "$W/sub" && git init -q . && echo s >s && git add s && $G commit -qm s)
 (cd "$W" && git init -q -b main . && echo one >file && git add file .husky 2>/dev/null && git -c protocol.file.allow=always submodule --quiet add ./sub sub 2>/dev/null; git add -A 2>/dev/null; $G commit -qm one; git config core.hooksPath .husky)
-chown -R 1000:1000 "$W"
+chown -R $OWNER:$OWNER "$W"
 state() { (cd "$W"; find .git sub/.git .husky -type f ! -name index | sort | xargs sha256sum | sha256sum); }
 before=$(state)
 "$V" sandbox run -d --name repo --workspace "$W" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
@@ -102,7 +104,7 @@ check "commits are kept after a stop" "two" "$(at_repo git log -1 --format=%s 2>
 # Git data under other names: a worktree layout around a bare repository, and a Git directory elsewhere.
 L=$BOX/layout; mkdir -p "$L/apart"; git init -q --bare "$L/.bare"; echo 'gitdir: ./.bare' >"$L/.git"; git init -q --separate-git-dir="$L/meta" "$L/apart"
 mkdir "$L/tree"; mkdir -p "$L/.bare/worktrees/tree"; echo "gitdir: $L/.bare/worktrees/tree" >"$L/tree/.git"; echo ../.. >"$L/.bare/worktrees/tree/commondir"; echo ref: refs/heads/t >"$L/.bare/worktrees/tree/HEAD"
-chown -R 1000:1000 "$L"; before=$(cat "$L/.bare/config" "$L/meta/config" "$L/.git" "$L/apart/.git" | sha256sum)
+chown -R $OWNER:$OWNER "$L"; before=$(cat "$L/.bare/config" "$L/meta/config" "$L/.git" "$L/apart/.git" | sha256sum)
 "$V" sandbox run -d --name layout --workspace "$L" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
 check "Git works there too" "inside" "$(timeout 20 "$V" exec -w "$L/apart" layout sh -c 'git config --global safe.directory "*"; git config user.name inside && git config user.name' 2>&1)"
 timeout 20 "$V" exec layout sh -c '
