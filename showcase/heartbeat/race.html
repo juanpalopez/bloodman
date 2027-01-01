@@ -4,34 +4,72 @@
 <meta name="viewport" content="width=device-width">
 <title>Heartbeat: a race</title>
 <style>
-  body { margin: 0; min-height: 100vh; box-sizing: border-box; padding: 3vh 4vw; display: flex; flex-direction: column; justify-content: center; gap: 2vh; background: #100F14; color: #F8F8F8; font: 500 18px Inter, system-ui, sans-serif; }
-  main { display: flex; justify-content: center; gap: 12vw; }
-  section { text-align: center; width: 34vw; }
-  h2 { margin: 0 0 2vh; font-size: 28px; font-weight: 500; }
-  canvas { height: 56vh; max-width: 100%; object-fit: contain; }
-  .clock { margin: 2vh 0 0; font-size: 52px; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .done { color: #FF5A66; }
-  p { margin: 0; color: #9A98A3; font-variant-numeric: tabular-nums; }
-  footer { text-align: center; color: #9A98A3; font-size: 15px; }
-  button { font: inherit; color: #F8F8F8; background: #252429; border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  body { margin: 0; min-height: 100vh; box-sizing: border-box; padding: 3.5vh 4vw 2.5vh; display: flex; flex-direction: column; justify-content: space-between; gap: 1.5vh; background: #100F14; color: #F8F8F8; font: 500 18px Inter, system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+  h1 { margin: 0; font-size: 38px; font-weight: 600; }
+  p { margin: 0; color: #B4B2BC; }
+  header p { margin-top: 6px; font-size: 19px; }
+  main { display: flex; justify-content: center; gap: 5vw; }
+  section { width: 43vw; display: grid; grid-template-columns: auto 1fr; gap: 2.5vw; align-items: center; text-align: left; }
+  canvas { height: 50vh; max-width: 20vw; object-fit: contain; }
+  h2 { margin: 0 0 1.5vh; font-size: 30px; font-weight: 600; }
+  .big { font-size: 72px; font-weight: 600; line-height: 1; }
+  .label { font-size: 19px; margin: 4px 0 1.2vh; }
+  .bar { height: 10px; border-radius: 5px; background: #2B2A31; margin: 0 0 2.5vh; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #D71C2A; }
+  .time { font-size: 52px; font-weight: 600; line-height: 1; }
+  .over .time { color: #FF5A66; }
+  .state { min-height: 3em; font-size: 18px; margin-top: 1vh; }
+  #result { min-height: 1.25em; font-size: 34px; font-weight: 600; }
+  #result em { font-style: normal; color: #FF5A66; }
+  code { font: 500 16px "JetBrains Mono", ui-monospace, monospace; color: #F8F8F8; background: #252429; border-radius: 6px; padding: 3px 9px; }
+  footer p { font-size: 16px; margin-top: 8px; }
+  button { font: inherit; color: #F8F8F8; background: #252429; border: 0; border-radius: 8px; padding: 4px 14px; cursor: pointer; }
 </style>
+<header><h1 id="what"></h1><p id="how"></p><p><code></code></p></header>
 <main></main>
-<footer><span id="note"></span> <button id="again">Again</button></footer>
+<footer>
+  <div id="result" role="status"></div>
+  <p>Each square is one container, and beats when the program inside says so. <span id="speed">Real time.</span> <button id="again">Again</button></p>
+  <p id="note"></p>
+</footer>
 <script>/*DRAW*/</script>
 <script>
-const runs = /*RUNS*/[]
-const main = document.querySelector("main"), number = n => n.toLocaleString("en")
+const runs = /*RUNS*/[], note = /*NOTE*/""
+const $ = id => document.getElementById(id), number = n => n.toLocaleString("en")
 const sides = runs.map(run => {
   const s = document.createElement("section")
-  s.innerHTML = `<h2></h2><canvas></canvas><div class="clock"></div><p></p>`
-  s.querySelector("h2").textContent = run.name; main.append(s)
+  s.innerHTML = `<canvas></canvas><div><h2></h2><div class="big"></div><p class="label"></p><div class="bar"><i></i></div><div class="time"></div><p class="label">to start them all</p><p class="state"></p></div>`
+  s.querySelector("h2").textContent = run.name; document.querySelector("main").append(s)
+  s.querySelector("p.label").textContent = `of ${number(run.facts.containers)} containers running`
   const frames = run.frames.map(([t, text]) => [t, Uint8Array.from(atob(text), c => c.charCodeAt(0))])
-  return { run, frames, logo: new Logo(s.querySelector("canvas"), run.cells, run.rate), clock: s.querySelector(".clock"), line: s.querySelector("p"), at: -1 }
+  const part = name => s.querySelector(name)
+  return { run, frames, box: s, logo: new Logo(part("canvas"), run.cells, run.rate), count: part(".big"), bar: part(".bar i"), time: part(".time"), state: part(".state"), at: -1, live: 0 }
 })
-const { containers, processors } = runs[0].facts
-document.getElementById("note").textContent = `${number(containers)} containers started with the same commands on the same machine with ${processors} processors, one engine after the other. Shown in real time.`
+const f = runs[0].facts
+$("what").textContent = `Starting ${number(f.containers)} real Linux containers`
+$("how").append(`Same machine with ${f.processors} processors and ${f.memory_gb} GB, one engine after the other, ${f.jobs} at a time, with the same command:`)
+document.querySelector("code").textContent = f.command.replace(/^\S+/, runs.map(r => r.facts.command.split(" ")[0]).join(" | "))
+$("note").textContent = note
 
-let zero
+// The fastest against each of the others, once those are done as well.
+const order = [...runs].sort((a, b) => a.facts.start_s - b.facts.start_s), [first] = order, last = order.at(-1)
+function result(t) {
+  if (t < first.facts.start_s) return ""
+  if (t < last.facts.start_s) return `<em></em> is done after ${first.facts.start_s.toFixed(1)} s`
+  return `<em></em> was ${(last.facts.start_s / first.facts.start_s).toFixed(0)} times as fast: ${first.facts.start_s.toFixed(1)} s against ${last.facts.start_s.toFixed(1)} s`
+}
+// What is done to them after the start, as `[seconds from, seconds to, words]`.
+function state(run, t) {
+  const all = run.facts.start_s
+  if (t < all) return "Starting"
+  const e = run.events.filter(e => e.at_s > all && e.at_s <= t).at(-1)
+  if (!e) return "All running"
+  const over = t >= e.at_s + e.took_s
+  if (e.what === "kill") return over ? `We killed ${number(e.count)} in ${e.took_s.toFixed(1)} s. The rest beat on.` : `Now we kill ${number(e.count)} on purpose`
+  return over ? `All running again, ${e.took_s.toFixed(1)} s later` : `Starting ${number(e.count)} again`
+}
+
+let zero, said
 function frame(now) {
   zero ??= now
   const t = (now - zero) / 1000
@@ -40,13 +78,16 @@ function frame(now) {
     while (i + 1 < s.frames.length && s.frames[i + 1][0] <= t) i++
     if (i !== s.at) { s.at = i; s.logo.set(s.frames[i][1], zero + s.frames[i][0] * 1000); s.live = s.frames[i][1].reduce((n, p) => n + (p !== 255), 0) }
     s.logo.draw(now)
-    const all = s.run.facts.start_s, over = t >= all, last = s.run.events.filter(e => e.at_s <= t && e.what !== "start" || e.at_s > all && e.at_s <= t).at(-1)
-    s.clock.textContent = `${Math.min(t, all).toFixed(1)} s`; s.clock.classList.toggle("done", over)
-    s.line.textContent = !over ? `${number(s.live ?? 0)} running` : !last ? "all running" : last.what === "kill" ? `${number(last.count)} killed` : `${number(last.count)} started again`
+    const all = s.run.facts.start_s
+    s.count.textContent = number(s.live); s.bar.style.width = `${100 * s.live / s.run.facts.containers}%`
+    s.time.textContent = `${Math.min(t, all).toFixed(1)} s`; s.box.classList.toggle("over", t >= all)
+    s.state.textContent = state(s.run, t)
   }
+  const text = result(t)
+  if (text !== said) { said = text; $("result").innerHTML = text; const name = $("result").querySelector("em"); if (name) name.textContent = first.name }
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
-document.getElementById("again").onclick = () => { zero = undefined; for (const s of sides) { s.at = -1; s.logo.phases = [] } }
+$("again").onclick = () => { zero = undefined; for (const s of sides) { s.at = -1; s.live = 0; s.logo.phases = [] } }
 </script>
 </html>

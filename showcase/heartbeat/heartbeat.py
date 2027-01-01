@@ -73,6 +73,7 @@ class Heart:
         self.bloodman, self.tick, self.engine, self.network = bloodman, tick_ms / 1000, engine, network
         self.dice = random.Random(seed)
         self.pull = min(1, .5 * max(1, tick_ms / 200))  # cells that speak less often have to listen harder
+        self.jobs = jobs or 2 * (os.cpu_count() or 4)
         self.cells = place_cells(count)
         self.near = choose_neighbours(self.cells, self.dice)
         self.n = len(self.cells)
@@ -81,9 +82,9 @@ class Heart:
         self.up = [False] * self.n
         self.said = [(0., 0., 0)] * self.n   # where in its beat, when, and how many it heard
         self.first = [None] * self.n
-        self.messages = 0
+        self.messages = self.killed = 0
         self.errors, self.events = [], []
-        self.pool = ThreadPoolExecutor(jobs or 2 * (os.cpu_count() or 4))
+        self.pool = ThreadPoolExecutor(self.jobs)
         self.busy = threading.Lock()
         self.locks = [threading.Lock() for _ in range(self.n)]
         self.healers = ThreadPoolExecutor(2 * (os.cpu_count() or 4))
@@ -142,6 +143,13 @@ class Heart:
                 config["mounts"].append(bind(f"/to/{other}", self.dir / "in" / other, "ro"))
             (bundle / "config.json").write_text(json.dumps(config))
 
+    def facts(self):
+        """What runs here, in words for the pages."""
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / (1 << 30)
+        name = pathlib.Path(self.bloodman).name
+        return {"containers": self.n, "processors": os.cpu_count(), "memory_gb": math.ceil(memory), "jobs": self.jobs, "network": self.network,
+                "command": f"{name} run -d --network {self.network} … alpine /cell" if self.engine == "run" else f"{name} oci run --detach …"}
+
     def watch(self):
         while not self.ending:
             try:
@@ -176,6 +184,7 @@ class Heart:
         with self.locks[i]:
             if self.up[i]:
                 self.up[i] = False
+                self.killed += 1
                 self.call(*(["rm", "-f", f"{self.name}-{i}"] if self.engine == "run" else ["oci", "--root", str(self.dir / "state"), "delete", "--force", f"c{i}"]))
 
     def wound(self, which):
@@ -273,12 +282,12 @@ def serve(heart, port):
             elif self.path == "/draw.js":
                 self.answer((HERE / "draw.js").read_bytes(), "text/javascript; charset=utf-8")
             elif self.path == "/cells":
-                self.answer(json.dumps({"rate": RATE, "cells": heart.cells}).encode())
+                self.answer(json.dumps({"rate": RATE, "cells": heart.cells, "facts": heart.facts()}).encode())
             elif self.path == "/now":
                 self.answer(heart.as_bytes(), "application/octet-stream")
             elif self.path == "/facts":
                 live, r = heart.together()
-                self.answer(json.dumps({"live": live, "together": r, "seconds": time.monotonic() - heart.began, "events": heart.events[-4:]}).encode())
+                self.answer(json.dumps({"live": live, "together": r, "seconds": time.monotonic() - heart.began, "messages": heart.messages, "killed": heart.killed, "events": heart.events}).encode())
             else:
                 self.answer(b"{}", code=404)
 
@@ -341,7 +350,7 @@ def main():
         each = heart.start()
         if heart.errors:
             sys.exit(f"heartbeat: {len(heart.errors)} containers did not start, such as: {heart.errors[0]}")
-        out = {"containers": heart.n, "message_every_ms": tick, "processors": os.cpu_count(), "start_s": heart.events[-1]["took_s"], "start_one_median_ms": round(1000 * statistics.median(each), 1)}
+        out = {**heart.facts(), "message_every_ms": tick, "start_s": heart.events[-1]["took_s"], "start_one_median_ms": round(1000 * statistics.median(each), 1)}
         print(f"all started in {out['start_s']:.1f} s", flush=True)
         took = wait_together(heart, heart.n, 60)
         out["one_beat_after_s"] = took and round(time.monotonic() - heart.began, 1)
@@ -372,6 +381,7 @@ def main():
         if a.result:
             pathlib.Path(a.result).write_text(json.dumps(out, indent=2) + "\n")
         if a.record:
+            time.sleep(3)  # so that the last ones are seen to fall in
             pathlib.Path(a.record).write_text(json.dumps({"name": pathlib.Path(a.bloodman).name, "rate": RATE, "cells": heart.cells, "facts": out, "events": heart.events, "frames": heart.frames}))
         ok = out["healed_after_s"] is not None and not wrong and not heart.errors and live == heart.n - out["killed"]
         sys.exit(0 if ok else 1)

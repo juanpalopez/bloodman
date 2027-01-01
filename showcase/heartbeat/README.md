@@ -43,6 +43,8 @@ $H out/bloodman $CELL --engine run --record bloodman.json
 showcase/heartbeat/race.py Docker=docker.json Bloodman=bloodman.json >race.html
 ```
 
+`--note TEXT` before the recordings puts a line of your own at the foot of the page, such as what the numbers leave out.
+
 Both get the same `run -d` command for each container, eight at once. Three rounds in turns on 1 January 2027, on a cloud machine with 4 processors, 16 GB and cgroup v1, with Docker 29.10.2:
 
 | Until the last one runs | Bloodman | Docker |
