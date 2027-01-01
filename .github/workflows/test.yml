@@ -101,6 +101,7 @@ jobs:
           ls -l /dev/kvm
           echo "KERNEL=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)" >> "$GITHUB_ENV"
       - name: Test
+        timeout-minutes: 5
         env:
           TEST: ${{ matrix.test }}
         run: sudo --preserve-env=KERNEL bash "e2e/$TEST.sh" out/bloodman
