@@ -193,7 +193,7 @@ pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Troubl
     make_dirs("$data/layers")?
     make_dirs("$data/images")?
     make_dirs("$data/tmp")?
-    chmod(data, 0o711)?
+    chmod(data, 0o700)?
     chmod("$data/tmp", 0o700)?
     let box = std.os.temp_dir("$data/tmp", "pull") catch { std.os.Errno { code } => fail trouble("make a directory in $data/tmp: ${why(code)}") }
     defer { std.sys.Fs.remove_tree(box) ?? () }

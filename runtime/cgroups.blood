@@ -278,6 +278,8 @@ pub fn limit_devices(path: str, rules: Vec<DeviceRule>) needs { System } fails {
         load_device_program(fd, device_program(rules))?
         return
     }
+    // A new group starts with what the one above it may use. On version 2 nothing is allowed unless a rule says so.
+    put_file("$CGROUPS/devices$path/devices.deny", "a")?
     for r in rules {
         let file = "$CGROUPS/devices$path/devices.${if r.allow { "allow" } else { "deny" }}"
         put_file(file, device_line(r))?

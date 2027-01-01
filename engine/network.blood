@@ -24,12 +24,16 @@ priv fn make_bridge() needs { System } fails { Trouble } {
         let _ = must_run(["ip", "addr", "add", "$SUBNET.0.1/16", "dev", BRIDGE.clone()])?
         let _ = must_run(["ip", "link", "set", BRIDGE.clone(), "up"])?
     }
+    // The bridge stands for this machine, which no container may tell where its router is.
+    put_file("/proc/sys/net/ipv6/conf/$BRIDGE/accept_ra", "0") ?? ()
     put_file("/proc/sys/net/ipv4/ip_forward", "1")?
     for rule in [
         "nat POSTROUTING -s $SUBNET.0.0/16 ! -o $BRIDGE -j MASQUERADE",
         "filter FORWARD -i $BRIDGE ! -o $BRIDGE -j ACCEPT",
         "filter FORWARD -i $BRIDGE -o $BRIDGE -j ACCEPT",
         "filter FORWARD -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+        // Only published ports are for others, and those do not come this way.
+        "filter FORWARD ! -i $BRIDGE -o $BRIDGE -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP",
     ] {
         let words = rule.split(" ")
         let rest = words.slice(1, words.len())
@@ -127,7 +131,7 @@ priv struct Flow {
     splices: bool = true
 }
 
-priv const RELAY_PART: u64 = 1 << 20
+priv const RELAY_PART: u64 = 1 << 17
 
 priv fn flow(from: i32, to: i32) -> Flow needs { System } {
     let made = try pipe_pair()
@@ -180,9 +184,8 @@ priv fn advance(mut f: Flow, mut part: [u8]) needs { System } {
 /// Moves bytes both ways until both sides are done. Neither direction waits for the other, as long as
 /// the kernel can splice. Whoever calls this has already decided that the two may talk.
 pub fn relay(a_in: i32, a_out: i32, b: i32) needs { System } {
-    // Standard input and output may be shared with the program that started this one.
-    if a_in == a_out { never_wait(a_in) }
-    never_wait(b)
+    // Or splice waits for more after the first part. The descriptors belong to this connection alone.
+    for fd in [a_in, a_out, b] { never_wait(fd) }
     let part = [0u8; 65536]
     let there = flow(a_in, b)
     let back = flow(b, a_out)
