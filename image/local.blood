@@ -92,7 +92,7 @@ pub fn known_image(data: str, word: str) -> Image needs { System } fails { Troub
 /// Gives an image one more name.
 pub fn tag_image(data: str, i: Image, name: ImageName) needs { System } fails { Trouble } {
     if is_digest(name.reference) { fail trouble("${name.full} is a digest, which an image cannot be given as a name") }
-    save_image(data, Image { name: name.full.clone(), ..i.clone() })?
+    save_image(data, Image { name: name.full.clone(), public: false, ..i.clone() })?
     // It has a name now, and is not kept a second time without one.
     std.sys.Fs.remove(file_of(data, Image { name: "", ..i.clone() })) ?? ()
 }

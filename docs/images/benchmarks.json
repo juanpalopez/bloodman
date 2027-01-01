@@ -246,9 +246,9 @@
   "test": "Engine memory, 10 idle containers",
   "program": "bloodman",
   "unit": "MB",
-  "median": 21.0,
-  "low": 21.0,
-  "high": 21.0,
+  "median": 30.0,
+  "low": 30.0,
+  "high": 30.0,
   "runs": 3
  },
  {

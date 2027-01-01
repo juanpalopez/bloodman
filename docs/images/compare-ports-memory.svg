@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 402" width="640" height="402" role="img" aria-label="Data through a published port: Bloodman 2.5 GB/s, Docker 2.6 GB/s, Podman 2.1 GB/s. Memory of the engine for 10 idle containers: Bloodman 21 MB, Docker 213 MB, Podman 4 MB, containerd 101 MB." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 402" width="640" height="402" role="img" aria-label="Data through a published port: Bloodman 2.5 GB/s, Docker 2.6 GB/s, Podman 2.1 GB/s. Memory of the engine for 10 idle containers: Bloodman 30 MB, Docker 213 MB, Podman 4 MB, containerd 101 MB." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
 <rect width="640" height="402" rx="14" fill="#18171c"/>
 <text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Data through a published port</text>
 <text x="24" y="63" font-size="17" fill="#a1a1a3" font-weight="400" text-anchor="start">More is better</text>
@@ -19,8 +19,8 @@
 <text x="24" y="236" font-size="17" fill="#a1a1a3" font-weight="400" text-anchor="start">Less is better</text>
 <path d="M139.5 250v128" stroke="#36353a"/>
 <text x="128" y="271" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
-<path fill="#d71c2a" d="M140 256h32.7a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-32.7z"/>
-<text x="186.7" y="271" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">21 MB</text>
+<path fill="#d71c2a" d="M140 256h48.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-48.5z"/>
+<text x="202.5" y="271" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">30 MB</text>
 <text x="128" y="303" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
 <path fill="#77767d" d="M140 288h368.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-368.5z"/>
 <path d="M505.5 297H516.0M505.5 293v8M516.0 293v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
