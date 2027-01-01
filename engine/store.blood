@@ -12,6 +12,8 @@ pub struct Wishes {
     pub user: str = ""
     pub hostname: str = ""
     pub volumes: Vec<str> = []
+    /// The sources of volumes that are directories of a Mac, and not of the machine the container runs in.
+    pub from_mac: Vec<str> = []
     pub publish: Vec<str> = []
     /// `bridge`, `none` or `host`.
     pub network: str = "bridge"
@@ -56,6 +58,9 @@ pub struct Container {
     /// The process that watches over the container, and when it began.
     pub keeper: i32 = 0
     pub keeper_began: u64 = 0
+    /// On a Mac, the process of a sandbox's virtual machine.
+    pub vm: i32 = 0
+    pub vm_began: u64 = 0
     pub started: str = ""
     pub exit: Option<i32> = .None
     pub finished: str = ""
@@ -99,6 +104,7 @@ pub fn take_name(e: Engine, c: Container) needs { System } fails { Trouble } {
     if !(std.sys.Fs.exists(dir) ?? false) {
         // Containers from before there were such files.
         make_dirs("$dir.new")?
+        chmod("$dir.new", 0o700)?
         for o in all_containers(e) { if o.name != "" { save_text("$dir.new/${o.name}", o.id)? } }
         std.sys.Fs.rename("$dir.new", dir) catch { std.sys.IoError { kind, .. } => fail trouble("make $dir: $kind") }
     }
@@ -116,8 +122,12 @@ pub fn drop_name(e: Engine, id: str) needs { System } fails { Trouble } {
     if (std.sys.Fs.read_text(file) ?? "") == id { std.sys.Fs.remove(file) ?? () }
 }
 
-/// The container with this name, or the only one whose ID starts so.
+/// The container with this whole ID or this name, or the only one whose ID starts so. A whole ID
+/// comes first, so that nobody can name a container like the ID of another.
 pub fn find_container(e: Engine, word: str) -> Container needs { System } fails { Trouble } {
+    if word.len() == 64 && (try check_id(word)).is_ok() {
+        if read_container(e, word) is .Some(c) { return c }
+    }
     if named_container(e, word) is .Some(c) { return c }
     let close: Vec<Container> = []
     for c in all_containers(e) {
@@ -134,6 +144,7 @@ pub fn keeper_lives(c: Container) -> bool needs { System } {
 
 /// `created`, `running`, `paused` or `exited`.
 pub fn status_word(e: Engine, c: Container) -> str needs { System } {
+    if std.os.target() is .MacOs { return if keeper_lives(c) { if c.started == "" { "created" } else { "running" } } else if c.exit is .None && c.started == "" { "created" } else { "exited" } }
     if (try read_record(e.setup, c.id)).ok() is .Some(r) {
         let s = status_of(e.setup, r)
         return if s == "stopped" { "exited" } else { s }

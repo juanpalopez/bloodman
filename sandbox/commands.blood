@@ -57,6 +57,7 @@ priv fn read_workspace(word: str) -> (str, bool) needs { System } fails { Troubl
     let given = if read_only { word[..word.len() - 3].clone() } else { word.clone() }
     let full = std.sys.Fs.resolve(given) catch { std.sys.IoError { .. } => fail trouble("there is no directory $given to share") }
     // Inside, these belong to the image or the system of the sandbox.
+    if on_mac() && "/Users /Volumes /private /opt /Applications /Library /System ${std.sys.Env.var("HOME") ?? "/"}".split(" ").contains(full) { fail trouble("$full is too much to share; choose a directory for the work, or --workspace none") }
     if "/ /bin /boot /dev /etc /lib /lib64 /proc /run /sbin /sys /tmp /usr /var".split(" ").contains(full) { fail trouble("$full cannot be shared as a whole; choose a directory for the work, or --workspace none") }
     for bad in ["/proc/", "/sys/", "/dev/"] { if full.starts_with(bad) { fail trouble("$full cannot be shared") } }
     (full, read_only)
@@ -68,8 +69,12 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         "d=detach i=interactive t=tty e=env w=workdir u=user m=memory", 1,
     )?
     if w.rest.is_empty() { fail trouble("sandbox run: which image?") }
-    for tool in [qemu_name(), "qemu-img", "mkfs.ext4"] {
+    if !(std.os.target() is .MacOs) { for tool in [qemu_name(), "qemu-img", "mkfs.ext4"] {
         let _ = find_program(tool, ["PATH=${std.sys.Env.var("PATH") ?? ""}:/usr/sbin:/sbin"]) catch { Trouble { .. } => fail trouble("sandboxes need $tool; install the packages for QEMU, qemu-utils and e2fsprogs") }
+    } } else {
+        let _ = mac_tool("qemu-system-aarch64")?
+        let _ = mac_tool("qemu-img")?
+        if w.get("kernel") != "" { fail trouble("--kernel is for Linux; on a Mac all sandboxes have the same kernel") }
     }
     if w.get("name") != "" { check_id(w.get("name"))? }
     let env: Vec<str> = []
@@ -77,17 +82,23 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     let (workspace, read_only) = read_workspace(w.get("workspace", "."))?
     let keys = [parse_key(k)? for k in w.all("key")]
     let _ = load_keys(keys)?
-    let _ = find_kernel(w.get("kernel"))?
+    if !(std.os.target() is .MacOs) { let _ = find_kernel(w.get("kernel"))? }
     let kernel = if w.get("kernel") == "" { "" } else { std.sys.Fs.resolve(w.get("kernel")) ?? w.get("kernel") }
-    let half = (fact("/proc/meminfo", "MemTotal") * 512).to_i64()
-    let cores = (std.sys.Fs.read_text("/proc/cpuinfo") ?? "").split("\nprocessor").len()
+    let (usual_memory, usual_cpus) = if std.os.target() is .MacOs { usual_size() } else {
+        (std.num.min<i64>((fact("/proc/meminfo", "MemTotal") * 512).to_i64(), 4 << 30), std.num.min<u64>((std.sys.Fs.read_text("/proc/cpuinfo") ?? "").split("\nprocessor").len(), 4))
+    }
     let s = SandboxWishes {
         workspace: workspace.clone(), read_only, share_git: w.has("share-git"), allow: parse_allow(w.all("allow"))?, keys, kernel,
-        memory: if w.get("memory") != "" { parse_size(w.get("memory"))? } else { std.num.min<i64>(half, 4 << 30) },
-        cpus: if w.get("cpus") != "" { number(w.get("cpus"), "CPU")? } else { std.num.min<u64>(cores, 4) },
+        memory: if w.get("memory") != "" { parse_size(w.get("memory"))? } else { usual_memory },
+        cpus: if w.get("cpus") != "" { number(w.get("cpus"), "CPU")? } else { usual_cpus },
     }
     if s.memory < 256 << 20 || s.cpus == 0 { fail trouble("a sandbox needs at least 256m of memory and one CPU") }
-    if workspace != "" {
+    if std.os.target() is .MacOs {
+        // The virtual machine runs as the person who started it.
+        let (uid, gid) = who_am_i()
+        s.uid = uid
+        s.gid = gid
+    } else if workspace != "" {
         let owner = must_run(["stat", "-c", "%u %g", workspace.clone()])?.trim().split(" ")
         s.uid = number(owner[0], "user")?.to_u32()
         s.gid = number(owner[1], "group")?.to_u32()
@@ -96,7 +107,8 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         s.uid = NOBODY
         s.gid = NOBODY
     }
-    let image = need_image(e, w.rest[0])?
+    if std.os.target() is .MacOs { if container_named(e, w.get("name")) { fail trouble("there is a container ${w.get("name")} already; remove it with bloodman rm ${w.get("name")}") } }
+    let image = if std.os.target() is .MacOs { image_on_mac(e, w.rest[0])? } else { need_image(e, w.rest[0])? }
     let id = new_id()?
     let c = Container {
         id: id.clone(), name: w.get("name"), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(), defaults: image.defaults.clone(), created: now_text(),
@@ -122,8 +134,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
 
 /// Waits until the sandbox answers. When it ends instead, its last words say why.
 pub fn wait_ready(e: Engine, c: Container) needs { System } fails { Trouble } {
-    let asked = try { run_inside(e, c, Request { args: ["/usr/local/bin/bloodman", "ready"], cwd: "/" }, false)? }
-    if asked is .Ok(0) { return }
+    if answers_soon(e, place_of(e, c)) { return }
     let text = std.sys.Fs.read_text("${box_of(e, c.id)}/log") ?? ""
     let last = ""
     for l in text.split("\n") { if l.contains("qemu") || l.contains("sandbox: ") || l.contains("Kernel panic") { last = l.trim().clone() } }
@@ -134,6 +145,8 @@ pub fn wait_ready(e: Engine, c: Container) needs { System } fails { Trouble } {
 pub fn exec_sandbox(e: Engine, c: Container, s: SandboxWishes, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let w = split_words(args, "interactive tty", "env workdir user", "i=interactive t=tty e=env w=workdir u=user", 1)?
     if w.rest.len() < 2 { fail trouble("exec: which command?") }
-    let r = request_for(c, s, w.rest.slice(1, w.rest.len()), w.all("env"), w.get("workdir"), w.get("user"), w.has("tty"))
+    let env: Vec<str> = []
+    for v in w.all("env") { pass_on(mut env, v) }
+    let r = request_for(c, s, w.rest.slice(1, w.rest.len()), env, w.get("workdir"), w.get("user"), w.has("tty"))
     run_inside(e, c, r, w.has("interactive"))?
 }

@@ -90,7 +90,11 @@ class Heart:
         self.healers = ThreadPoolExecutor(2 * (os.cpu_count() or 4))
         self.ending = False
         self.began = time.monotonic()
-        self.prepare(cell)
+        try:
+            self.prepare(cell)
+        except BaseException:
+            shutil.rmtree(self.dir)
+            raise
         threading.Thread(target=self.watch, daemon=True).start()
 
     def words_for(self, i):
@@ -276,7 +280,16 @@ def serve(heart, port):
             self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store")
             self.end_headers(); self.wfile.write(body)
 
+        def asked_here(self):
+            # A site can have its own name point to this machine. Its requests carry that name.
+            here = self.headers.get("Host") in {f"{name}:{self.server.server_address[1]}" for name in ("127.0.0.1", "localhost")}
+            if not here:
+                self.answer(b"{}", code=403)
+            return here
+
         def do_GET(self):
+            if not self.asked_here():
+                return
             if self.path == "/":
                 self.answer((HERE / "page.html").read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/draw.js":
@@ -292,11 +305,13 @@ def serve(heart, port):
                 self.answer(b"{}", code=404)
 
         def do_POST(self):
+            if not self.asked_here():
+                return
             # Other sites cannot send this header without asking first, and they are never answered.
             if self.headers.get("X-Heartbeat") != "1":
                 return self.answer(b"{}", code=403)
             if self.path == "/wound":
-                size = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                size = max(0, min(int(self.headers.get("Content-Length") or 0), 100_000))
                 heart.wound([int(n) for n in self.rfile.read(size).split()])
                 return self.answer(b"{}")
             work = {"/kill": heart.kill_third, "/start": heart.start}.get(self.path)

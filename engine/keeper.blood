@@ -4,7 +4,7 @@ namespace bloodman
 
 /// How many connections to its ports, or to its proxy, one container has at most at the same time.
 /// Each is a process.
-priv const MOST_VISITORS: u64 = 1000
+pub const MOST_VISITORS: u64 = 1000
 
 /// Mounts the file system of a container: its image's layers, and on top what it changes.
 priv fn mount_files(e: Engine, c: Container) -> str needs { System } fails { Trouble } {
@@ -29,6 +29,7 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
 
 /// Ends what is left of a container that does not run any more.
 pub fn clean_up(e: Engine, c: Container) needs { System } {
+    if std.os.target() is .MacOs { end_process(c.vm, c.vm_began); return }
     let _ = try delete(e.setup, c.id, true)
     disconnect_container(c.id)
     unmount_quiet("${box_of(e, c.id)}/merged")
@@ -38,6 +39,7 @@ pub fn clean_up(e: Engine, c: Container) needs { System } {
 pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 needs { System } fails { Trouble } {
     let code = try keep_running(e, mut c, attached, ready)
     clean_up(e, c)
+    if in_mac_machine() && !c.wishes.publish.is_empty() { close_on_mac(c.id) }
     c.exit = .Some(match code { .Ok(n) => n, .Err(e) => failure_code(e.what) })
     c.finished = now_text()
     if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
@@ -47,6 +49,7 @@ pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 need
 pub fn remove_box(e: Engine, id: str) needs { System } {
     let _ = try drop_name(e, id)
     std.sys.Fs.remove_tree(box_of(e, id)) ?? ()
+    tell_names(e)
 }
 
 /// Readies the files of an ordinary container, and answers its config.
@@ -55,6 +58,7 @@ priv fn build_container(e: Engine, c: Container) -> Spec needs { System } fails 
     let w = c.wishes
     let rootfs = mount_files(e, c)?
     let hosts = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n${if c.ip == "" { "127.0.0.1" } else { c.ip.clone() }}\t${w.hostname}\n"
+    if in_mac_machine() { hosts.push("$MAC_ADDRESS\thost.docker.internal host.bloodman.internal\n") }
     for h in w.hosts { hosts.push(hosts_line(h)?) }
     save_text("$box/hosts", hosts)?
     save_text("$box/hostname", "${w.hostname}\n")?
@@ -68,7 +72,7 @@ priv fn build_container(e: Engine, c: Container) -> Spec needs { System } fails 
     spec
 }
 
-priv fn listen_unix(path: str) -> i32 needs { System } fails { Trouble } {
+pub fn listen_unix(path: str) -> i32 needs { System } fails { Trouble } {
     // By a short name from where it is, because a socket's path may have only 108 characters.
     let back = where_now()
     chdir(path[..path.len() - last_part(path).len()])?
@@ -93,7 +97,9 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     let doors: Vec<(i32, u16)> = []
     for p in w.publish {
         let port = parse_port(p)?
-        doors.push((listen_on(port)?, port.inside))
+        // On a Mac this is the machine in the middle. Only the Mac knows who may reach the port there.
+        doors.push((listen_on(Port { address: if in_mac_machine() { 0 } else { port.address }, ..port })?, port.inside))
+        if in_mac_machine() { open_on_mac(c.id, port)? }
     }
     if w.sandbox is .Some(s) {
         doors.push((listen_unix("$box/run/proxy")?, 0))
@@ -144,7 +150,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     let life = process_fd(pid) ?? -1
     let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
     defer { signals.close() ?? () }
-    let saved: Option<[u32; 16]> = if attached && w.tty { raw_terminal(0) } else { .None }
+    let saved: Option<[u32; 18]> = if attached && w.tty { raw_terminal(0) } else { .None }
     defer restore_terminal(0, saved)
     let size: Option<(u32, u32)> = .None
     let typing = attached && w.tty && w.interactive
@@ -206,7 +212,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
 }
 
 /// Each piece of output is a line `TIME STREAM LENGTH`, then its bytes, then the end of the line.
-priv fn write_log(log: i32, mark: u8, bytes: [u8]) needs { System } {
+pub fn write_log(log: i32, mark: u8, bytes: [u8]) needs { System } {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     b.push_str("${now_text()} ${if mark == 1 { "out" } else { "err" }} ${bytes.len()}\n")
     b.push_bytes(bytes)
@@ -232,6 +238,12 @@ pub fn print_log(path: str, at: u64) -> u64 needs { System } fails { Trouble } {
 
 /// Starts a keeper that does not belong to this terminal, and waits until the container runs.
 pub fn keep_apart(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    if std.os.target() is .MacOs {
+        keep_apart_on_mac(e, c)?
+        // The keeper is a program of its own there, and wrote down who it is. Without that the sandbox would not count as running.
+        if read_container(e, c.id) is .Some(now) { c = now.clone() }
+        return
+    }
     let (ours, theirs) = pipe_pair()?
     if fork_now()? == 0 {
         close_fd(ours)
@@ -255,7 +267,8 @@ pub fn stop_container(e: Engine, c: Container, seconds: u64) needs { System } fa
     if !runs_now(e, c) { return }
     let word = if c.defaults.stop_signal == "" { "TERM" } else { c.defaults.stop_signal.clone() }
     if status_word(e, c) == "paused" { pause(e.setup, c.id, false)? }
-    if c.wishes.sandbox is .Some(_) && seconds > 0 { let _ = ask_to_end(e, c) }
+    if c.wishes.sandbox is .Some(_) && seconds > 0 { let _ = ask_to_end(e, place_of(e, c)) }
+    if std.os.target() is .MacOs { end_keeper(e, c)?; return }
     let _ = try kill(e.setup, c.id, signal_number(word)?, false)
     if !gone_within(e, c, seconds * 1000) {
         let _ = try kill(e.setup, c.id, SIGKILL, false)
@@ -265,7 +278,7 @@ pub fn stop_container(e: Engine, c: Container, seconds: u64) needs { System } fa
     if !keeper_lives(c) { clean_up(e, c) }
 }
 
-priv fn gone_within(e: Engine, c: Container, ms: u64) -> bool needs { System } {
+pub fn gone_within(e: Engine, c: Container, ms: u64) -> bool needs { System } {
     let clock = std.time.Timer.start()
     loop {
         // The keeper is the last to go, and then everything is cleaned up.

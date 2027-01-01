@@ -13,7 +13,8 @@ pub struct GitPlaces {
     pub locked: Vec<str> = []
     /// The directories on the way there, which may not move, or another could take their place.
     pub pinned: Vec<str> = []
-    /// Directories for hooks that are named but missing, so there is nothing to lock.
+    /// Directories for hooks that are named but missing, so there is nothing to lock. Not on a Mac,
+    /// whose rules also hold for a name that nothing has yet.
     pub missing: Vec<str> = []
 }
 
@@ -69,7 +70,8 @@ pub fn find_git(root: str) -> GitPlaces needs { System } fails { Trouble } {
         let here = if dir == "" { root.clone() } else { "$root/$dir" }
         for f in std.sys.Fs.list(here) ?? [] {
             let path = if dir == "" { f.name.clone() } else { "$dir/${f.name}" }
-            if f.name == ".git" {
+            // The disk of a Mac takes .GIT for the same name.
+            if f.name == ".git" || (on_mac() && f.name.lower() == ".git") {
                 if f.kind is .Symlink { fail trouble("$root/$path is a link, so the sandbox could change Git's data through it; share another directory, or give --share-git to allow that") }
                 g.lock(path)
                 if f.kind is .Dir { lock_store(mut g, root, dir, path) } else { lock_named_store(mut g, root, dir, path)? }
@@ -131,7 +133,7 @@ priv fn lock_named_store(mut g: GitPlaces, root: str, tree: str, path: str) need
 priv fn real_place(mut g: GitPlaces, root: str, from: str, named: str) -> Option<str> needs { System } fails { Trouble } {
     let written = place_below(root, from, named)
     let full = std.sys.Fs.resolve(if named.starts_with("/") { named.clone() } else { "$root/$from/$named" }) catch {
-        std.sys.IoError { .. } => { if written is .Some(p) { g.missing.push(p.clone()) }; return .None }
+        std.sys.IoError { .. } => { if written is .Some(p) { if on_mac() { g.lock(p) } else { g.missing.push(p.clone()) } }; return .None }
     }
     if full == root { fail trouble("the Git directory of a project in $root is $root itself, so the sandbox could change Git's settings; share another directory, or give --share-git to allow that") }
     let inside = full.starts_with("$root/")
@@ -148,9 +150,9 @@ priv fn lock_named(mut g: GitPlaces, root: str, tree: str, store: str, text: str
         if kind == "hooks" {
             // Husky points to a directory of its own, which calls the hooks beside it.
             if last_part(place) == "_" && parent(place) != "" { place = parent(place); there = std.sys.Fs.exists("$root/$place") ?? false }
-            if there { g.lock(place) } else { g.missing.push(place.clone()) }
+            if there || on_mac() { g.lock(place) } else { g.missing.push(place.clone()) }
         } else if kind == "include" {
-            if there { g.lock(place) } else { g.missing.push(place.clone()) }
+            if there || on_mac() { g.lock(place) } else { g.missing.push(place.clone()) }
         } else if there && !(std.sys.Fs.exists("$root/$place/.git") ?? false) {
             // A module that is not here yet: whoever puts a .git there decides what Git runs.
             g.lock(place)
@@ -187,7 +189,7 @@ pub fn warn_of_new_git(c: Container, old: Vec<str>) needs { System } {
     if s.workspace == "" || s.read_only || s.share_git { return }
     let now = find_git(s.workspace) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
     for p in now.locked {
-        if (last_part(p) == ".git" || now.stores.contains(p)) && !old.contains(p) {
+        if (last_part(p).lower() == ".git" || now.stores.contains(p)) && !old.contains(p) {
             std.sys.Stdio.eprintln("bloodman: careful: the sandbox made ${s.workspace}/$p. Its settings and hooks can run commands on this machine when you use Git there, so look at them first")
         }
     }
