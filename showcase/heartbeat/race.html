@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Heartbeat: a race</title>
+<style>
+  body { margin: 0; min-height: 100vh; box-sizing: border-box; padding: 3vh 4vw; display: flex; flex-direction: column; justify-content: center; gap: 2vh; background: #100F14; color: #F8F8F8; font: 500 18px Inter, system-ui, sans-serif; }
+  main { display: flex; justify-content: center; gap: 12vw; }
+  section { text-align: center; width: 34vw; }
+  h2 { margin: 0 0 2vh; font-size: 28px; font-weight: 500; }
+  canvas { height: 56vh; max-width: 100%; object-fit: contain; }
+  .clock { margin: 2vh 0 0; font-size: 52px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .done { color: #FF5A66; }
+  p { margin: 0; color: #9A98A3; font-variant-numeric: tabular-nums; }
+  footer { text-align: center; color: #9A98A3; font-size: 15px; }
+  button { font: inherit; color: #F8F8F8; background: #252429; border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+</style>
+<main></main>
+<footer><span id="note"></span> <button id="again">Again</button></footer>
+<script>/*DRAW*/</script>
+<script>
+const runs = /*RUNS*/[]
+const main = document.querySelector("main"), number = n => n.toLocaleString("en")
+const sides = runs.map(run => {
+  const s = document.createElement("section")
+  s.innerHTML = `<h2></h2><canvas></canvas><div class="clock"></div><p></p>`
+  s.querySelector("h2").textContent = run.name; main.append(s)
+  const frames = run.frames.map(([t, text]) => [t, Uint8Array.from(atob(text), c => c.charCodeAt(0))])
+  return { run, frames, logo: new Logo(s.querySelector("canvas"), run.cells, run.rate), clock: s.querySelector(".clock"), line: s.querySelector("p"), at: -1 }
+})
+const { containers, processors } = runs[0].facts
+document.getElementById("note").textContent = `${number(containers)} containers started with the same commands on the same machine with ${processors} processors, one engine after the other. Shown in real time.`
+
+let zero
+function frame(now) {
+  zero ??= now
+  const t = (now - zero) / 1000
+  for (const s of sides) {
+    let i = s.at
+    while (i + 1 < s.frames.length && s.frames[i + 1][0] <= t) i++
+    if (i !== s.at) { s.at = i; s.logo.set(s.frames[i][1], zero + s.frames[i][0] * 1000); s.live = s.frames[i][1].reduce((n, p) => n + (p !== 255), 0) }
+    s.logo.draw(now)
+    const all = s.run.facts.start_s, over = t >= all, last = s.run.events.filter(e => e.at_s <= t && e.what !== "start" || e.at_s > all && e.at_s <= t).at(-1)
+    s.clock.textContent = `${Math.min(t, all).toFixed(1)} s`; s.clock.classList.toggle("done", over)
+    s.line.textContent = !over ? `${number(s.live ?? 0)} running` : !last ? "all running" : last.what === "kill" ? `${number(last.count)} killed` : `${number(last.count)} started again`
+  }
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+document.getElementById("again").onclick = () => { zero = undefined; for (const s of sides) { s.at = -1; s.logo.phases = [] } }
+</script>
+</html>

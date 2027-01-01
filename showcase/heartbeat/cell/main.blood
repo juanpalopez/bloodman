@@ -1,0 +1,107 @@
+/// One heart cell, alone in its container. It has a beat of its own, hears the beat of a few
+/// neighbours, and moves a little towards them. It knows nothing of the others or of the whole.
+///
+/// Every neighbour is a directory below /to, with a socket in it. The cell's own is /in.
+namespace heartcell
+
+extern service Sockets {
+    priv fn c_socket(domain: i32, kind: i32, proto: i32) -> i32 fails { std.os.Errno } = "socket";
+    priv fn c_bind(fd: i32, @ptr address: [u8], size: u32) -> i32 fails { std.os.Errno } = "bind";
+    priv fn c_sendto(fd: i32, message: [u8], flags: i32, @ptr address: [u8], size: u32) -> i64 fails { std.os.Errno } = "sendto";
+    priv fn c_recv(fd: i32, mut message: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv";
+}
+
+/// AF_UNIX, and SOCK_DGRAM with SOCK_NONBLOCK and SOCK_CLOEXEC.
+priv const UNIX: i32 = 1
+priv const DATAGRAM: i32 = 0x80802
+/// Of a `sockaddr_un`.
+priv const ADDRESS: u32 = 110
+/// A message: who, how many it heard, where in its beat (in turns), and when that was (in ns).
+priv const MESSAGE: u64 = 24
+
+priv fn address_of(path: str) -> Vec<u8> {
+    let out: Vec<u8> = [1, 0]
+    out.push_bytes(std.bytes.of_str(path))
+    while out.len() < ADDRESS.to_u64() { out.push(0) }
+    out
+}
+
+/// How far to move towards the neighbours: the mean pull of what they said, in turns.
+pub fn pull(own: f64, heard: [f64], strength: f64) -> f64 {
+    if heard.len() == 0 { return 0.0 }
+    let sum = 0.0
+    for h in heard { sum += std.f64.sin((h - own) * std.f64.TAU) }
+    strength * sum / heard.len().to_f64() / std.f64.TAU
+}
+
+pub fn turn(x: f64) -> f64 { x - std.f64.floor(x) }
+
+priv fn live(id: u32, rate: f64, start: f64, strength: f64, tick: u64) needs { Sockets, std.sys.Fs, std.sys.Clock } fails { std.os.Errno, std.sys.IoError } {
+    let fd = Sockets.c_socket(UNIX, DATAGRAM, 0)?
+    std.sys.Fs.remove("/in/s") ?? ()
+    let _ = Sockets.c_bind(fd, address_of("/in/s"), ADDRESS)?
+    let others = [address_of("/to/${f.name}/s") for f in std.sys.Fs.list("/to")?]
+    let phase = start
+    let last = std.sys.Clock.now()
+    let next = last
+    let part = [0u8; 24]
+    while true {
+        next += tick
+        let before = std.sys.Clock.now()
+        if next > before { std.time.sleep(std.time.nanos(next - before)) } else { next = before }
+        let now = std.sys.Clock.now()
+        phase += rate * (now - last).to_f64() / 1e9
+        last = now
+        let heard: Vec<f64> = []
+        loop {
+            // Without a message waiting, this fails.
+            let n = Sockets.c_recv(fd, mut part, 0) catch { std.os.Errno { .. } => break }
+            if n.to_u64() != MESSAGE { continue }
+            // What was said is a little old, so it is moved on to now.
+            let age = now.to_i64() - std.bytes.load_u64_le(part, 16).to_i64()
+            heard.push(std.f64.from_bits(std.bytes.load_u64_le(part, 8)) + rate * age.to_f64() / 1e9)
+        }
+        phase = turn(phase + pull(phase, heard, strength))
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        b.push_u64_le(id.to_u64() | heard.len() << 32)
+        b.push_u64_le(std.f64.to_bits(phase))
+        b.push_u64_le(now)
+        // A neighbour that is gone, or too busy to listen, misses this one.
+        for to in others { let _ = Sockets.c_sendto(fd, b.view_of(), 0, to, ADDRESS) catch { std.os.Errno { .. } => 0 } }
+    }
+}
+
+/// heartcell ID BEATS-A-SECOND START STRENGTH TICK-IN-MS
+pub fn main() -> u8 {
+    provide { Sockets, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.os.Libc } {
+        let a = std.os.args()
+        if a.len() != 5 { std.sys.Stdio.eprintln("usage: heartcell ID RATE START STRENGTH TICK_MS"); return 2 }
+        let n = [std.num.parse_f64(x) ?? 0.0 for x in a]
+        try { live(n[0].to_u32(), n[1], n[2], n[3], n[4].to_u64() * 1_000_000)? } catch {
+            std.os.Errno { code } => std.sys.Stdio.eprintln("heartcell: error $code"),
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("heartcell: $kind"),
+        }
+        1
+    }
+}
+
+test "a cell moves towards its neighbours the short way round" {
+    assert(pull(0.9, [0.1], 0.5) > 0.0)
+    assert(pull(0.1, [0.9], 0.5) < 0.0)
+    assert(pull(0.3, [], 0.5) == 0.0)
+    assert(pull(0.3, [0.3, 0.3], 0.5) == 0.0)
+    assert(turn(1.25) == 0.25)
+    assert(turn(-0.25) == 0.75)
+}
+
+test "two cells end up together" {
+    let a = 0.1
+    let b = 0.45
+    for _ in 0..200 {
+        let (to_b, to_a) = (pull(a, [b], 0.5), pull(b, [a], 0.5))
+        a = turn(a + to_b)
+        b = turn(b + to_a)
+    }
+    let apart = turn(a - b + 0.5) - 0.5
+    assert(apart < 0.001 && apart > -0.001)
+}
