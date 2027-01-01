@@ -136,7 +136,7 @@ jobs:
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: Get QEMU and a kernel for sandboxes
-        if: matrix.test == 'sandbox'
+        if: matrix.test == 'sandbox' || matrix.test == 'agent'
         run: |
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs linux-image-virtual
           kernel=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)
