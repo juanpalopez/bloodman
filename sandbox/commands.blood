@@ -100,14 +100,22 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         s.uid = uid
         s.gid = gid
     } else if workspace != "" {
-        let owner = must_run(["stat", "-c", "%u %g", workspace.clone()])?.trim().split(" ")
-        s.uid = number(owner[0], "user")?.to_u32()
-        s.gid = number(owner[1], "group")?.to_u32()
-        // Set by `bloodman mcp`: whoever may start that as root must not get at files of others with it.
-        // Told here at once. What counts is the check at every start.
+        // Set by `bloodman mcp` as USER:GROUP: whoever may start that as root must not get at files of
+        // others with it. Then QEMU runs as them, and the directory has to be theirs.
         s.owner = w.get("owner")
-        let (_, fd) = open_shared(s)?
-        close_fd(fd)
+        if s.owner != "" {
+            let (uid, gid) = owner_of(s)?
+            s.uid = uid
+            s.gid = gid
+        }
+        // Told here at once. What counts is the check at every start.
+        let (place, fd) = open_shared(s)?
+        defer close_fd(fd)
+        if s.owner == "" {
+            let found = must_run(["stat", "-L", "-c", "%u %g", place])?.trim().split(" ")
+            s.uid = number(found[0], "user")?.to_u32()
+            s.gid = number(found[1], "group")?.to_u32()
+        }
     } else {
         // With nothing to share, QEMU needs no rights of anyone here.
         s.uid = NOBODY

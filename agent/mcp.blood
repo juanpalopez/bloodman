@@ -26,9 +26,9 @@ priv const NEW_MCP: str = "2026-07-28"
 priv const OLD_MCP: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 priv const MOST_CALLS: u64 = 16
 priv const LONGEST_LINE: u64 = 16777216
-/// How much of each stream of a command an agent gets to see: this much of its start, and of its end.
 /// What has to be free on the disk for a new sandbox.
 priv const LEAST_FREE: u64 = 5368709120
+/// How much of each stream of a command an agent gets to see: this much of its start, and of its end.
 priv const SHOWN: u64 = 15000
 
 pub struct McpLimits {
@@ -41,7 +41,7 @@ pub struct McpLimits {
     pub memory: str
     pub cpus: str
     pub kernel: str
-    /// Who has to own the workspace: the person behind sudo.
+    /// Who has to own the workspace, and whom QEMU runs as: the person behind sudo, as USER:GROUP.
     pub owner: str
     /// Marks the sandboxes made under these limits.
     pub label: str
@@ -67,6 +67,13 @@ pub fn mcp_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Tr
     0
 }
 
+/// Who started this by way of sudo, as USER:GROUP in numbers, or nothing.
+priv fn person_behind() -> str needs { System } fails { Trouble } {
+    let .Some(uid) = std.sys.Env.var("SUDO_UID") else { return "" }
+    let .Some(gid) = std.sys.Env.var("SUDO_GID") else { fail trouble("mcp: sudo set SUDO_UID but not SUDO_GID, so the person's group is not known") }
+    "${number(uid, "user")?}:${number(gid, "group")?}"
+}
+
 priv fn read_limits(w: Words) -> McpLimits needs { System } fails { Trouble } {
     if w.get("workspace") == "" { fail trouble("mcp: say with --workspace which directory the agent's sandboxes share, or none") }
     let (dir, read_only) = read_workspace(w.get("workspace"))?
@@ -76,7 +83,7 @@ priv fn read_limits(w: Words) -> McpLimits needs { System } fails { Trouble } {
     if w.get("memory") != "" { let _ = parse_size(w.get("memory"))? }
     let l = McpLimits {
         workspace: if dir == "" { "none" } else if read_only { "$dir:ro" } else { dir.clone() }, allow: parse_allow(w.all("allow"))?, keys: w.all("key"), images: w.all("image"),
-        most: number(w.get("max", "4"), "sandbox")?, memory: w.get("memory"), cpus: w.get("cpus"), kernel, owner: std.sys.Env.var("SUDO_UID") ?? "", label: "",
+        most: number(w.get("max", "4"), "sandbox")?, memory: w.get("memory"), cpus: w.get("cpus"), kernel, owner: person_behind()?, label: "",
     }
     // Sandboxes of other limits stay out of reach: they may share more, or reach more hosts.
     let all = quoted_list([l.workspace.clone(), quoted_list(l.allow), quoted_list(l.keys), quoted_list(l.images), l.memory.clone(), l.cpus.clone(), l.kernel.clone(), l.owner.clone()])

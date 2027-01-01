@@ -117,17 +117,21 @@ wide = Server("--allow", "example.com")
 has("sandboxes of other limits are out of reach", "There are no sandboxes", wide.call("sandbox_list")[1])
 wide.p.stdin.close()
 if sys.platform != "darwin":  # where nothing runs as root
-    foreign = Server(workspace=BOX + "/root", env={"SUDO_UID": "1000"})
+    foreign = Server(workspace=BOX + "/root", env={"SUDO_UID": "1000", "SUDO_GID": "1001"})
     has("a directory of someone else", "does not belong to the user", foreign.call("sandbox_start", image="alpine", name="foreign")[1])
     foreign.p.stdin.close()
     os.makedirs(BOX + "/home")
     with open(BOX + "/home/.curlrc", "w") as f:
         f.write(f'trace-ascii = "{BOX}/traced"\n')
     os.makedirs(BOX + "/theirs")
-    os.chown(BOX + "/theirs", 1000, 1000)
-    mine = Server(workspace=BOX + "/theirs", env={"SUDO_UID": "1000", "HOME": BOX + "/home"})
+    os.chown(BOX + "/theirs", 1000, 0)  # a group that its owner is not in
+    mine = Server(workspace=BOX + "/theirs", env={"SUDO_UID": "1000", "SUDO_GID": "1001", "HOME": BOX + "/home"})
     check("a directory of one's own", (False, f"{BOX}/theirs"), (lambda r, t: (r[0], t.split("\n")[2]))(mine.call("sandbox_start", image="busybox", name="swap"), mine.call("sandbox_exec", sandbox="swap", command="pwd; echo hi > made")[1]))
     check("whose files are its owner's", 1000, os.stat(BOX + "/theirs/made").st_uid)
+    keeper = json.loads(cli("inspect", "swap").stdout)["keeper"]
+    qemu = subprocess.run(["pgrep", "-P", str(keeper), "qemu"], capture_output=True, text=True).stdout.split()[0]
+    ids = {l.split(":")[0]: l.split()[1:] for l in open(f"/proc/{qemu}/status") if l[:3] in ("Uid", "Gid", "Gro")}
+    check("QEMU has the person's user and group, not the directory's", (["1000"] * 4, ["1001"] * 4, []), (ids["Uid"], ids["Gid"], ids["Groups"]))
     check("no settings of curl count", False, os.path.exists(BOX + "/traced"))
     check("nothing stays mounted here", False, BOX + "/data/shared" in open("/proc/mounts").read())
     cli("stop", "swap")
