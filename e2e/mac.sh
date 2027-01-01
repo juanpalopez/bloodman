@@ -139,6 +139,16 @@ lifecycle() {
   "$B" run --rm alpine echo one > "$T/one" 2>/dev/null & p=$!
   sleep 0.3; is "two commands while the machine starts" "one two" "$("$B" run --rm alpine echo two > "$T/two" 2>/dev/null; for _ in $(seq 100); do [ -s "$T/one" ] && break; sleep 0.1; done; echo $(cat "$T/one" "$T/two"))"
   wait $p
+  # As after an update of Bloodman.
+  older() { echo older > "$BLOODMAN_DATA/machine/version"; }
+  "$B" run -d --name runs alpine sleep 1000 >/dev/null; older
+  check "an update ends no container" "runs" "$("$B" ps 2>&1)"
+  check "and a command that fails says what to do" "machine stop" "$("$B" run --rm alpine false 2>&1)"
+  "$B" rm -f runs >/dev/null 2>&1; "$B" machine shell sleep 1000 </dev/null & p=$!; sleep 1
+  is "nor what runs in the machine itself" "" "$("$B" ps 2>&1 | grep updated)"
+  kill $p; wait $p 2>/dev/null; sleep 1
+  check "an idle machine starts again" "was updated" "$("$B" ps 2>&1)"
+  is "once" "" "$("$B" ps 2>&1 | grep updated)"
   check "another time zone and language change nothing" "running" "$(TZ=America/New_York LC_ALL=de_DE.UTF-8 "$B" machine status)"
   local state="$BLOODMAN_DATA/machine/state.json" vm
   vm=$(sed 's/.*"vm": *\([0-9]*\).*/\1/' "$state"); kill -9 "$(sed 's/.*"keeper": *\([0-9]*\).*/\1/' "$state")"; "$B" machine stop
@@ -276,9 +286,10 @@ P
   is "a sandbox from a file" 0 "$("$B" sandbox run -d --name described --file "$w/sub/agent.yaml" > "$T/said" 2>&1; echo $?)"
   is "with its directory" "agent.yaml" "$("$B" exec described ls "$w/sub" 2>&1)"
   check "and its hosts" "$WORDS" "$("$B" exec described wget -T 20 -qO- "http://$WEB/" 2>&1)"
-  "$B" exec described sh -c 'cd "$0" && echo bad >> sub/agent.yaml; echo bad > sub/new && mv sub/new sub/agent.yaml; rm -f sub/agent.yaml; mv sub gone; chmod 777 sub/agent.yaml
-    mkdir -p /raw && mount --bind "$0" /raw && cd /raw || exit
-    echo bad >> sub/agent.yaml; echo bad > sub/new && mv sub/new sub/agent.yaml; ln sub/agent.yaml second && echo bad >> second; rm -f sub/agent.yaml; mv sub gone; mv SUB gone; echo bad >> SUB/AGENT.yaml' "$w" >/dev/null 2>&1
+  "$B" exec described sh -c 'cd "$0" && echo bad >> sub/agent.yaml; echo bad > sub/new && mv sub/new sub/agent.yaml; rm -f sub/agent.yaml; mv sub gone; chmod 777 sub/agent.yaml' "$w" >/dev/null 2>&1
+  is "the directory itself, without a layer" "in" "$("$B" exec described sh -c 'mkdir -p /raw && mount --bind "$0" /raw && [ -f /raw/sub/agent.yaml ] && echo in' "$w" 2>&1)"
+  "$B" exec described sh -c 'cd /raw || exit
+    echo bad >> sub/agent.yaml; echo bad > sub/new && mv sub/new sub/agent.yaml; ln sub/agent.yaml second && echo bad >> second; rm -f sub/agent.yaml; mv sub gone; mv SUB gone; echo bad >> SUB/AGENT.yaml' >/dev/null 2>&1
   is "which it cannot change" "$before" "$(cksum < "$w/sub/agent.yaml" 2>&1)"
   is "but other files" "fine" "$("$B" exec described sh -c 'echo fine > "$0/sub/other"' "$w" 2>&1; cat "$w/sub/other")"
   "$B" rm -f described >/dev/null

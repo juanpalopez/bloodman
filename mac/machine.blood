@@ -233,8 +233,8 @@ pub fn need_machine(e: Engine) needs { System } fails { Trouble } {
         machine: .Some(MachineFacts { fresh, shares: machine_shares(e), repository: "$ALPINE/$ALPINE_BRANCH", proxy: proxy_settings() }),
     })?
     std.sys.Stdio.eprintln(if fresh { "setting up the Linux machine for containers, which happens once" } else { "starting the Linux machine for containers" })
-    save_text("$dir/version", VERSION)?
     start_apart(["--data", e.data.clone(), "keep-machine"])?
+    save_text("$dir/version", who_started(e))?
     wait_machine(e)?
 }
 
@@ -245,12 +245,19 @@ priv fn wait_machine(e: Engine) needs { System } fails { Trouble } {
     save_text("$dir/run/ready", "")?
 }
 
-/// Whether the machine was started by this version, and so runs it. Versions before 0.2.0 wrote nothing down.
-priv fn is_current(e: Engine) -> bool needs { System } { (std.sys.Fs.read_text("${machine_dir(e)}/version") ?? "") == VERSION }
+/// This version, and the process that it is about, because an older version leaves the file as it is.
+priv fn who_started(e: Engine) -> str needs { System } {
+    let s = machine_state(e)
+    "$VERSION ${s.vm} ${s.vm_began}"
+}
 
-/// Whether something in the machine would end with it: a container, a command or a shell. Also when it does not say.
+/// Whether the machine was started by this version, and so runs it.
+priv fn is_current(e: Engine) -> bool needs { System } { (std.sys.Fs.read_text("${machine_dir(e)}/version") ?? "") == who_started(e) }
+
+/// Whether something in the machine would end with it, such as a container, a command or a shell: any process but
+/// the kernel's, the machine's own /init and those that look. Also when it does not say.
 priv fn is_busy(e: Engine) -> bool needs { System } {
-    let look = "pgrep -f '^(/usr/local/bin/bloodman|/bin/sh -l)' > /dev/null; [ $$? = 1 ]"
+    let look = "all=$$(ps -N --ppid 2 -p 2 -o args=) && [ -n \"$$all\" ] && ! echo \"$$all\" | grep -Evq '^(/init|/bin/sh -c all=|ps -N |grep -Evq )|<defunct>$$'"
     ((try run_at(e, machine_place(e), Request { args: ["/bin/sh", "-c", look], env: ["PATH=/usr/sbin:/usr/bin:/sbin:/bin"], cwd: "/" }, false)).ok() ?? 1) != 0
 }
 

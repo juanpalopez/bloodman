@@ -2,7 +2,7 @@
 
 What changed for people who use Bloodman. The notes of a release are its part of this file.
 
-## Unreleased
+## [0.2.0]
 
 - **Compose:** `bloodman compose` starts the services of a `compose.yaml` together, with networks, health checks, restart rules, `build` and `push`.
 - **YAML:** `run` and `sandbox run` take their options from a file with `--file`, and lists can be printed with `--yaml`.
