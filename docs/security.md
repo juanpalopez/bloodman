@@ -64,7 +64,7 @@ On Linux, Bloodman also runs as an ordinary user. Root in a container is then yo
 
 - OCI hooks, which have nothing to do with Git's.
 - User namespaces under Docker and containerd.
-- A real Kubernetes cluster. Pods were only tested through containerd.
+- A Kubernetes cluster of more than one node. [One node was tested](kubernetes.md#what-we-tested).
 - A full agent session with a real API key.
 
 ## Report a problem

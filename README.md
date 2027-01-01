@@ -36,6 +36,7 @@ bloodman run --rm alpine echo hello
 | Run Claude Code or another agent that way | `bloodman sandbox run --key anthropic` | [Run an AI agent](docs/agents.md) |
 | Let an agent start and use sandboxes itself | `bloodman mcp` | [Let an agent use Bloodman](docs/operate.md) |
 | Use it as the runtime underneath Docker | `bloodman-runc` | [Use it under Docker](docs/docker.md) |
+| Use it on the nodes of a cluster | `bloodman-runc` | [Use it under Kubernetes and Nomad](docs/kubernetes.md) |
 | Start a container from an OCI bundle | `bloodman oci run` | [OCI runtime](docs/oci.md) |
 | Read a container runtime written in Blood | the source | [For people who write Blood](docs/blood.md) |
 

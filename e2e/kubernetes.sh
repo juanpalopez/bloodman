@@ -2,30 +2,46 @@
 # Starts a Kubernetes cluster of one node with K3s, runs the same things in it with runc and with Bloodman, and
 # compares what comes out.
 # usage: e2e/kubernetes.sh out/bloodman K3S    (as root, with access to Docker Hub; K3S is its program)
+#        CONFORMANCE=DIR RUNTIME=bloodman e2e/kubernetes.sh out/bloodman K3S
+# The second one runs Kubernetes' own conformance tests, with RUNTIME (or runc) for every container of the cluster.
+# DIR has the programs e2e.test and ginkgo, from kubernetes-test-linux-amd64.tar.gz of the same version. FOCUS and
+# SKIP choose tests. MIRROR=yes gets their images from gcr.io, where they are published first.
 # It leaves its files in /tmp/bloodman-k3s.*, and with KEEP=yes the cluster too.
 set -u
 BOX=$(mktemp -d /tmp/bloodman-k3s.XXXX); K3S=$(realpath "$2"); all=0; pass=0
 ln -s "$(realpath "$1")" "$BOX/bloodman-runc"
-mkdir -p "$BOX/data/agent/etc/containerd"
-cat >"$BOX/data/agent/etc/containerd/config-v3.toml.tmpl" <<T
-{{ template "base" . }}
+mkdir -p "$BOX/data/agent/etc/containerd/config-v3.toml.d"
+printf '%s\n' 'version = 3' "[plugins.'io.containerd.cri.v1.runtime'.containerd]" "default_runtime_name = '${RUNTIME:-runc}'" >"$BOX/data/agent/etc/containerd/config-v3.toml.d/default.toml"
+# K3s uses systemd's cgroups when a service started it, and the runtime has to do the same.
+unset INVOCATION_ID; SD=false
+[ -d /run/systemd/system ] && [ -e /sys/fs/cgroup/cgroup.controllers ] && { SD=true; export INVOCATION_ID=bloodman-test; }
+# The same file as in docs/kubernetes.md.
+cat >"$BOX/data/agent/etc/containerd/config-v3.toml.d/bloodman.toml" <<T
+version = 3
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.bloodman]
 runtime_type = "io.containerd.runc.v2"
+
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.bloodman.options]
 BinaryName = "$BOX/bloodman-runc"
-SystemdCgroup = {{ .SystemdCgroup }}
+SystemdCgroup = $SD
 T
 # A machine that is a container itself may not be allowed to lower the score the kernel kills by.
 if ! sh -c 'echo -998 >/proc/self/oom_score_adj' 2>/dev/null; then
-  mkdir -p "$BOX/data/agent/etc/containerd/config-v3.toml.d"
   printf '%s\n' 'version = 3' "[plugins.'io.containerd.cri.v1.runtime']" 'restrict_oom_score_adj = true' >"$BOX/data/agent/etc/containerd/config-v3.toml.d/score.toml"
 fi
 # With a web proxy set, the cluster must still reach itself directly.
 own=$(ip -4 -o addr show scope global | awk '{sub("/.*", "", $4); printf ",%s", $4}')
 export NO_PROXY="${NO_PROXY:-localhost,127.0.0.1}$own,10.42.0.0/16,10.43.0.0/16,.svc,.cluster.local"; export no_proxy=$NO_PROXY
+[ -z "${MIRROR:-}" ] || cat >"$BOX/registries.yaml" <<'T'
+mirrors:
+  registry.k8s.io:
+    endpoint: ["https://gcr.io", "https://registry-1.docker.io"]
+    rewrite: {"^e2e-test-images/(.*)": "k8s-staging-e2e-test-images/$1", "^pause$": "rancher/mirrored-pause"}
+T
+touch "$BOX/registries.yaml"
 OLD=(); [ -e /sys/fs/cgroup/cgroup.controllers ] || OLD=(--kubelet-arg=fail-cgroupv1=false)
-"$K3S" server --data-dir "$BOX/data" --write-kubeconfig "$BOX/config" --disable traefik,metrics-server --disable-helm-controller "${OLD[@]}" >"$BOX/log" 2>&1 & SERVER=$!
+"$K3S" server --data-dir "$BOX/data" --write-kubeconfig "$BOX/config" --disable traefik,metrics-server --disable-helm-controller --private-registry "$BOX/registries.yaml" "${OLD[@]}" >"$BOX/log" 2>&1 & SERVER=$!
 # Pods go on without the server, so its own containers are ended one by one.
 end() {
   [ -n "${KEEP:-}" ] && { echo "export KUBECONFIG=$BOX/config; server $SERVER"; return; }
@@ -41,6 +57,12 @@ k get nodes | grep -q ' Ready' || { tail -20 "$BOX/log"; echo "the cluster did n
 for _ in $(seq 60); do k -n kube-system get deployment coredns local-path-provisioner >/dev/null 2>&1 && break; sleep 1; done
 k -n kube-system rollout status deployment/coredns deployment/local-path-provisioner --timeout 110s >/dev/null || { k -n kube-system get pods -o wide; exit 1; }
 k get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion} with {.items[0].status.nodeInfo.containerRuntimeVersion}{"\n"}'
+if [ -n "${CONFORMANCE:-}" ]; then
+  mkdir "$BOX/bin"; ln -s "$K3S" "$BOX/bin/kubectl"; export PATH=$BOX/bin:$PATH
+  "$CONFORMANCE/ginkgo" --procs="${PROCS:-4}" --no-color --timeout=3h --focus="${FOCUS:-\\[Conformance\\]}" --skip="${SKIP:-\\[Serial\\]|\\[Disruptive\\]}" \
+    "$CONFORMANCE/e2e.test" -- --kubeconfig="$KUBECONFIG" --provider=local --report-dir="$BOX/report" >"$BOX/tests" 2>&1; code=$?
+  grep -E '^ *\[FAIL\]|^Ran |^(FAIL|SUCCESS)!' "$BOX/tests"; echo "everything is in $BOX/tests"; exit $code
+fi
 k apply -f - >/dev/null <<'Y'
 {apiVersion: node.k8s.io/v1, kind: RuntimeClass, metadata: {name: bloodman}, handler: bloodman}
 Y

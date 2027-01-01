@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [engine, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events]
+        test: [engine, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -104,6 +104,26 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs linux-image-virtual
           ls -l /dev/kvm
           echo "KERNEL=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - name: Get K3s
+        if: matrix.test == 'kubernetes'
+        env:
+          VERSION: v1.37.4%2Bk3s1
+          SHA256: ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/k3s" "https://github.com/k3s-io/k3s/releases/download/$VERSION/k3s"
+          echo "$SHA256  $RUNNER_TEMP/k3s" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/k3s"
+          echo "PROGRAM=$RUNNER_TEMP/k3s" >> "$GITHUB_ENV"
+      - name: Get Nomad
+        if: matrix.test == 'nomad'
+        env:
+          VERSION: 2.1.1
+          SHA256: 073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nomad.zip" "https://releases.hashicorp.com/nomad/$VERSION/nomad_${VERSION}_linux_amd64.zip"
+          echo "$SHA256  $RUNNER_TEMP/nomad.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/nomad.zip" nomad -d "$RUNNER_TEMP"
+          echo "PROGRAM=$RUNNER_TEMP/nomad" >> "$GITHUB_ENV"
       - name: Compare how Compose files are read
         if: matrix.test == 'compose'
         run: python3 -I e2e/compose-files.py out/bloodman
@@ -111,7 +131,7 @@ jobs:
         timeout-minutes: 5
         env:
           TEST: ${{ matrix.test }}
-        run: sudo --preserve-env=KERNEL bash "e2e/$TEST.sh" out/bloodman
+        run: sudo --preserve-env=KERNEL bash "e2e/$TEST.sh" out/bloodman ${PROGRAM:+"$PROGRAM"}
 
   # The same tests as a user without root, on a system that restricts user namespaces as Ubuntu does.
   rootless:
