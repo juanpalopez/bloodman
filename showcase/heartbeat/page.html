@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Heartbeat</title>
+<style>
+  body { margin: 0; min-height: 100vh; box-sizing: border-box; padding: 3vh 4vw; display: flex; align-items: center; justify-content: center; gap: 6vw; background: #100F14; color: #F8F8F8; font: 500 18px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+  canvas { height: 88vh; max-width: 46vw; object-fit: contain; cursor: crosshair; touch-action: none; }
+  aside { width: 480px; }
+  h1 { margin: 0 0 8px; font-size: 32px; font-weight: 600; line-height: 1.2; }
+  p { margin: 0; color: #B4B2BC; }
+  code { font: 500 15px "JetBrains Mono", ui-monospace, monospace; color: #F8F8F8; }
+  #live { display: block; margin-top: 3.5vh; font-size: 104px; font-weight: 600; line-height: 1; }
+  .bar { height: 10px; border-radius: 5px; background: #2B2A31; margin: 12px 0 3.5vh; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #D71C2A; }
+  dl { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5vh 24px; margin: 0 0 3vh; }
+  dl div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+  dd { margin: 0; font-size: 40px; font-weight: 600; line-height: 1.1; }
+  dt { color: #B4B2BC; }
+  #last { min-height: 1.5em; margin-bottom: 1.5vh; color: #FF5A66; }
+  button { font: inherit; color: #F8F8F8; background: #252429; border: 0; border-radius: 8px; padding: 12px 18px; margin: 0 8px 12px 0; cursor: pointer; }
+  button:hover, button:focus-visible { background: #D71C2A; }
+  @media (max-width: 900px) { body { flex-direction: column; } canvas { max-width: 92vw; height: auto; } aside { width: 92vw; } }
+</style>
+<canvas aria-label="The Bloodman logo, with one square for each container"></canvas>
+<aside>
+  <h1 id="what">Real Linux containers on one machine</h1>
+  <p id="how"></p>
+  <b id="live">0</b><p id="of">containers running</p>
+  <div class="bar"><i></i></div>
+  <dl>
+    <div><dt>to start them all</dt><dd id="took">…</dd></div>
+    <div><dt>beating together</dt><dd id="together">0%</dd></div>
+    <div><dt>messages a second between them</dt><dd id="messages">0</dd></div>
+    <div><dt>killed so far</dt><dd id="killed">0</dd></div>
+  </dl>
+  <p id="last" role="status"></p>
+  <button id="kill">Kill a third</button><button id="start">Start them again</button>
+  <p>Each square is one container. Drag over them to kill them: those come back by themselves.</p>
+</aside>
+<script src="/draw.js"></script>
+<script>
+const $ = id => document.getElementById(id), canvas = document.querySelector("canvas"), number = n => Math.round(n).toLocaleString("en")
+const get = path => fetch(path).then(r => { if (!r.ok) throw r.status; return r })
+const post = (path, body) => fetch(path, { method: "POST", headers: { "X-Heartbeat": "1" }, body })
+async function again(ms, work) { for (;;) { try { await work() } catch { $("last").textContent = "The containers have ended." } await new Promise(r => setTimeout(r, ms)) } }
+
+get("/cells").then(r => r.json()).then(({ cells, rate, facts }) => {
+  const logo = new Logo(canvas, cells, rate)
+  requestAnimationFrame(function draw(now) { logo.draw(now); requestAnimationFrame(draw) })
+  $("what").textContent = `${number(facts.containers)} real Linux containers on one machine`
+  $("how").append(`${facts.processors} processors, ${facts.memory_gb} GB. Each one started with `, Object.assign(document.createElement("code"), { textContent: facts.command }))
+  $("of").textContent = `of ${number(facts.containers)} containers running`
+  again(100, async () => logo.set(new Uint8Array(await (await get("/now")).arrayBuffer()), performance.now()))
+  let old
+  again(500, async () => {
+    const f = await (await get("/facts")).json(), [began] = f.events, e = f.events.at(-1)
+    $("live").textContent = number(f.live); document.querySelector(".bar i").style.width = `${100 * f.live / facts.containers}%`
+    $("together").textContent = Math.round(f.together * 100) + "%"
+    $("took").textContent = `${(began ? began.took_s : f.seconds).toFixed(1)} s`
+    $("killed").textContent = number(f.killed)
+    if (old) $("messages").textContent = number(Math.round((f.messages - old.messages) / (f.seconds - old.seconds) / 100) * 100)
+    old = f
+    $("last").textContent = f.events.length > 1 ? `${e.what === "kill" ? "Killed" : "Started"} ${number(e.count)} in ${e.took_s.toFixed(1)} s` : ""
+  })
+
+  const hit = new Set(), wide = canvas.width / 22
+  const touch = e => {
+    const box = canvas.getBoundingClientRect(), x = (e.clientX - box.x) * canvas.width / box.width, y = (e.clientY - box.y) * canvas.height / box.height
+    cells.forEach(([row, col], i) => { if (Math.hypot((col + .5) * logo.size - x, (row + .5) * logo.size - y) < wide) hit.add(i) })
+  }
+  canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); touch(e) }
+  canvas.onpointermove = e => { if (e.buttons) for (const m of e.getCoalescedEvents?.() ?? [e]) touch(m) }
+  setInterval(() => { if (hit.size) { post("/wound", [...hit].join(" ")); hit.clear() } }, 60)
+})
+for (const what of ["kill", "start"]) $(what).onclick = () => post("/" + what)
+</script>
+</html>
