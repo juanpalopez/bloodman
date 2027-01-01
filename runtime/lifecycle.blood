@@ -240,7 +240,8 @@ priv fn pids_in(r: Record) -> Vec<i32> needs { System } {
     if r.has_cgroup { return cgroup_pids(r.cgroup) }
     let own = std.sys.Fs.read_link("/proc/${r.pid}/ns/pid") ?? ""
     let out: Vec<i32> = []
-    if own == "" || own == (std.sys.Fs.read_link("/proc/self/ns/pid") ?? "") { return out }
+    // Asked after the namespace was read: the number may belong to a process of another container by now.
+    if !is_alive(r) || own == "" || own == (std.sys.Fs.read_link("/proc/self/ns/pid") ?? "") { return out }
     for p in std.sys.Fs.list("/proc") ?? [] {
         if (std.sys.Fs.read_link("/proc/${p.name}/ns/pid") ?? "") == own { out.push((std.num.parse_u64(p.name) ?? 0).to_i32()) }
     }

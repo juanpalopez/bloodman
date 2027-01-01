@@ -103,7 +103,7 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
-    warn_of_limits(e, wishes)
+    warn_of_limits(e, wishes, w.get("pids-limit") != "")
     let c = Container {
         id: id.clone(), name: name.clone(), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(),
         defaults: image.defaults.clone(), created: now_text(), wishes,

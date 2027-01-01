@@ -69,6 +69,10 @@ When the agent needs another host, it is told to ask you. Open it for one sandbo
 sudo bloodman sandbox allow NAME docs.example.net
 ```
 
+### Without root
+
+On Linux, `bloodman mcp` also runs [without root](security.md#without-root), and then needs no `sudo` rule. But an agent that runs as you and has a shell of its own can call `bloodman` directly, and so get around every limit in the table. The limits hold only for an agent that reaches your machine through `bloodman mcp` alone. With the `sudo` rule, `sudo` is what makes them hold.
+
 ## If the agent uses the command line
 
 An agent that may run `bloodman` itself, for example as root in a virtual machine of its own, can do everything you can. Nothing holds it to a sandbox's limits but what you tell it. These help it to work well:
