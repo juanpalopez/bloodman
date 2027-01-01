@@ -29,7 +29,7 @@ An own kernel, a closed network and hidden keys are not unique to Bloodman. Thes
 
 | | Network at first | Keys outside | Runs on |
 | --- | --- | --- | --- |
-| **Bloodman** | Closed | Yes | Linux on x86-64 |
+| **Bloodman** | Closed | Yes | Linux, and Macs with Apple silicon |
 | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/security/isolation/) | You choose: [all, balanced or none](https://docs.docker.com/reference/cli/sbx/policy/init/) | Yes | macOS, Windows, Ubuntu |
 | [microsandbox](https://github.com/superradcompany/microsandbox) | Internet open, private networks closed | Yes | macOS, Windows, Linux |
 | [E2B](https://github.com/e2b-dev/infra) | Open, can be limited by host | Yes | Its cloud, or your Linux server |
@@ -37,7 +37,7 @@ An own kernel, a closed network and hidden keys are not unique to Bloodman. Thes
 
 Choose one of them if you need Windows or snapshots. Bloodman has neither, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
 
-We can't say how fast Bloodman's sandboxes are. They have only run on an emulated processor so far.
+We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
 
 ## Containers
 
@@ -79,6 +79,7 @@ On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon,
 
 - **Versions:** Docker 29.10.2, Podman 4.9.3, containerd 2.4.3, runc 1.5.3, gVisor release-20261231.0, sandbox-runtime 0.0.84, Bloodman 0.1.0.
 - **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions. With crun, Podman may be quicker than shown.
+- **Everything ran as root,** except sandbox-runtime. Bloodman also works without root, but we haven't measured how fast.
 - **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
 - **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in three passes, Docker took 4.0, 3.8 and 3.6 times as long as Bloodman for a start.
 - **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 162 MB, containerd 44 MB, and Bloodman and Podman none.

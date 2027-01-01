@@ -24,7 +24,7 @@ brew install juanpalopez/tap/bloodman
 bloodman run --rm alpine echo hello
 ```
 
-[Install](docs/install.md) says what you need and how to build Bloodman yourself. Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+[Install](docs/install.md) says what you need and how to build Bloodman yourself. On Linux it runs [with or without root](docs/install.md#without-root). Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
 
 ## What it does
 

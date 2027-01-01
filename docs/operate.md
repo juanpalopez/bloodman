@@ -13,7 +13,7 @@ group: Use Bloodman
 
 ## Set it up
 
-On Linux, Bloodman needs root, and an agent can't type your password. So allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
+On Linux, let the agent start Bloodman as root, through one `sudo` rule. The rule is what holds the agent to your limits, as [Without root](#without-root) explains. An agent can't type your password, so allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
 
 ```text
 ana ALL=(root) NOPASSWD: /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
