@@ -11,8 +11,8 @@ pub fn owner_number(word: str, what: str) -> u32 fails { Trouble } {
 /// A user as images and `--user` write it: a name or number, and after a colon a group.
 pub fn find_user(rootfs: str, word: str) -> User needs { System } fails { Trouble } {
     let parts = (if word == "" { "0" } else { word.clone() }).split(":")
-    let users = read_list(rootfs, "etc/passwd")
-    let groups = read_list(rootfs, "etc/group")
+    let users = read_list(rootfs, "etc/passwd")?
+    let groups = read_list(rootfs, "etc/group")?
     let user = User {}
     let name = parts[0].clone()
     let found = false
@@ -38,11 +38,12 @@ pub fn find_user(rootfs: str, word: str) -> User needs { System } fails { Troubl
     user
 }
 
-/// The lines of a file such as /etc/passwd. Links in the image cannot lead out of it.
-priv fn read_list(rootfs: str, path: str) -> Vec<Vec<str>> needs { System } {
-    let root = open_fd(rootfs, O_PATH) catch { Trouble { .. } => return [] }
+/// The lines of a file such as /etc/passwd, and none when the image does not have it. Links in the image cannot lead out of it.
+priv fn read_list(rootfs: str, path: str) -> Vec<Vec<str>> needs { System } fails { Trouble } {
+    let root = open_fd(rootfs, O_PATH)?
     defer close_fd(root)
-    let fd = open_inside(root, path, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { .. } => return [] }
+    let fd = open_if_there(root, path, O_RDONLY | O_NONBLOCK)?
+    if fd < 0 { return [] }
     defer close_fd(fd)
     let text: std.bytes.Bytes = std.bytes.Bytes.new()
     let part = [0u8; 16384]

@@ -19,7 +19,8 @@ pub fn ready_volume(e: Engine, name: str, rootfs: str, target: str, project: str
     make_dirs(fresh)?
     let root = open_fd(rootfs, O_PATH)?
     defer close_fd(root)
-    if (try open_inside(root, target, O_RDONLY | 0x10000)).ok() is .Some(there) {
+    let there = open_if_there(root, target, O_RDONLY | 0x10000) catch { Trouble { what } => { std.sys.Fs.remove_tree(fresh) ?? (); fail trouble("fill the volume $name: $what") } }
+    if there >= 0 {
         defer close_fd(there)
         let t = run_tool(["cp", "-a", "/proc/${my_pid()}/fd/$there/.", "$fresh/"])?
         if t.code != 0 { std.sys.Fs.remove_tree(fresh) ?? (); fail trouble("fill the volume $name: ${t.err}") }
