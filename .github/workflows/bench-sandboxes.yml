@@ -1,0 +1,46 @@
+name: Benchmark sandboxes
+
+# Bloodman's sandboxes beside Docker Sandboxes and Cloudflare Computer, on one of GitHub's machines, which has
+# /dev/kvm. Docker Sandboxes needs a Docker account: the secrets DOCKER_USER and DOCKER_TOKEN. Without them it is left out.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/bench-sandboxes]
+    paths: [e2e/rivals/**, .github/workflows/bench-sandboxes.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - run: blood build -o out/bloodman --target x86_64-unknown-linux-musl
+      - name: Install Bloodman as a person would, to run without root
+        run: |
+          sudo install -m 755 out/bloodman /usr/local/bin/bloodman
+          sudo install -m 644 tools/apparmor-profile /etc/apparmor.d/bloodman
+          sudo apparmor_parser -r /etc/apparmor.d/bloodman
+          sudo apt-get install -y -qq --no-install-recommends uidmap passt dbus-user-session qemu-system-x86 qemu-utils e2fsprogs linux-image-virtual
+          k=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1); sudo install -m 644 "$k" /usr/local/share/
+          echo "KERNEL=/usr/local/share/${k##*/}" >> "$GITHUB_ENV"
+          sudo chmod 666 /dev/kvm
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Run
+        run: |
+          lscpu | grep 'Model name'; uname -r; free -m | head -2
+          python3 -I e2e/rivals/bench.py --bloodman /usr/local/bin/bloodman --kernel "$KERNEL" --tools bloodman,cf-container,cf-shell --out sandboxes.json
+      - if: always()
+        run: tail -40 /tmp/wrangler-*.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sandboxes
+          path: sandboxes.json
+          retention-days: 30
