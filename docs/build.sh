@@ -6,3 +6,6 @@ blud build
 # The fonts of assets/style.css, which blud doesn't copy.
 mkdir -p site/fonts
 cp assets/fonts/* site/fonts/
+# The interactive demo, at bloodman.dev/demo/.
+mkdir -p site/demo
+cp demo/index.html demo/recording.js site/demo/
