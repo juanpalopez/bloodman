@@ -6,7 +6,7 @@ usage: demo/record.py DIR [PART ...]    (as root on Linux; DIR is empty or missi
 PART is for example sandbox-bug; the others keep what was recorded before.
 Needs the images alpine, curlimages/curl and node:22, Git, OpenSSL, and the port 8080.
 It stops if a command doesn't print what the page says about it.
-Commands "inside" run with `bloodman exec`, or by my-agent, which is no AI: it is a script that runs the steps one by one. Only containers reach collect.example.com, which is a test server in this script.
+Commands "inside" run with `bloodman exec`, or by a stand-in for Claude Code, which is no AI: it is a script that runs the steps one by one. Only containers reach collect.example.com, which is a test server in this script.
 It needs a proxy in HTTPS_PROXY, and the file with that proxy's certificate in CA_BUNDLE. Sandboxes and containers get the
 file, and containers the proxy's address. That, and the switched-off update notice of npm, is all that runs differently
 from what the page shows.
@@ -154,7 +154,7 @@ def record(shown, net=False):
 
 
 def hire(name, steps):
-    """Puts my-agent into a sandbox or container: a stand-in for an AI agent, which runs these commands one after the other."""
+    """Replaces claude in a sandbox or container with a stand-in, which runs these commands one after the other."""
     script = f"""#!/usr/bin/env node
 const {{ spawnSync }} = require("child_process");
 for (const cmd of {json.dumps(steps)}) {{
@@ -162,12 +162,12 @@ for (const cmd of {json.dumps(steps)}) {{
   spawnSync("sh", ["-c", cmd], {{ stdio: "inherit" }});
 }}
 """
-    subprocess.run(["bloodman", "exec", "-i", name, "sh", "-c", "cat > /usr/local/bin/my-agent && chmod +x /usr/local/bin/my-agent"],
+    subprocess.run(["bloodman", "exec", "-i", name, "sh", "-c", "rm -f /usr/local/bin/claude && cat > /usr/local/bin/claude && chmod +x /usr/local/bin/claude"],
                    input=script.encode(), env=env, check=True)
 
 
 def split(events):
-    """The output of my-agent, step by step, each with its own clock."""
+    """The output of the stand-in, step by step, each with its own clock."""
     parts, start = [[]], 0
     for t, text in events:
         for i, piece in enumerate(text.split("\x1e")):
@@ -211,7 +211,7 @@ for kind in kinds:
         git("clean", "-qfdx", "-e", ".ca.pem")
         (project / ".git/hooks/post-commit").unlink(missing_ok=True)
         out[name] = []
-        typed = []  # what my-agent did, still to be shown
+        typed = []  # what the stand-in did, still to be shown
         for n, step in enumerate(example["steps"]):
             if " --name " in step["cmd"]:
                 running = step["cmd"].split(" --name ")[1].split()[0]
@@ -230,7 +230,7 @@ for kind in kinds:
             if missing or not step["marks"] and code:
                 wrong.append(f"{name}: {step['cmd']} ended with {code}, without {missing}")
             print(f"{name} $ {step['cmd']}\n{text}", flush=True)
-            for _ in range(50 if " -p " in step["cmd"] else 0):  # until the shop answers
+            for _ in range(50 if running == "shop" and " -p " in step["cmd"] else 0):  # until the shop answers
                 if not subprocess.run(["curl", "-s", "http://localhost:8080"], env=env, capture_output=True).returncode:
                     break
                 time.sleep(0.1)

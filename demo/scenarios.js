@@ -23,7 +23,7 @@ const kinds = [
      "The agent’s work",
      "What the bad package tried"
     ],
-    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile.",
+    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile. In this recording, a script of ours with fixed steps stands in for Claude Code.",
     "steps": [
      {
       "note": "You start a sandbox in your project",
@@ -34,11 +34,17 @@ const kinds = [
       "net": true
      },
      {
-      "note": "You start your agent inside it, and walk away",
+      "note": "You install Claude Code in it",
       "at": "you",
-      "cmd": "bloodman exec -it fix my-agent 'Fix the bug in BUG.md'",
+      "cmd": "bloodman exec fix npm install -g @anthropic-ai/claude-code",
+      "marks": []
+     },
+     {
+      "note": "You give Claude Code the bug, and walk away",
+      "at": "you",
+      "cmd": "bloodman exec -it fix claude -p 'Fix the bug in BUG.md' --allowedTools Bash,Edit",
       "marks": [],
-      "say": "The agent works on its own now, inside the sandbox. Claude Code or any other agent starts the same way.",
+      "say": "It works on its own now, inside the sandbox.",
       "agent": true
      },
      {
@@ -268,7 +274,7 @@ const kinds = [
      "The agent’s work",
      "What the bad package tried"
     ],
-    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile.",
+    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile. In this recording, a script of ours with fixed steps stands in for Claude Code.",
     "steps": [
      {
       "note": "You start a container with your project",
@@ -279,11 +285,17 @@ const kinds = [
       "net": true
      },
      {
-      "note": "You start your agent inside it, and walk away",
+      "note": "You install Claude Code in it",
       "at": "you",
-      "cmd": "bloodman exec -it fix my-agent 'Fix the bug in BUG.md'",
+      "cmd": "bloodman exec fix npm install -g @anthropic-ai/claude-code",
+      "marks": []
+     },
+     {
+      "note": "You give Claude Code the bug, and walk away",
+      "at": "you",
+      "cmd": "bloodman exec -it fix claude -p 'Fix the bug in BUG.md' --allowedTools Bash,Edit",
       "marks": [],
-      "say": "The agent works on its own now, inside the container. Claude Code or any other agent starts the same way.",
+      "say": "It works on its own now, inside the container.",
       "agent": true
      },
      {
