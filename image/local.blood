@@ -98,13 +98,16 @@ pub fn tag_image(data: str, i: Image, name: ImageName) needs { System } fails { 
 }
 
 /// Forgets the image that `word` names, and deletes the layers that no other image and nothing in `used` has.
-pub fn remove_image(data: str, word: str, used: Vec<str>) needs { System } fails { Trouble } {
+pub fn remove_image(data: str, word: str, used: Vec<str>, all_names: bool) needs { System } fails { Trouble } {
     let gone = known_image(data, word)?
     let all = all_images(data)
     let named = (try parse_image(word)).ok()
     let by_name = if named is .Some(n) { n.full == gone.name } else { false }
     let names = [shown_name(i) for i in all if i.id == gone.id]
-    if !by_name && names.len() > 1 { fail trouble("$word has the names ${std.text.join(names, ", ")}; remove them one by one") }
+    if !by_name && names.len() > 1 {
+        if !all_names { fail trouble("$word has the names ${std.text.join(names, ", ")}; remove them one by one, or all with -f") }
+        for i in all { if i.id == gone.id && i.name != gone.name { std.sys.Fs.remove(file_of(data, i)) ?? () } }
+    }
     std.sys.Fs.remove(file_of(data, gone)) catch { std.sys.IoError { kind, .. } => fail trouble("remove ${shown_name(gone)}: $kind") }
     // What was downloaded by its digest goes with the last tag of the same image.
     if named is .Some(name) {

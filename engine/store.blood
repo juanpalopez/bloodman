@@ -54,6 +54,8 @@ pub struct Container {
     pub defaults: ImageDefaults = ImageDefaults {}
     pub created: str = ""
     pub wishes: Wishes = Wishes {}
+    /// It is a step of a build.
+    pub step: bool = false
     pub ip: str = ""
     /// The process that watches over the container, and when it began.
     pub keeper: i32 = 0

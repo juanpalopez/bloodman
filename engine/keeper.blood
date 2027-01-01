@@ -208,7 +208,8 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
         }
         while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(s) {
             let number: i32 = match s { .Int => 2, .Term => 15, .Hup => 1, .Quit => 3, _ => 0 }
-            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, number, false) }
+            // Who stops a build wants all of it to end, and not to ask the program that runs in it now.
+            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, if c.step { SIGKILL } else { number }, c.step) }
         }
         if over is .Some(code) { if quiet { return code } else { continue } }
         while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } else { visitors = [v for v in visitors if v != who] } }

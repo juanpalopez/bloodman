@@ -51,11 +51,11 @@ pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
 }
 
 pub fn remove_image_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "", "", "", 99)?
+    let w = split_words(args, "force", "", "f=force", 99)?
     let used: Vec<str> = []
     for c in all_containers(e) { for l in c.layers { used.push(l.clone()) } }
     for l in cached_layers(e.data) { used.push(l.clone()) }
-    for word in w.rest { remove_image(e.data, word, used)? }
+    for word in w.rest { remove_image(e.data, word, used, w.has("force"))? }
 }
 
 pub fn tag_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {

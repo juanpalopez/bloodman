@@ -65,7 +65,15 @@ pub fn find_sources(o: Origin, pattern: str, except: Vec<Ignored>) -> Vec<Source
     for e in except { rules.push(Ignored { parts: joined(path_parts(pattern), e.parts), keep: false }); rules.push(e.clone()) }
     let hidden = false
     for path in find_paths(o, pattern)? {
-        let fd = open_inside(o.root, path, O_PATH) catch { std.os.Errno { .. } => continue }
+        let fd = open_inside(o.root, path, O_PATH) catch { std.os.Errno { .. } => {
+            let name = last_part(path)
+            let above = path[..path.len() - name.len()].clone()
+            if (try open_folder(o.root, above, O_PATH)).ok() is .Some(dir) {
+                defer close_fd(dir)
+                if (try facts_at(dir, name)).is_ok() { fail trouble("$path in ${o.name} is a link to nothing in there") }
+            }
+            fail trouble("$path is not in ${o.name}")
+        } }
         defer close_fd(fd)
         let f = facts_at(fd, "") catch { std.os.Errno { code } => fail trouble("look at $path: ${why(code)}") }
         if path != "" && is_ignored(rules, path) && !(f.kind() == '5' && may_keep(rules)) { hidden = true; continue }
@@ -203,13 +211,14 @@ pub fn copy_source(o: Origin, s: Source, root: i32, to: str, rename: bool, look:
     for i in s.items {
         let full = if to == "" { i.path.clone() } else { "$to/${i.path}" }
         if i.path == "" {
-            // A directory that was there stays as it was.
-            if had < 0 {
+            // The top is a plain new directory, or the one that was there. Only its time comes from the source,
+            // and not from the directory of the build itself, which Docker never tells the time of.
+            if had < 0 && look.mode is .Some(mode) {
                 let dir = open_folder(root, to, O_RDONLY) catch { std.os.Errno { code } => fail trouble("open /$to in the image: ${why(code)}") }
                 defer close_fd(dir)
-                dress("/proc/self/fd/$dir/.", i, o, look)?
-                times.push((to.clone(), i.facts.mtime))
+                chmod("/proc/self/fd/$dir/.", mode)?
             }
+            if s.path != "" || o.owners { times.push((to.clone(), i.facts.mtime)) }
             continue
         }
         let name = last_part(i.path)

@@ -100,15 +100,20 @@ pub fn parse_ignored(text: str) -> Vec<Ignored> {
     out
 }
 
-/// Whether `path` is left out. The last line that names it or a directory it is in decides.
+/// Whether `path` is left out. The last line that names it or a directory it is in decides. As in Docker, a line
+/// only counts for a directory when it changed something for that directory.
 pub fn is_ignored(rules: Vec<Ignored>, path: str) -> bool {
     if rules.is_empty() { return false }
     let parts = path_parts(path)
+    let named = [false for _ in rules]
     let out = false
-    for r in rules {
-        // A line cannot change what is so already.
-        if r.keep != out { continue }
-        for n in 1..=parts.len() { if fits_path(r.parts, parts.slice(0, n)) { out = !r.keep; break } }
+    for n in 1..=parts.len() {
+        out = false
+        let here = parts.slice(0, n)
+        for i in 0..rules.len() {
+            if !named[i] && rules[i].keep == out { named[i] = fits_path(rules[i].parts, here) }
+            if named[i] { out = !rules[i].keep }
+        }
     }
     out
 }

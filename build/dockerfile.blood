@@ -240,7 +240,19 @@ priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Byt
         c = b[s.at]
         s.at += 1
     }
-    if c != '-' && c != '+' && c != '?' { fail trouble("$${$name...}: of the changes to a variable only :- :+ and :? are supported") }
+    if !colon && (c == '#' || c == '%' || c == '/') {
+        let twice = s.at < b.len() && b[s.at] == c
+        if twice { s.at += 1 }
+        let end = s.at
+        while end < b.len() && b[end] != '}' && (c != '/' || b[end] != '/') { end += 1 }
+        let pattern = expand(std.text.from_utf8_lossy(b[s.at..end]), vars, s.escape)?
+        s.at = end
+        let with: std.bytes.Bytes = std.bytes.Bytes.new()
+        if c == '/' && end < b.len() && b[end] == '/' { s.at += 1; s.run(vars, '}', mut with)? } else if end < b.len() { s.at += 1 } else { fail trouble("$${$name: has no }") }
+        out.push_str(trimmed(value ?? "", c, twice, pattern, std.text.from_utf8_lossy(with.view_of())))
+        return
+    }
+    if c != '-' && c != '+' && c != '?' { fail trouble("$${$name...}: is no change to a variable that Dockerfiles know") }
     let other: std.bytes.Bytes = std.bytes.Bytes.new()
     s.run(vars, '}', mut other)?
     let has = if value is .Some(v) { !colon || v != "" } else { false }
@@ -250,6 +262,35 @@ priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Byt
         '+' => if has { out.push_str(word) },
         _ => if has { out.push_str(value ?? "") } else { fail trouble("$name: ${if word == "" { "is not set" } else { word }}") }
     }
+}
+
+priv fn fits_part(pattern: str, b: [u8], from: u64, to: u64) -> bool { fits_name(pattern, std.text.from_utf8_lossy(b[from..to])) }
+
+/// `value` without its start (`#`) or its end (`%`) that fits the pattern, or with what fits replaced (`/`).
+/// `twice` takes the longest start or end, or replaces all.
+priv fn trimmed(value: str, c: u8, twice: bool, pattern: str, other: str) -> str {
+    let b = std.bytes.of_str(value)
+    let n = b.len()
+    // `*` stops at no slash here, unlike in a path.
+    if c != '/' {
+        for i in 0..=n {
+            let size = if twice { n - i } else { i }
+            if c == '#' { if fits_part(pattern, b, 0, size) { return std.text.from_utf8_lossy(b[size..]) } } else if fits_part(pattern, b, n - size, n) { return std.text.from_utf8_lossy(b[..n - size]) }
+        }
+        return value.clone()
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let done = pattern == ""
+    while at < n {
+        let size = n - at
+        while !done && size > 0 && !fits_part(pattern, b, at, at + size) { size -= 1 }
+        if done || size == 0 { out.push_bytes([b[at]]); at += 1; continue }
+        out.push_str(other)
+        at += size
+        if !twice { done = true }
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }
 
 /// `text` with its variables replaced and its quotes taken away.

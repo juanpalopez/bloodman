@@ -110,7 +110,7 @@ pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble
     let output = copy_fd(1)?
     move_fd(2, 1)?
     let b = Builder {
-        e: Engine { data: e.data.clone(), setup: e.setup.clone() }, given, facts, box, network, hosts: w.all("add-host"), fresh: w.has("no-cache"), newer: w.has("pull"), quiet: w.has("quiet"),
+        e: Engine { data: e.data.clone(), setup: e.setup.clone() }, given, facts, box: box.clone(), network, hosts: w.all("add-host"), fresh: w.has("no-cache"), newer: w.has("pull"), quiet: w.has("quiet"),
         context: Origin { root, name: "the build directory", rules: parse_ignored(rules) }, secrets: [parse_secret(s)? for s in w.all("secret")],
         stages: [Made {} for _ in plan.stages], plan,
     }
@@ -486,7 +486,6 @@ priv fn copy_step(mut b: Builder, mut m: Made, s: Step, vars: Map<str, str>, sta
             make_dirs(dir)?
             save_text("$dir/${d.name}", if d.expand { expand_body(d.body, vars, esc)? } else { d.body.clone() })?
             chmod("$dir/${d.name}", 0o644)?
-            set_time("$dir/${d.name}", 0)
             all.push(own_source(mut extras, dir, d.name)?)
             continue
         }
@@ -733,15 +732,31 @@ priv fn run_container(mut b: Builder, mut m: Made, s: Step, move wishes: Wishes,
     // What a container needs and the image lacks is made in its files, and must not stay there.
     let view = open_layers(mut b, m.layers)?
     let missing: Vec<str> = []
+    // The directories above those, which were there.
+    let above: Vec<(str, Facts)> = []
     try {
         let root = open_fd("$view/merged", O_PATH)?
         defer close_fd(root)
+        let base = std.sys.Fs.read_link("/proc/self/fd/$root") ?? ""
         for t in targets {
+            // Where the target really is, when links lead there.
+            let real = ""
+            let gone = false
             let parts = path_parts(t)
             for n in 1..=parts.len() {
-                let p = std.text.join(parts.slice(0, n), "/")
-                if missing.contains(p) { continue }
-                if (try open_inside(root, p, O_PATH)).ok() is .Some(fd) { close_fd(fd) } else { missing.push(p) }
+                let opened = if gone { -1 } else { open_inside(root, std.text.join(parts.slice(0, n), "/"), O_PATH) catch { std.os.Errno { .. } => -1 } }
+                if opened < 0 {
+                    gone = true
+                    real = if real == "" { parts[n - 1].clone() } else { "$real/${parts[n - 1]}" }
+                    if !missing.contains(real) { missing.push(real.clone()) }
+                    continue
+                }
+                defer close_fd(opened)
+                let whole = std.sys.Fs.read_link("/proc/self/fd/$opened") ?? ""
+                real = std.text.join(path_parts(whole[std.num.min(whole.len(), base.len())..].clone()), "/")
+                let known = real == "" || n == parts.len()
+                for (a, _) in above { if a == real { known = true } }
+                if !known { above.push((real.clone(), facts_at(opened, "") catch { std.os.Errno { code } => fail trouble("look at /$real in the image: ${why(code)}") })) }
             }
         }
     } catch { Trouble { what } => { unmount_quiet("$view/merged"); fail trouble(what) } }
@@ -749,7 +764,7 @@ priv fn run_container(mut b: Builder, mut m: Made, s: Step, move wishes: Wishes,
 
     let id = new_id()?
     let c = Container {
-        id: id.clone(), image: "a build", layers: m.layers.clone(), created: now_text(), wishes,
+        id: id.clone(), image: "a build", layers: m.layers.clone(), created: now_text(), wishes, step: true,
         defaults: ImageDefaults { user: m.config.config.user.clone(), cwd: m.config.config.cwd.clone() },
     }
     let files = box_of(b.e, id)
@@ -759,12 +774,24 @@ priv fn run_container(mut b: Builder, mut m: Made, s: Step, move wishes: Wishes,
     defer remove_box(b.e, id)
     let code = keep(b.e, mut c, !b.quiet, -1)?
     if code != 0 {
+        if code == 128 + SIGKILL { fail trouble("\"${s.text.split("\n")[0]}\" was stopped (exit code 137)") }
         if b.quiet { let _ = try print_log("$files/log", 0) }
         fail trouble("\"${s.text.split("\n")[0]}\" ended with exit code $code")
     }
     let upper = open_fd("$files/upper", O_PATH)?
     defer close_fd(upper)
     for n in 0..missing.len() { drop_empty(upper, missing[missing.len() - 1 - n]) }
+    for n in 0..above.len() {
+        // Making something in a directory brings it into this layer. It stays if the step changed it too.
+        let (p, was) = above[above.len() - 1 - n].clone()
+        let Ok(dir) = try open_folder(upper, p, O_PATH) else { continue }
+        let at = "/proc/self/fd/$dir/."
+        let now = facts_at(upper, p) catch { std.os.Errno { .. } => { close_fd(dir); continue } }
+        let replaced = false
+        for (k, _) in attributes_of(at)? { if k.ends_with(".overlay.opaque") { replaced = true } }
+        close_fd(dir)
+        if now.mode == was.mode && now.uid == was.uid && now.gid == was.gid && !replaced { drop_empty(upper, p) }
+    }
     add_layer(b, mut m, "$files/upper", key, s.shown())?
 }
 

@@ -63,7 +63,9 @@ pub fn upload_address(base: str, location: str) -> str fails { Trouble } {
 }
 
 priv fn Registry.has(r: Registry, digest: str) -> bool needs { System } fails { Trouble } {
-    r.ask("HEAD", "${r.base}/v2/${r.name.repo}/blobs/$digest", "", "")? == "200"
+    // Some keep their layers elsewhere, and only point there when they have one.
+    let code = r.ask("HEAD", "${r.base}/v2/${r.name.repo}/blobs/$digest", "", "")?
+    code == "200" || code == "301" || code == "302" || code == "307" || code == "308"
 }
 
 /// Uploads the file `path`, whose digest is `digest`.
