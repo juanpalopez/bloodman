@@ -54,7 +54,7 @@ services:
 
 If such a service also has `image:`, that becomes the name of what is built, and `compose push` sends it to its registry. Docker looks for that name in the registry first. Bloodman always builds it, so that you don't get somebody else's image of the same name.
 
-`build:` takes `context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `tags`, `labels`, `network`, `extra_hosts`, `no_cache`, `pull`, and one of `platforms`.
+`build:` takes `context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `tags`, `labels`, `network`, `extra_hosts`, `no_cache`, `pull`, and one of `platforms`. Without `platforms`, it builds for the `platform` of the service.
 
 ## Names between services
 

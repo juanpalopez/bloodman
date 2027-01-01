@@ -21,12 +21,16 @@ priv struct Made {
     /// CMD was set here, and not only by the image below.
     own_cmd: bool = false
     done: bool = false
+    /// The kind of processor it is for, when that is not this machine's.
+    arch: str = ""
 }
 
 priv struct Builder {
     e: Engine
     plan: Plan
     given: Map<str, str>
+    /// The kind of processor that the command line asked for, or nothing.
+    arch: str
     facts: Map<str, str>
     /// The directory of the build.
     context: Origin
@@ -50,8 +54,8 @@ pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble
     if w.rest.len() != 1 { fail trouble("build takes one directory, often just a dot: bloodman build -t NAME .") }
     let names = [parse_image(t)? for t in w.all("tag")]
     for n in names { if is_digest(n.reference) { fail trouble("--tag ${n.full}: a digest cannot be chosen") } }
-    let own = "linux/${machine()}"
-    if w.get("platform") != "" { check_platform(w.get("platform"), own)? }
+    if w.all("platform").len() > 1 || w.get("platform").contains(",") { fail trouble("build makes an image for one platform at a time") }
+    let arch = read_platform(w.get("platform"))?
     let network = w.get("network", "bridge")
     if network == "default" { network = "bridge" }
     check_network(network)?
@@ -104,12 +108,13 @@ pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble
     let d = parse_dockerfile(text)?
     let facts: Map<str, str> = Map.new()
     for side in ["TARGET", "BUILD"] {
-        facts.insert("${side}PLATFORM", own.clone())
+        let kind = if side == "BUILD" || arch == "" { machine() } else { arch.clone() }
+        facts.insert("${side}PLATFORM", "linux/$kind")
         facts.insert("${side}OS", "linux")
-        facts.insert("${side}ARCH", machine())
+        facts.insert("${side}ARCH", kind)
         facts.insert("${side}VARIANT", "")
     }
-    let plan = plan_stages(d, given, facts, own)?
+    let plan = plan_stages(d, given, facts, arch)?
     let goal = plan.stages.len() - 1
     if w.get("target") != "" {
         let .Some(n) = plan.source(w.get("target"), plan.stages.len()) else { fail trouble("there is no stage ${w.get("target")} in the Dockerfile") }
@@ -122,7 +127,7 @@ pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble
     let output = copy_fd(1)?
     move_fd(2, 1)?
     let b = Builder {
-        e: e.clone(), given, facts, box: box.clone(), network, hosts: w.all("add-host"), fresh: w.has("no-cache"), newer: w.has("pull"), quiet: w.has("quiet"),
+        e: e.clone(), given, arch, facts, box: box.clone(), network, hosts: w.all("add-host"), fresh: w.has("no-cache"), newer: w.has("pull"), quiet: w.has("quiet"),
         context: Origin { root, name: "the build directory", rules: parse_ignored(rules) }, secrets: [parse_secret(s)? for s in w.all("secret")],
         stages: [Made {} for _ in plan.stages], plan,
     }
@@ -181,7 +186,7 @@ priv fn save_built(e: Engine, m: Made, names: Vec<ImageName>) -> str needs { Sys
     // The same order each time, or the same image would have another ID.
     c.config.labels = sorted(c.config.labels)
     let raw = std.bytes.of_str(std.json.encode(c))
-    let i = Image { id: digest_of(raw), size: m.size, pulled: now_text(), layers: m.layers.clone(), defaults: c.config.clone() }
+    let i = Image { id: digest_of(raw), size: m.size, pulled: now_text(), layers: m.layers.clone(), defaults: c.config.clone(), arch: m.arch.clone(), only: m.arch != "" }
     keep_config(e.data, i.id, raw)?
     if names.is_empty() {
         let has = false
@@ -238,12 +243,13 @@ priv fn begin_stage(mut b: Builder, s: StageText, i: u64) -> (Made, Vec<str>) ne
         m.config.config.triggers = []
         return (m, triggers)
     }
-    let m = Made { config: ImageConfig { architecture: machine() } }
+    let m = Made { arch: foreign(s.arch), config: ImageConfig { architecture: if s.arch == "" { machine() } else { s.arch.clone() } } }
     if s.base == "scratch" {
         add_env(mut m.config.config.env, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
         return (m, [])
     }
-    let image = base_image(b, s.base)?
+    let image = base_image(b, s.base, s.arch)?
+    m.arch = image.arch.clone()
     let raw = read_config(b.e.data, image)?
     m.config = from_json<ImageConfig>(raw, "the config of ${s.base}")?
     let had = false
@@ -256,12 +262,12 @@ priv fn begin_stage(mut b: Builder, s: StageText, i: u64) -> (Made, Vec<str>) ne
     (m, triggers)
 }
 
-priv fn base_image(b: Builder, word: str) -> Image needs { System } fails { Trouble } {
-    if !b.newer { return image_to_run(b.e, word)? }
+priv fn base_image(b: Builder, word: str, arch: str) -> Image needs { System } fails { Trouble } {
+    if !b.newer { return image_to_run(b.e, word, arch)? }
     let name = parse_image(word)?
     // An image that was only built here is nowhere to be had newer.
-    if find_image(b.e.data, name) is .Some(i) { if i.digest == "" { return i } }
-    pull(b.e.data, name)?
+    if find_image(b.e.data, name, arch) is .Some(i) { if i.digest == "" { return i } }
+    fetch_missing(b.e.data, name, arch)?
 }
 
 /// The variables that an instruction can use. `ENV` goes before `ARG`.
@@ -464,7 +470,7 @@ priv fn work_step(mut b: Builder, mut m: Made, s: Step, word: str) needs { Syste
 priv fn open_origin(mut b: Builder, word: str, stage: u64) -> (Origin, str) needs { System } fails { Trouble } {
     let layers: Vec<str> = []
     if b.plan.source(word, stage) is .Some(n) { layers = b.stages[n].layers.clone() } else if b.others.lookup(word) is .Some(l) { layers = l.clone() } else {
-        layers = base_image(b, word)?.layers
+        layers = base_image(b, word, b.arch)?.layers
         b.others.insert(word.clone(), layers.clone())
     }
     let box = open_layers(mut b, layers)?
@@ -687,6 +693,7 @@ priv fn run_step(mut b: Builder, mut m: Made, s: Step, vars: Map<str, str>, stag
     let (argv, script) = run_words(m, s)
     if argv.is_empty() { fail trouble("the list is empty") }
     let parts: Vec<str> = ["run", network.clone(), m.config.config.user.clone(), m.cwd(), script.clone() ?? ""]
+    if m.arch != "" { parts.push("for ${m.arch}") }
     for a in argv { parts.push("word $a") }
     for h in b.hosts { parts.push("host $h") }
     let env: Vec<str> = []
@@ -799,7 +806,7 @@ priv fn run_container(mut b: Builder, mut m: Made, s: Step, move wishes: Wishes,
 
     let id = new_id()?
     let c = Container {
-        id: id.clone(), image: "a build", layers: m.layers.clone(), created: now_text(), wishes, step: true,
+        id: id.clone(), image: "a build", layers: m.layers.clone(), arch: m.arch.clone(), created: now_text(), wishes, step: true,
         defaults: ImageDefaults { user: m.config.config.user.clone(), cwd: m.config.config.cwd.clone() },
     }
     let files = box_of(b.e, id)

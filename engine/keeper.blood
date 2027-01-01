@@ -92,6 +92,8 @@ pub fn remove_box(e: Engine, id: str) needs { System } {
 priv fn build_container(e: Engine, c: Container) -> Spec needs { System } fails { Trouble } {
     let box = box_of(e, c.id)
     let w = c.wishes
+    // Registered anew after each start of a Mac's machine.
+    need_arch(c.arch)?
     let rootfs = mount_files(e, c)?
     {
         // Someone who comes meanwhile either is in this file, or finds it there to change.

@@ -62,6 +62,8 @@ pub struct Container {
     pub defaults: ImageDefaults = ImageDefaults {}
     pub created: str = ""
     pub wishes: Wishes = Wishes {}
+    /// The kind of processor its programs are for, when that is not this machine's.
+    @std.Json(omit_empty: true) pub arch: str = ""
     /// It is a step of a build.
     pub step: bool = false
     pub ip: str = ""

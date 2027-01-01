@@ -54,7 +54,7 @@ In place of a name, `run`, `create`, `inspect`, `rmi` and `tag` take an image's 
 | `--label K=V` | Add a label to the image |
 | `--network default`, `none` or `host` | How each `RUN` is connected |
 | `--add-host NAME:IP` | A name each `RUN` can look up |
-| `--platform linux/...` | Only your own kind of processor |
+| `--platform linux/amd64` or `linux/arm64` | The kind of processor to [build for](build.md#for-another-kind-of-processor) |
 
 ## run and create
 
@@ -95,6 +95,7 @@ In place of a name, `run`, `create`, `inspect`, `rmi` and `tag` take an image's 
 | `--no-healthcheck` | Don't check |
 | `--stop-signal S`, `--stop-timeout SECONDS` | How `stop` asks it to end, and how long it waits |
 | `-l`, `--label K=V` | A note of your own, shown by `inspect` |
+| `--platform linux/amd64` or `linux/arm64` | The kind of processor the image is for. Another than yours runs in an [emulator](containers.md#images-for-another-processor). |
 | `--security-opt no-new-privileges` | Keep programs from gaining rights. The only value it takes. |
 | `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md). `-` reads the input. |
 

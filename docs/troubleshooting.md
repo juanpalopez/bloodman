@@ -53,7 +53,11 @@ Check the name and the tag. For a private image, use [`bloodman login`](build.md
 
 ### `there is no image for linux/amd64`
 
-The image was only made for other processors.
+The image was only made for other processors, and none of them can be emulated here. See [Images for another processor](containers.md#images-for-another-processor).
+
+### `this machine cannot run programs for linux/arm64`
+
+It has no emulator for them. Install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
 
 ### `download: curl: ...`
 

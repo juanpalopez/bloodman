@@ -47,6 +47,7 @@ When the file names an image, the words after the options are the command. Other
 | `mem_limit`, `cpus`, `pids_limit`, `ulimits` | `--memory`, `--cpus`, `--pids-limit`, `--ulimit`. `deploy.resources.limits` works too. |
 | `restart`, `healthcheck`, `stop_signal`, `stop_grace_period` | `--restart`, the `--health-...` options, `--stop-signal`, `--stop-timeout` |
 | `cap_add`, `cap_drop`, `security_opt`, `privileged`, `read_only`, `init` | The options of the same names |
+| `platform` | `--platform` |
 | `tty`, `stdin_open` | `--tty`, `--interactive` |
 
 Bloodman refuses a setting it doesn't know or can't do yet, so a misspelled limit doesn't pass unnoticed. Settings that start with `x-` are yours and are left alone, and so is `expose`.

@@ -53,10 +53,12 @@ pub struct ImageRow {
     pub layers: u64 = 0
     pub size_bytes: u64 = 0
     pub pulled: str = ""
+    /// Such as `linux/amd64`.
+    pub platform: str = ""
 }
 
-pub fn image_row(i: Image) -> ImageRow {
-    ImageRow { id: i.id.clone(), name: i.name.clone(), digest: i.digest.clone(), layers: i.layers.len(), size_bytes: i.size, pulled: i.pulled.clone() }
+pub fn image_row(i: Image) -> ImageRow needs { System } {
+    ImageRow { id: i.id.clone(), name: i.name.clone(), digest: i.digest.clone(), layers: i.layers.len(), size_bytes: i.size, pulled: i.pulled.clone(), platform: platform_of(i) }
 }
 
 @derive(Eq, std.Json)

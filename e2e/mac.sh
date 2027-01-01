@@ -276,6 +276,18 @@ P
   check "the same UDP port twice" "$((PORT + 4))" "$("$B" run --rm -p "127.0.0.1:$((PORT + 4)):53/udp" alpine true 2>&1)"
   is "and it closes" "post 0" "$("$B" rm -f post) $(ask)"
 
+  # Before this, nothing for Intel processors is in the machine.
+  check "an Intel image, and words on the emulator" "getting the emulator for linux/amd64" "$("$B" run --rm --platform linux/amd64 alpine true 2>&1)"
+  is "it runs as Intel" "x86_64 x86_64" "$(echo $("$B" run --rm --platform linux/amd64 alpine sh -c 'uname -m; apk --print-arch' 2>&1))"
+  is "the name alone is ARM" "aarch64" "$("$B" run --rm alpine apk --print-arch 2>/dev/null)"
+  is "an image only for Intel" "x86_64" "$("$B" run --rm amd64/alpine uname -m 2>/dev/null)"
+  printf 'FROM alpine\nRUN apk --print-arch > /kind\n' | "$B" build -q --platform linux/amd64 -t intel - >/dev/null 2>&1
+  is "a build for Intel" "x86_64" "$("$B" run --rm intel cat /kind 2>&1)"
+  check "a sandbox refuses it" "A sandbox runs only images for linux/arm64" "$("$B" sandbox run --workspace none intel true 2>&1)"
+  is "node for Intel" "x64 499999500000" "$("$B" run --rm --platform linux/amd64 node:22-slim node -e 'let s = 0; for (let i = 0; i < 1e6; i++) s += i; console.log(process.arch, s)' 2>/dev/null)"
+  "$B" machine stop >/dev/null 2>&1
+  is "after the machine started again" "x86_64" "$("$B" run --rm --platform linux/amd64 alpine uname -m 2>/dev/null)"
+
   printf 'image: alpine\ncommand: [sh, -c, "echo $$WORD; cat /page"]\nenvironment: {WORD: word}\nvolumes: ["./page:/page:ro"]\n' > "$c/run.yaml"
   is "run --file" "word page" "$(echo $("$B" run --rm --file "$c/run.yaml" 2>&1))"
   check "a list as YAML" "- " "$("$B" images --yaml 2>&1)"
