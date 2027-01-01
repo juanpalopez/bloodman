@@ -48,11 +48,11 @@ priv fn users_of(all: Vec<Container>, name: str) -> Vec<str> {
 }
 
 pub fn remove_volume(e: Engine, name: str) needs { System } fails { Trouble } {
-    check_id(name) catch { Trouble { .. } => fail trouble("there is no volume $name") }
+    check_id(name) catch { Trouble { .. } => fail problem("volume_not_found", "there is no volume $name", ["bloodman volume ls"]) }
     let dir = volume_dir(e, name)
-    if !(std.sys.Fs.exists(dir) ?? false) { fail trouble("there is no volume $name") }
+    if !(std.sys.Fs.exists(dir) ?? false) { fail problem("volume_not_found", "there is no volume $name", ["bloodman volume ls"]) }
     let users = users_of(all_containers(e), name)
-    if !users.is_empty() { fail trouble("the volume $name belongs to ${std.text.join(users, ", ")}; remove that first") }
+    if !users.is_empty() { fail problem("in_use", "the volume $name belongs to ${std.text.join(users, ", ")}; remove that first") }
     std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { kind, .. } => fail trouble("remove the volume $name: $kind") }
     std.sys.Fs.remove(project_file(e, name)) ?? ()
     note_event(e.data, about_thing("volume", "destroy", name))
@@ -79,19 +79,19 @@ pub fn volume_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
             for r in rows { out(if w.has("quiet") { "${r.name}\n" } else { "${pad(r.name, 40)}${std.text.join(r.containers, ", ")}\n" }) }
         }
         "create" => {
-            if names.is_empty() { fail trouble("volume create: which name?") }
+            if names.is_empty() { fail misuse("volume create: which name?") }
             for n in names {
                 check_id(n)?
                 let fresh = !(std.sys.Fs.exists(volume_dir(e, n)) ?? false)
                 make_dirs(volume_dir(e, n))?
                 if fresh { std.sys.Fs.remove(project_file(e, n)) ?? (); note_event(e.data, about_thing("volume", "create", n)) }
-                out("$n\n")
+                answer_thing(e, "$n\n", "volume", n, "created")
             }
         }
         "rm" => {
-            if names.is_empty() { fail trouble("volume rm: which volume?") }
-            for n in names { remove_volume(e, n)?; out("$n\n") }
+            if names.is_empty() { fail misuse("volume rm: which volume?") }
+            for n in names { remove_volume(e, n)?; answer_thing(e, "$n\n", "volume", n, "removed") }
         }
-        _ => fail trouble("unknown command \"volume $what\"; there are ls, create and rm"),
+        _ => fail unknown_word("unknown_command", "unknown command \"volume $what\"; there are ls, create and rm", what, ["ls", "create", "rm"]),
     }
 }

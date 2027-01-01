@@ -67,7 +67,7 @@ priv fn options_of(what: str) -> (str, str, str) fails { Trouble } {
         "build" => ("no-cache pull quiet", "build-arg", "q=quiet"),
         "push" => ("", "", ""),
         "version" => ("short", "", ""),
-        _ => fail trouble("unknown command \"compose $what\"; see bloodman compose help"),
+        _ => fail unknown_word("unknown_command", "unknown command \"compose $what\"; see bloodman compose help", what, "up create down ps logs exec run start stop restart kill pause unpause rm top pull port config ls build push version".split(" ")),
     }
 }
 
@@ -94,14 +94,14 @@ pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trou
         return call
     }
     if what == "ls" { return call }
-    if (what == "exec" || what == "run" || what == "port") && w.rest.is_empty() { fail trouble("compose $what: which service?") }
+    if (what == "exec" || what == "run" || what == "port") && w.rest.is_empty() { fail misuse("compose $what: which service?") }
     let named: Vec<str> = if what == "exec" || what == "run" || what == "port" { [w.rest[0].clone()] } else { w.rest.clone() }
     let p = load_project(top)?
     call.plan = make_plan(p, named)?
     if what == "config" { show_config(p, call.plan, w)?; call.done = true; return call }
     let makes = "up create run".split(" ").contains(what)
     let images = "pull push build".split(" ").contains(what)
-    if !p.known && (makes || images) { fail trouble("there is no Compose file here; name one with --file") }
+    if !p.known && (makes || images) { fail problem("file_not_found", "there is no Compose file here; name one with --file") }
     if makes || images {
         if !named.is_empty() { call.plan.services = needed_for(call.plan, named, !w.has("no-deps") && makes) }
     }
@@ -151,7 +151,7 @@ priv fn make_sources(p: Project, plan: ProjectPlan) needs { System } fails { Tro
 }
 
 priv fn show_config(p: Project, plan: ProjectPlan, w: Words) needs { System } fails { Trouble } {
-    if !p.known { fail trouble("there is no Compose file here; name one with --file") }
+    if !p.known { fail problem("file_not_found", "there is no Compose file here; name one with --file") }
     if w.has("quiet") { return }
     let lines: Vec<str> = []
     let listed = false
@@ -191,7 +191,7 @@ pub fn compose_in_machine(e: Engine, mut call: ComposeCall) -> i32 needs { Syste
     if "up create run".split(" ").contains(what) {
         for i in 0..call.plan.services.len() {
             let w = split_words(call.plan.services[i].words, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
-            call.plan.services[i].words = run_for_machine(w, shares) catch { Trouble { what } => fail trouble("service ${call.plan.services[i].name}: $what") }
+            call.plan.services[i].words = run_for_machine(w, shares) catch { t => fail t.saying("service ${call.plan.services[i].name}: ${t.what}") }
         }
         call.words.given = [(k.clone(), if k == "volume" { shared_volume(v, shares)? } else { v.clone() }) for (k, v) in call.words.given]
     }
@@ -332,7 +332,7 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
         "exec" => {
             let c = member(e, plan, w.rest[0], w.get("index"))?
             if !runs_now(e, c) { fail trouble("${c.name} does not run") }
-            if w.rest.len() < 2 { fail trouble("compose exec: which command?") }
+            if w.rest.len() < 2 { fail misuse("compose exec: which command?") }
             let words: Vec<str> = if w.has("detach") { ["--detach"] } else { ["--interactive"] }
             if wants_terminal(w) { words.push("--tty") }
             for (k, v) in w.given { if k != "index" { words.push("--$k=$v") } }
@@ -354,7 +354,7 @@ priv fn tell_orphans(orphans: Vec<Container>) needs { System } {
 priv fn member(e: Engine, plan: ProjectPlan, service: str, index: str) -> Container needs { System } fails { Trouble } {
     let n = if index == "" { 0 } else { number(index, "container")? }
     for c in project_containers(e, plan.name) { if service_of(c) == service && !is_one_off(c) && (n == 0 || number_of(c) == n) { return c.clone() } }
-    fail trouble("the service $service has no container${if n == 0 { "" } else { " $n" }}; start it with bloodman compose up")
+    fail problem("container_not_found", "the service $service has no container${if n == 0 { "" } else { " $n" }}; start it with bloodman compose up")
 }
 
 priv fn table_of(e: Engine, some: Vec<Container>) needs { System } {
@@ -392,12 +392,12 @@ priv struct ProjectRow { name: str = "", containers: u64 = 0, running: u64 = 0 }
 
 priv fn up_here(e: Engine, plan: ProjectPlan, w: Words, what: str, orphans: Vec<Container>) -> i32 needs { System } fails { Trouble } {
     let how = UpWishes { pull: w.get("pull"), force: w.has("force-recreate"), keep: w.has("no-recreate"), start: what == "up" && !w.has("no-start"), time: w.get("timeout"), build: if w.has("build") { "always" } else if w.has("no-build") { "never" } else { "" }, named: w.rest.clone() }
-    if how.force && how.keep { fail trouble("--force-recreate and --no-recreate exclude each other") }
-    if how.pull != "" && !"always missing never".split(" ").contains(how.pull) { fail trouble("--pull is always, missing or never") }
-    if w.has("build") && w.has("no-build") { fail trouble("--build and --no-build exclude each other") }
+    if how.force && how.keep { fail misuse("--force-recreate and --no-recreate exclude each other") }
+    if how.pull != "" && !"always missing never".split(" ").contains(how.pull) { fail misuse("--pull is always, missing or never") }
+    if w.has("build") && w.has("no-build") { fail misuse("--build and --no-build exclude each other") }
     for x in w.all("scale") {
         let eq = x.find("=") ?? 0
-        if eq == 0 || !plan.all.contains(x[..eq]) { fail trouble("--scale \"$x\" should look like SERVICE=3") }
+        if eq == 0 || !plan.all.contains(x[..eq]) { fail misuse("--scale \"$x\" should look like SERVICE=3") }
         how.scales.insert(x[..eq].clone(), number(x[eq + 1..], "container")?)
     }
     let first = w.get("exit-code-from")

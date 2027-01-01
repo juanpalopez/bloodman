@@ -16,7 +16,7 @@ pub fn read_platform(word: str) -> str fails { Trouble } {
         if parts[0] != arch && parts[0] != other { continue }
         if parts.len() == 1 || (parts.len() == 2 && arch == "arm64" && parts[1] == "v8") { return arch.clone() }
     }
-    fail trouble("the platform $word is not supported here; there are linux/amd64 and linux/arm64")
+    fail misuse("the platform $word is not supported here; there are linux/amd64 and linux/arm64")
 }
 
 /// As an image keeps it: nothing for this machine's own kind.
@@ -62,7 +62,7 @@ pub fn can_run(arch: str) -> bool needs { System } { arch == "" || arch == machi
 pub fn need_arch(arch: str) needs { System } fails { Trouble } {
     if arch == "" || arch == machine() || has_emulator(arch) { return }
     if !in_mac_machine() {
-        fail trouble("this machine cannot run programs for linux/$arch. An emulator can: install qemu-user-static, or on Debian 13, Ubuntu 25.04 and newer qemu-user-binfmt")
+        fail problem("program_missing", "this machine cannot run programs for linux/$arch. An emulator can: install qemu-user-static, or on Debian 13, Ubuntu 25.04 and newer qemu-user-binfmt")
     }
     let _ = try run_tool(["/sbin/modprobe", "binfmt_misc"])
     if !(std.sys.Fs.exists("$BINFMT/register") ?? false) { mount("binfmt_misc", BINFMT, "binfmt_misc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "")? }
@@ -89,5 +89,5 @@ pub fn need_arch(arch: str) needs { System } fails { Trouble } {
 
 /// Keeps images for another processor away from sandboxes, whose virtual machines have no emulator.
 pub fn only_own_kind(i: Image) needs { System } fails { Trouble } {
-    if i.arch != "" { fail trouble("${shown_name(i)} is an image for linux/${i.arch}. A sandbox runs only images for linux/${machine()}; bloodman run can run this one") }
+    if i.arch != "" { fail problem("wrong_platform", "${shown_name(i)} is an image for linux/${i.arch}. A sandbox runs only images for linux/${machine()}; bloodman run can run this one") }
 }

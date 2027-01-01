@@ -110,7 +110,7 @@ priv fn own_maps() -> LinuxPart needs { System } fails { Trouble } {
     l.gids.push(IdRange { inside: 0, outside: gid, size: 1 })
     for file in ["/etc/subuid", "/etc/subgid"] {
         let .Some((first, many)) = spare_numbers(std.sys.Fs.read_text(file) ?? "", name, uid) else {
-            fail trouble("without root, containers need numbers for their users, and $file has none for $name. Let an administrator run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $name (with numbers that no other user has), or use sudo bloodman")
+            fail problem("setup_missing", "without root, containers need numbers for their users, and $file has none for $name. Let an administrator run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $name (with numbers that no other user has), or use sudo bloodman")
         }
         let map = IdRange { inside: 1, outside: first.to_u32(), size: many.to_u32() }
         if file == "/etc/subuid" { l.uids.push(map) } else { l.gids.push(map) }
@@ -122,7 +122,7 @@ priv fn own_maps() -> LinuxPart needs { System } fails { Trouble } {
 priv fn start_holder(data: str) -> i32 needs { System } fails { Trouble } {
     let maps = own_maps()?
     for tool in ["newuidmap", "newgidmap"] {
-        let _ = find_program(tool, ["PATH=${std.sys.Env.var("PATH") ?? ""}"]) catch { Trouble { .. } => fail trouble("without root, containers need the program $tool; install the package uidmap or shadow-utils, or use sudo bloodman") }
+        let _ = find_program(tool, ["PATH=${std.sys.Env.var("PATH") ?? ""}"]) catch { Trouble { .. } => fail problem("program_missing", "without root, containers need the program $tool; install the package uidmap or shadow-utils, or use sudo bloodman") }
     }
     let (ours, theirs) = socket_pair()?
     defer close_fd(ours)
@@ -210,7 +210,7 @@ pub fn open_uplink(data: str) needs { System } fails { Trouble } {
     let group = ""
     for line in (std.sys.Fs.read_text("/proc/$holder/cgroup") ?? "").split("\n") { if line.starts_with("0::") { group = line[3..].clone() } }
     let _ = find_program("pasta", ["PATH=${std.sys.Env.var("PATH") ?? ""}"]) catch {
-        Trouble { .. } => fail trouble("without root, the network of containers needs the program pasta; install the package passt, or use --network none or --network host"),
+        Trouble { .. } => fail problem("program_missing", "without root, the network of containers needs the program pasta; install the package passt, or use --network none or --network host"),
     }
     let words: Vec<str> = ["sh", "-c", "{ echo $$$$ >\"$$0\"; } 2>/dev/null; exec \"$$@\"", "/sys/fs/cgroup$group/cgroup.procs"]
     words.append_move("pasta --config-net --ns-ifname $UPLINK -t none -u none -T none -U none --no-map-gw --quiet --netns /proc/$holder/ns/net".split(" "))

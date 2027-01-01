@@ -61,7 +61,7 @@ pub fn parse_allow(words: Vec<str>) -> Vec<str> fails { Trouble } {
         if w == "dev" { for h in DEV { out.push(h.clone()) }; continue }
         let p = w.split(":")
         let host = if p[0].starts_with("*.") { p[0][2..].clone() } else { p[0].clone() }
-        if p.len() > 2 || !plain_host(host) { fail trouble("--allow \"$w\" should be dev, a host such as example.com or *.example.com, or a host and a port") }
+        if p.len() > 2 || !plain_host(host) { fail misuse("--allow \"$w\" should be dev, a host such as example.com or *.example.com, or a host and a port") }
         if p.len() == 2 { let _ = port_number(p[1])? }
         out.push(w.lower())
     }
@@ -119,7 +119,7 @@ pub fn Head.get(h: Head, name: str) -> Option<str> {
 /// `host:port` as `(host, port)`.
 pub fn split_host(text: str, usual: u16) -> (str, u16) fails { Trouble } {
     let p = text.split(":")
-    if p.len() > 2 || !plain_host(p[0]) { fail trouble("\"$text\" is not a host") }
+    if p.len() > 2 || !plain_host(p[0]) { fail misuse("\"$text\" is not a host") }
     (p[0].clone(), if p.len() == 2 { port_number(p[1])? } else { usual })
 }
 

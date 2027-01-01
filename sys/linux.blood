@@ -4,9 +4,25 @@ namespace bloodman
 
 /// Something that went wrong, in words for the person who runs Bloodman.
 @derive(Show)
-pub struct Trouble { pub what: str }
+pub struct Trouble {
+    /// What happened, as a sentence.
+    pub what: str
+    /// A word for the kind of failure, which stays the same between versions. Nothing when nobody told.
+    pub kind: str = ""
+    /// The state that led to it, for people, and as JSON.
+    pub now: str = ""
+    pub state: str = ""
+    /// Commands that help.
+    pub next: Vec<str> = []
+}
 
 pub fn trouble(what: str) -> Trouble { Trouble { what: what.clone() } }
+/// A failure of a kind that programs can tell apart. The kinds are in docs/commands.md.
+pub fn problem(kind: str, what: str, next: Vec<str> = []) -> Trouble { Trouble { what: what.clone(), kind: kind.clone(), next: next.clone() } }
+/// That the command line, or a value in it, is wrong.
+pub fn misuse(what: str) -> Trouble { problem("bad_usage", what) }
+/// The same failure with other words.
+pub fn Trouble.saying(t: Trouble, what: str) -> Trouble { Trouble { what: what.clone(), ..t.clone() } }
 
 /// Every service Bloodman runs on.
 pub bundle System = {

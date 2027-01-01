@@ -1,0 +1,243 @@
+/// What a failure looks like: a sentence for everyone, and for programs a word for what kind it is, the
+/// state that led to it and the commands that help, so that an agent need not guess.
+namespace bloodman
+
+/// How this call was asked to answer.
+@derive(Eq)
+pub struct Voice {
+    /// As JSON, with `--json` before the command or BLOODMAN_JSON=1.
+    pub json: bool = false
+    /// Only the sentence, as Docker, containerd and Podman know it from runc.
+    pub plain: bool = false
+    /// The command, such as `run` or `network create`.
+    pub call: str = ""
+    /// A file of Bloodman's own in which another run of it reads the failure, or nothing. What is printed
+    /// may come from a program in a container, and this never does.
+    pub tell: str = ""
+}
+
+/// The variable that names that file in DATA/told.
+pub const TELL: str = "BLOODMAN_TELL"
+
+@derive(std.Json)
+struct Failure {
+    ok: bool = false
+    error: str = ""
+    message: str = ""
+    command: str = ""
+    exit_code: i32 = 1
+    next: Vec<str> = []
+    guide: str = ""
+}
+
+/// The commands that have others below them.
+priv const GROUPS: str = "network volume sandbox compose builder machine"
+
+/// Reads only what comes before the command, because the rest may be wrong.
+pub fn voice_of(args: Vec<str>, called: str, wish: str, tell: str = "") -> Voice {
+    let v = Voice { json: wish != "" && wish != "0" }
+    let i: u64 = 0
+    while i < args.len() && args[i].starts_with("-") {
+        if args[i] == "--json" { v.json = true }
+        if args[i] == "--data" && i + 1 < args.len() && is_told_name(tell) { v.tell = "${args[i + 1]}/told/$tell" }
+        i += if args[i] == "--data" { 2 } else { 1 }
+    }
+    if called == "bloodman-runc" || (i < args.len() && args[i] == "oci") { return Voice { plain: true } }
+    if i < args.len() {
+        v.call = args[i].clone()
+        if GROUPS.split(" ").contains(v.call) {
+            // The command below it is the first word that is no option. Before it, options of compose take values.
+            let skip = false
+            for a in args.slice(i + 1, args.len()) {
+                if skip { skip = false; continue }
+                if a.starts_with("-") { skip = v.call == "compose" && !a.contains("=") && a != "--help"; continue }
+                v.call = "${v.call} $a"
+                break
+            }
+        }
+    }
+    v
+}
+
+pub fn here_voice(args: Vec<str>) -> Voice needs { System } {
+    voice_of(args, last_part(std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new())), std.sys.Env.var("BLOODMAN_JSON") ?? "", std.sys.Env.var(TELL) ?? "")
+}
+
+/// The same words with `--json` for a command that lists something, when the whole call is to answer so.
+pub fn listed_as_json(v: Voice, rest: Vec<str>) -> Vec<str> {
+    let lists: Vec<str> = ["ps", "images", "events", "network", "network ls", "volume", "volume ls", "sandbox log", "compose ps", "compose ls", "compose config"]
+    if !v.json || !lists.contains(v.call) { return rest.clone() }
+    for a in rest { if a == "--json" || a == "--yaml" || a == "--help" { return rest.clone() } }
+    joined(rest, ["--json"])
+}
+
+/// What kind of failure it is. Some come as text from another process, which is where they are told apart.
+pub fn kind_of(t: Trouble) -> str {
+    if t.kind != "" { return t.kind.clone() }
+    match failure_code(t.what) { 127 => return "program_not_found", 126 => return "program_not_runnable", _ => {} }
+    if t.what.contains("listen on ") && t.what.contains("already in use") { return "port_taken" }
+    "failed"
+}
+
+/// Whether all of `text` is one of the letters in `of`, and there is some.
+priv fn only_of(text: str, of: str) -> bool {
+    for b in std.bytes.of_str(text) { if !std.bytes.of_str(of).contains(b) { return false } }
+    text != ""
+}
+
+priv fn is_told_name(name: str) -> bool { name.len() == 64 && only_of(name, "0123456789abcdef") }
+
+/// The failure that another run of this program wrote as JSON into the file for it, in the last line.
+/// Never to be used for what a program printed.
+pub fn told_trouble(told: str) -> Option<Trouble> {
+    let lines = told.trim().split("\n")
+    let Ok(v) = try std.json.Value.parse(lines[lines.len() - 1]) else { return .None }
+    let (Some(kind), Some(what)) = (text_at(v, ["error"]), text_at(v, ["message"])) else { return .None }
+    if v.get_view("ok") is .None || v.get_view("exit_code") is .None { return .None }
+    if !only_of(kind, "abcdefghijklmnopqrstuvwxyz_") { return .None }
+    .Some(problem(kind, what))
+}
+
+/// Where the guide explains the command.
+pub fn guide_for(call: str) -> str {
+    let words = call.split(" ")
+    match words[0] {
+        "" => "guide",
+        "run" | "create" => "guide commands run",
+        "build" => "guide commands build",
+        "network" | "volume" => "guide commands networks",
+        "compose" => "guide commands compose",
+        "sandbox" => "guide commands sandbox",
+        "mcp" | "skill" | "guide" => "guide commands agents",
+        "machine" => "guide commands machine",
+        "pull" | "images" | "rmi" | "builder" | "tag" | "push" | "login" | "logout" => "guide commands image",
+        "ps" | "start" | "restart" | "stop" | "kill" | "rm" | "logs" | "exec" | "top" | "wait" | "inspect" | "pause" | "unpause" | "events" => "guide commands container",
+        _ => "guide",
+    }
+}
+
+/// The failure as one line of JSON.
+pub fn trouble_json(v: Voice, t: Trouble, code: i32) -> str {
+    let f = Failure { error: kind_of(t), message: safe_text(t.what), command: v.call.clone(), exit_code: code, next: t.next.clone(), guide: "bloodman ${guide_for(v.call)}" }
+    let text = std.json.encode(f)
+    if t.state == "" { text } else { "${text[..text.len() - 1]},\"state\":${t.state}}" }
+}
+
+/// The failure for people, and for agents that read what people read.
+pub fn trouble_text(v: Voice, t: Trouble) -> str {
+    let all = "bloodman: ${safe_text(t.what)}"
+    if v.plain { return all }
+    if t.now != "" { all.push("\n  now:  ${safe_text(t.now)}") }
+    // Without those that the sentence has already.
+    for n in t.next { if !t.what.contains(n) { all.push("\n  next: ${safe_text(n)}") } }
+    all
+}
+
+/// Says what went wrong, and answers `code`.
+pub fn tell_trouble(v: Voice, t: Trouble, code: i32) -> i32 needs { System } {
+    // Only if it is there still: whoever wanted to know may be gone.
+    if v.tell != "" && (try open_fd(v.tell, O_WRONLY | O_APPEND)).ok() is .Some(fd) {
+        let _ = write_fd(fd, std.bytes.of_str("${trouble_json(v, t, code)}\n"))
+        close_fd(fd)
+    }
+    std.sys.Stdio.eprintln(if v.json { trouble_json(v, t, code) } else { trouble_text(v, t) })
+    code
+}
+
+/// A failure that comes from how one container is now.
+pub fn about(e: Engine, c: Container, kind: str, what: str, next: Vec<str>) -> Trouble needs { System } {
+    let r = container_row(c, status_word(e, c))
+    Trouble { what: what.clone(), kind: kind.clone(), now: "${called(c)} is ${said_status(r)}, from ${r.image}", state: std.json.encode(r), next: next.clone() }
+}
+
+/// What to call a container by.
+pub fn called(c: Container) -> str { if c.name == "" { c.id[..12].clone() } else { c.name.clone() } }
+
+priv fn said_status(r: ContainerRow) -> str { if r.status == "exited" && r.exit_code is .Some(n) { "exited (code $n)" } else { r.status.clone() } }
+
+/// That no container has this name, and which there are. Root and every user have their own.
+pub fn no_container(e: Engine, word: str) -> Trouble needs { System } {
+    let all = all_containers(e)
+    let some = all.slice(0, std.num.min<u64>(all.len(), 20))
+    let rows = [container_row(c, status_word(e, c)) for c in some]
+    let names = ["${called(c)} (${status_word(e, c)})" for c in some]
+    if all.len() > some.len() { names.push("and ${all.len() - some.len()} more") }
+    let list = ["{\"id\":${json_text(r.id)},\"name\":${json_text(r.name)},\"kind\":\"${r.kind}\",\"status\":\"${r.status}\"}" for r in rows]
+    Trouble {
+        what: "there is no container $word", kind: "container_not_found", next: ["bloodman ps -a"],
+        now: if all.is_empty() { "there are none in ${e.data}" } else { "there is ${std.text.join(names, ", ")}; the data is in ${e.data}" },
+        state: "{\"data\":${json_text(e.data)},\"count\":${all.len()},\"containers\":[${std.text.join(list, ",")}]}",
+    }
+}
+
+/// The words among `known` that `word` may have been meant to be.
+pub fn similar(word: str, known: Vec<str>) -> Vec<str> {
+    let best: u64 = 3
+    let out: Vec<str> = []
+    for k in known {
+        let d = if (word.len() >= 3 && k.starts_with(word)) || same_letters(word, k) { 1 } else { steps_between(word, k) }
+        if k == "" || d >= 3 || d >= k.len() || d > best { continue }
+        if d < best { best = d; out = [] }
+        out.push(k.clone())
+    }
+    out
+}
+
+/// Whether only the order of the letters differs.
+priv fn same_letters(a: str, b: str) -> bool {
+    let x = std.bytes.of_str(a).clone()
+    let y = std.bytes.of_str(b).clone()
+    x.sort()
+    y.sort()
+    x == y
+}
+
+/// How many letters have to be changed, added or taken away to come from `a` to `b`.
+priv fn steps_between(a: str, b: str) -> u64 {
+    let (x, y) = (std.bytes.of_str(a), std.bytes.of_str(b))
+    let row: Vec<u64> = [j for j in 0..y.len() + 1]
+    for i in 0..x.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let here = std.num.min<u64>(std.num.min<u64>(row[j], row[j + 1]) + 1, corner + if x[i] == y[j] { 0 } else { 1 })
+            corner = row[j + 1]
+            row[j + 1] = here
+        }
+    }
+    row[y.len()]
+}
+
+/// A word that is no command, or an option that the command does not have.
+pub fn unknown_word(kind: str, what: str, word: str, known: Vec<str>, next: Vec<str> = []) -> Trouble {
+    let close = similar(word, known)
+    Trouble {
+        what: what.clone(), kind: kind.clone(), now: if close.is_empty() { "" } else { "did you mean ${std.text.join(close, " or ")}?" },
+        state: if close.is_empty() { "" } else { "{\"similar\":${quoted_list(close)}}" }, next: next.clone(),
+    }
+}
+
+pub const COMMANDS: str = "pull images rmi build builder tag push login logout run create start ps logs inspect top wait exec stop kill rm restart network volume pause unpause events compose sandbox mcp skill guide oci"
+
+pub fn unknown_command(word: str) -> Trouble {
+    unknown_word("unknown_command", "unknown command \"$word\"; see bloodman --help", word, COMMANDS.split(" "), ["bloodman guide commands"])
+}
+
+/// Says that something was done with a container: its name, or as JSON how it is now.
+pub fn answer_with(e: Engine, word: str, c: Container) needs { System } {
+    if !e.voice.json { out("$word\n"); return }
+    let now = read_container(e, c.id) ?? c.clone()
+    out("${std.json.encode(container_row(now, status_word(e, now)))}\n")
+}
+
+/// As `answer_with`, for a container that is gone.
+pub fn answer_removed(e: Engine, word: str, c: Container) needs { System } {
+    out(if e.voice.json { "${std.json.encode(container_row(c, "removed"))}\n" } else { "$word\n" })
+}
+
+/// Says that something was done with a thing that has only a name. `text` is what people see.
+pub fn answer_thing(e: Engine, text: str, kind: str, name: str, status: str) needs { System } {
+    out(if e.voice.json { "{\"kind\":\"$kind\",\"name\":${json_text(name)},\"status\":\"$status\"}\n" } else { text })
+}
+
+pub fn answer_image(e: Engine, text: str, i: Image) needs { System } { out(if e.voice.json { "${std.json.encode(image_row(i))}\n" } else { text }) }

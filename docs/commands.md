@@ -16,6 +16,7 @@ Options go before the image or the container's name. What comes after belongs to
 | Option | Meaning |
 | --- | --- |
 | `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman` for root, `~/.local/share/bloodman` for other users, and `~/.bloodman` on a Mac. |
+| `--json` | Print [answers and failures as JSON](#json). `BLOODMAN_JSON=1` in the environment does the same. |
 | `--version`, `-v` | Print the version |
 | `--help`, `-h` | Print the list of commands |
 
@@ -201,6 +202,7 @@ dl-cdn.alpinelinux.org  cdn.alpinelinux.org
 | --- | --- |
 | `mcp --workspace DIR[:ro] [OPTIONS]` | Offer sandboxes as tools, over the Model Context Protocol |
 | `skill` | Print what an agent should know, as a skill file |
+| `guide [TOPIC [SECTION]]` | Print this documentation, in the version that fits the program. Alone it is an overview for agents, and `guide list` has the topics. `guide commands run` prints one part of a page. |
 
 | Option of `mcp` | Meaning |
 | --- | --- |
@@ -213,6 +215,18 @@ dl-cdn.alpinelinux.org  cdn.alpinelinux.org
 
 `ps`, `images` and `sandbox log` print one JSON array with `--json`. `inspect` always prints JSON, unless you ask for YAML.
 
+With `--json` before the command, as in `bloodman --json stop web`, other commands answer so too:
+
+| Command | Prints |
+| --- | --- |
+| `ps`, `images`, `events`, `network ls`, `volume ls`, `sandbox log`, `compose ps`, `compose ls`, `compose config` | The same as with `--json` after them |
+| `run -d`, `create`, `start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `wait`, `sandbox run -d`, `sandbox allow` | For each container one line, an object with the fields of `ps`: how it is now. After `rm`, `status` is `removed`. |
+| `pull`, `push`, `tag` | For each image one line, an object with the fields of `images` |
+| `rmi`, `network create`, `network rm`, `volume create`, `volume rm` | For each one line, an object with `kind`, `name` and `status`, which is `created` or `removed` |
+| `guide`, `--version` | An object with the text, or the version |
+
+`run` without `-d`, `exec` and `logs` print what the program prints, unchanged. Commands that are not in this table print their usual text.
+
 With `--yaml`, all four print the same facts as YAML. `inspect --yaml` prints one document for each name.
 
 | Command | Fields of each entry |
@@ -220,6 +234,47 @@ With `--yaml`, all four print the same facts as YAML. `inspect --yaml` prints on
 | `ps --json` | `id`, `name`, `kind` (`container` or `sandbox`), `image`, `command`, `status` (`created`, `running`, `paused` or `exited`), `exit_code`, `ports`, `labels`, `created` |
 | `images --json` | `id`, `name`, `digest`, `layers`, `size_bytes`, `pulled` |
 | `sandbox log --json` | `time`, `verdict` (`allow`, `deny` or `key`), `target` |
+
+### Failures
+
+A failure says what happened, and where it helps, what was found and which command helps:
+
+```text
+bloodman: the container web does not run
+  now:  web is exited (code 137), from docker.io/library/alpine:latest
+  next: bloodman start web
+  next: bloodman logs web
+```
+
+With `--json` before the command, the last line of the error output is an object. Progress and warnings may stand before it.
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | Always `false` |
+| `error` | The kind of failure, as a word from the list below |
+| `message` | The sentence |
+| `command`, `exit_code` | Which command failed, and the [code](#exit-codes) it ended with |
+| `state` | What was found, where that helps: the container with the fields of `ps`, the containers that there are, or `similar` words |
+| `next` | Commands that help. They may be none. |
+| `guide` | The command that prints the part of this page to read |
+
+If `run` or `exec` end with a code and no such line, it is the program's own.
+
+| `error` | Meaning |
+| --- | --- |
+| `bad_usage`, `unknown_command`, `unknown_option`, `unknown_topic` | The command line is wrong |
+| `bad_file`, `file_not_found` | The same for a YAML file, a Compose file or a Dockerfile |
+| `container_not_found`, `image_not_found`, `network_not_found`, `volume_not_found` | There is none of that name here. For an image of a registry, it may also need a login. |
+| `ambiguous_name` | The start of an ID fits more than one |
+| `name_taken`, `port_taken`, `in_use`, `busy` | Something else has it or uses it now |
+| `not_running`, `already_running`, `still_running`, `not_a_sandbox` | The container is not in the state that the command needs |
+| `program_not_found`, `program_not_runnable` | The program for the container is not in it, or can't be run |
+| `program_missing`, `setup_missing` | This machine lacks something that Bloodman needs, and the message names it |
+| `login_needed`, `registry_failed`, `wrong_platform` | The registry wants a login, didn't answer as it should, or has no image for this processor |
+| `sandbox_failed`, `machine_failed` | The virtual machine did not start |
+| `failed` | Anything else: read `message` |
+
+The words stay the same from one version to the next, and there may be new ones. `message` may change. Under `bloodman oci`, failures look as those of `runc`.
 
 ## Machine commands
 

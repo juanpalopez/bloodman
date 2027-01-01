@@ -22,7 +22,7 @@ pub struct Service {
 
 /// Reads the words of one service. `dir` is where the file is, from which its relative paths start, and `home` the person's.
 pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
-    let .Map(all) = t else { fail trouble("the file should be a map, with image: and the settings of one container") }
+    let .Map(all) = t else { fail problem("bad_file", "the file should be a map, with image: and the settings of one container") }
     let s = Service {}
     for (key, v) in all {
         // Nothing after the colon is the same as leaving the key out.
@@ -39,7 +39,7 @@ pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
             "environment" => for w in pairs_of(key, v)? { s.given.push(("env", w.clone())) },
             "labels" => for w in pairs_of(key, v)? {
                 // They say which project a container belongs to.
-                if w.starts_with("com.docker.compose.") { fail trouble("labels: ${w.split("=")[0]} is one that only Compose itself sets") }
+                if w.starts_with("com.docker.compose.") { fail problem("bad_file", "labels: ${w.split("=")[0]} is one that only Compose itself sets") }
                 s.given.push(("label", if w.contains("=") { w.clone() } else { "$w=" }))
             },
             "env_file" => for f in env_files(v)? { s.given.push(("env-file", from_dir(f, dir, home))) },
@@ -68,7 +68,7 @@ pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
             "extra_hosts" => for w in pairs_of(key, v)? {
                 // `name=address`, or the older `name:address`, whose address may have colons too.
                 let cut = w.find("=") ?? w.find(":") ?? 0
-                if cut == 0 { fail trouble("extra_hosts: \"$w\" should look like name=address") }
+                if cut == 0 { fail problem("bad_file", "extra_hosts: \"$w\" should look like name=address") }
                 s.given.push(("add-host", "${w[..cut]}:${w[cut + 1..]}"))
             },
             "ulimits" => for w in limits_of(v)? { s.given.push(("ulimit", w.clone())) },
@@ -82,11 +82,11 @@ pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
             "x-bloodman" => { s.sandbox = true; read_sandbox_keys(v, dir, home, mut s)? }
             // Says which ports are of interest inside, and opens none.
             "expose" => {}
-            "services" => fail trouble("this is a Compose file with several services; start it with bloodman compose up. --file takes the settings of one"),
+            "services" => fail problem("bad_file", "this is a Compose file with several services; start it with bloodman compose up. --file takes the settings of one"),
             _ => {
                 if key.starts_with("x-") { continue }
-                if NOT_YET.split(" ").contains(key) { fail trouble("Bloodman cannot do what \"$key\" asks for yet; take it out of the file to go on without") }
-                fail trouble("the file has a setting \"$key\" that Bloodman does not know")
+                if NOT_YET.split(" ").contains(key) { fail problem("bad_file", "Bloodman cannot do what \"$key\" asks for yet; take it out of the file to go on without") }
+                fail problem("bad_file", "the file has a setting \"$key\" that Bloodman does not know")
             }
         }
     }
@@ -94,7 +94,7 @@ pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
 }
 
 priv fn read_sandbox_keys(v: Tree, dir: str, home: str, mut s: Service) fails { Trouble } {
-    let .Map(all) = v else { fail trouble("x-bloodman should be a map, with any of ${SANDBOX_KEYS.replace(" ", ", ")}") }
+    let .Map(all) = v else { fail problem("bad_file", "x-bloodman should be a map, with any of ${SANDBOX_KEYS.replace(" ", ", ")}") }
     for (key, x) in all {
         if x is .Nothing { continue }
         let full = "x-bloodman.$key"
@@ -107,13 +107,13 @@ priv fn read_sandbox_keys(v: Tree, dir: str, home: str, mut s: Service) fails { 
             "keys" => for w in words_of(full, x)? { s.given.push(("key", w.clone())) },
             "share_git" => flag_of(full, x, "share-git", mut s)?,
             "kernel" => s.given.push(("kernel", from_dir(word_of(full, x)?, dir, home))),
-            _ => fail trouble("x-bloodman has a setting \"$key\" that Bloodman does not know; there are ${SANDBOX_KEYS.replace(" ", ", ")}"),
+            _ => fail problem("bad_file", "x-bloodman has a setting \"$key\" that Bloodman does not know; there are ${SANDBOX_KEYS.replace(" ", ", ")}"),
         }
     }
 }
 
 priv fn read_health(v: Tree, mut s: Service) fails { Trouble } {
-    let .Map(all) = v else { fail trouble("healthcheck should be a map, with test: and when to do it") }
+    let .Map(all) = v else { fail problem("bad_file", "healthcheck should be a map, with test: and when to do it") }
     for (key, x) in all {
         if x is .Nothing { continue }
         let full = "healthcheck.$key"
@@ -125,7 +125,7 @@ priv fn read_health(v: Tree, mut s: Service) fails { Trouble } {
             "interval" | "timeout" | "start_period" | "start_interval" => s.given.push(("health-${key.replace("_", "-")}", word_of(full, x)?)),
             "retries" => s.given.push(("health-retries", word_of(full, x)?)),
             "disable" => flag_of(full, x, "no-healthcheck", mut s)?,
-            _ => fail trouble("healthcheck has a setting \"$key\" that Bloodman does not know"),
+            _ => fail problem("bad_file", "healthcheck has a setting \"$key\" that Bloodman does not know"),
         }
     }
 }
@@ -150,18 +150,18 @@ priv fn read_limits_of(v: Tree, mut s: Service) fails { Trouble } {
 
 pub fn word_of(key: str, v: Tree) -> str fails { Trouble } {
     if v is .Word(w) { return w.clone() }
-    fail trouble("$key should be one word")
+    fail problem("bad_file", "$key should be one word")
 }
 
 pub fn flag_of(key: str, v: Tree, option: str, mut s: Service) fails { Trouble } {
     let w = word_of(key, v)?.lower()
-    if w != "true" && w != "false" { fail trouble("$key should be true or false") }
+    if w != "true" && w != "false" { fail problem("bad_file", "$key should be true or false") }
     s.given.push((option.clone(), w))
 }
 
 priv fn items_of(key: str, v: Tree) -> Vec<Tree> fails { Trouble } {
     if v is .List(all) { return all.clone() }
-    fail trouble("$key should be a list")
+    fail problem("bad_file", "$key should be a list")
 }
 
 /// One word, or a list of them.
@@ -169,7 +169,7 @@ pub fn words_of(key: str, v: Tree) -> Vec<str> fails { Trouble } {
     match v {
         .Word(w) => [w.clone()],
         .List(all) => [word_of("each of $key", x)? for x in all],
-        _ => fail trouble("$key should be a list of words"),
+        _ => fail problem("bad_file", "$key should be a list of words"),
     }
 }
 
@@ -178,7 +178,7 @@ pub fn pairs_of(key: str, v: Tree) -> Vec<str> fails { Trouble } {
     match v {
         .List(all) => [word_of("each of $key", x)? for x in all],
         .Map(all) => [if x is .Nothing { k.clone() } else { "$k=${word_of("$key.$k", x)?}" } for (k, x) in all],
-        _ => fail trouble("$key should be a list of NAME=value, or a map"),
+        _ => fail problem("bad_file", "$key should be a list of NAME=value, or a map"),
     }
 }
 
@@ -194,7 +194,7 @@ priv fn env_files(v: Tree) -> Vec<str> fails { Trouble } {
     for x in all {
         let .Map(facts) = x else { out.push(word_of("env_file", x)?); continue }
         for (k, y) in facts {
-            if k != "path" && !(k == "required" && word_of(k, y)?.lower() == "true") { fail trouble("of an env_file, Bloodman knows only its path; all are required") }
+            if k != "path" && !(k == "required" && word_of(k, y)?.lower() == "true") { fail problem("bad_file", "of an env_file, Bloodman knows only its path; all are required") }
             if k == "path" { out.push(word_of("env_file.path", y)?) }
         }
     }
@@ -212,7 +212,7 @@ pub fn from_dir(path: str, dir: str, home: str) -> str {
 pub fn facts_of(key: str, all: Vec<(str, Tree)>, known: str) -> Map<str, str> fails { Trouble } {
     let out: Map<str, str> = Map.new()
     for (k, v) in all {
-        if !known.split(" ").contains(k) { fail trouble("$key has \"$k\", which Bloodman does not know; there are ${known.replace(" ", ", ")}") }
+        if !known.split(" ").contains(k) { fail problem("bad_file", "$key has \"$k\", which Bloodman does not know; there are ${known.replace(" ", ", ")}") }
         out.insert(k.clone(), word_of("$key.$k", v)?)
     }
     out
@@ -222,7 +222,7 @@ pub fn facts_of(key: str, all: Vec<(str, Tree)>, known: str) -> Map<str, str> fa
 priv fn ports_of(v: Tree) -> Vec<str> fails { Trouble } {
     let w = if v is .Map(all) {
         let f = facts_of("ports", all, "target published host_ip protocol mode name app_protocol")?
-        if !f.contains("target") { fail trouble("ports: give target, the port inside") }
+        if !f.contains("target") { fail problem("bad_file", "ports: give target, the port inside") }
         let ip = f.lookup("host_ip") ?? ""
         let published = f.lookup("published") ?? ""
         "${if ip == "" { "" } else { "$ip:" }}$published${if ip == "" && published == "" { "" } else { ":" }}${f.lookup("target") ?? ""}/${f.lookup("protocol") ?? "tcp"}"
@@ -241,7 +241,7 @@ priv fn ports_of(v: Tree) -> Vec<str> fails { Trouble } {
 priv fn port_range(word: str) -> Vec<u16> fails { Trouble } {
     let p = word.split("-")
     let (first, last) = (port_number(p[0])?, port_number(p[p.len() - 1])?)
-    if p.len() > 2 || last < first { fail trouble("\"$word\" is not a range of ports") }
+    if p.len() > 2 || last < first { fail problem("bad_file", "\"$word\" is not a range of ports") }
     [n for n in first..=last]
 }
 
@@ -265,33 +265,33 @@ priv fn volume_of(v: Tree, dir: str, home: str) -> (str, str) fails { Trouble } 
             "bind" => facts_of("volumes.bind", more, "create_host_path selinux")?,
             "volume" => facts_of("volumes.volume", more, "nocopy")?,
             "tmpfs" => facts_of("volumes.tmpfs", more, "size")?,
-            _ => fail trouble("volumes: \"$k\" should be one word"),
+            _ => fail problem("bad_file", "volumes: \"$k\" should be one word"),
         }
-        if f.lookup("nocopy") == .Some("true") { fail trouble("volumes: Bloodman fills a new volume from the image, and cannot leave that out yet") }
+        if f.lookup("nocopy") == .Some("true") { fail problem("bad_file", "volumes: Bloodman fills a new volume from the image, and cannot leave that out yet") }
         size = f.lookup("size") ?? ""
     }
     let f = facts_of("volumes", plain, "type source target read_only consistency")?
     let (kind, source, target) = (f.lookup("type") ?? "volume", f.lookup("source") ?? "", f.lookup("target") ?? "")
-    if target == "" { fail trouble("volumes: give target, the place inside") }
+    if target == "" { fail problem("bad_file", "volumes: give target, the place inside") }
     if kind == "tmpfs" { return ("tmpfs", if size == "" { target } else { "$target:size=$size" }) }
-    if kind != "bind" && kind != "volume" { fail trouble("volumes: the type is bind, volume or tmpfs") }
+    if kind != "bind" && kind != "volume" { fail problem("bad_file", "volumes: the type is bind, volume or tmpfs") }
     // Without a name it is a volume of this one container.
     if source == "" && kind == "volume" { return ("volume", target) }
-    if source == "" { fail trouble("volumes: give source, a name or a directory out here") }
-    if kind == "volume" && (source.contains("/") || source.starts_with(".")) { fail trouble("volumes: \"$source\" is a path, so its type is bind") }
+    if source == "" { fail problem("bad_file", "volumes: give source, a name or a directory out here") }
+    if kind == "volume" && (source.contains("/") || source.starts_with(".")) { fail problem("bad_file", "volumes: \"$source\" is a path, so its type is bind") }
     let from = if kind == "bind" { from_dir(source, dir, home) } else { source }
-    for p in [from.clone(), target.clone()] { if p.contains(":") { fail trouble("volumes: \"$p\" has a colon, which a volume cannot have") } }
+    for p in [from.clone(), target.clone()] { if p.contains(":") { fail problem("bad_file", "volumes: \"$p\" has a colon, which a volume cannot have") } }
     ("volume", "$from:$target${if (f.lookup("read_only") ?? "false").lower() == "true" { ":ro" } else { "" }}")
 }
 
 priv fn limits_of(v: Tree) -> Vec<str> fails { Trouble } {
-    let .Map(all) = v else { fail trouble("ulimits should be a map, such as nofile: 1024") }
+    let .Map(all) = v else { fail problem("bad_file", "ulimits should be a map, such as nofile: 1024") }
     let out: Vec<str> = []
     for (name, x) in all {
         let .Map(both) = x else { out.push("$name=${word_of("ulimits.$name", x)?}"); continue }
         let f = facts_of("ulimits.$name", both, "soft hard")?
         let (soft, hard) = (f.lookup("soft") ?? "", f.lookup("hard") ?? "")
-        if soft == "" || hard == "" { fail trouble("ulimits.$name needs soft and hard") }
+        if soft == "" || hard == "" { fail problem("bad_file", "ulimits.$name needs soft and hard") }
         out.push("$name=$soft:$hard")
     }
     out
@@ -303,7 +303,7 @@ pub fn with_service(w: Words, s: Service, flags: str, values: str) -> Words fail
     let all = Words {}
     for (name, v) in s.given {
         let has_none = flags.split(" ").contains(name)
-        if !has_none && !values.split(" ").contains(name) { fail trouble("the file asks for \"$name\", which ${if s.sandbox { "a sandbox" } else { "this command" }} does not have") }
+        if !has_none && !values.split(" ").contains(name) { fail problem("bad_file", "the file asks for \"$name\", which ${if s.sandbox { "a sandbox" } else { "this command" }} does not have") }
         if !has_none { all.given.push((name.clone(), v.clone())) }
         all.options.insert(name.clone(), v.clone())
     }
@@ -314,7 +314,7 @@ pub fn with_service(w: Words, s: Service, flags: str, values: str) -> Words fail
     if s.image != "" { all.rest.push(s.image.clone()) } else if !words.is_empty() {
         all.rest.push(words[0].clone())
         words = words.slice(1, words.len())
-    } else { fail trouble("the file names no image, so say which one to run") }
+    } else { fail problem("bad_file", "the file names no image, so say which one to run") }
     let own_entry = w.options.lookup("entrypoint") is .Some(_)
     if !own_entry { for x in s.after_entrypoint { all.rest.push(x.clone()) } }
     for x in if words.is_empty() { s.command.clone() } else { words } { all.rest.push(x.clone()) }
@@ -336,16 +336,16 @@ pub fn words_of_run(args: Vec<str>, flags: str, values: str, short: str, sandbox
     let w = split_words(args, flags, values, short, 1)?
     let file = w.get("file")
     if file == "" { return w }
-    if w.all("file").len() > 1 { fail trouble("--file can be given once") }
+    if w.all("file").len() > 1 { fail problem("bad_file", "--file can be given once") }
     let dir = if file == "-" { "." } else { std.path.parent(file) ?? "." }
     let dir = if dir == "" { "." } else { dir }
-    let full = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail trouble("cannot read $file") }
+    let full = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail problem("bad_file", "cannot read $file") }
     let missing: Vec<str> = []
     let tree = fill_in(parse_tree(read_input(file)?, if file == "-" { "the input" } else { file })?, own_variables(), mut missing)?
     for m in missing { std.sys.Stdio.eprintln("bloodman: the variable $m is not set, so it is empty") }
     let s = read_service(tree, full, std.sys.Env.var("HOME") ?? "/")?
     // What was written to be locked up must not run as an ordinary container by mistake.
-    if s.sandbox && !sandbox { fail trouble("$file describes a sandbox; start it with bloodman sandbox run --file $file") }
+    if s.sandbox && !sandbox { fail problem("bad_file", "$file describes a sandbox; start it with bloodman sandbox run --file $file") }
     let all = with_service(w, s, flags, values)?
     // A sandbox is kept from changing it.
     if sandbox { all.options.insert("file", file.clone()) }
