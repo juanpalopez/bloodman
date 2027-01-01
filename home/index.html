@@ -176,7 +176,7 @@ footer p{max-width:80ch}
   </g></svg>
 </div>
 
-<section class="film" id="watch" aria-label="The film"><div class="wrap">
+<section class="film" id="watch" aria-label="The film" hidden><div class="wrap">
   <a class="screen" id="film" href="https://youtu.be/Yjv2i0uoOdg"><img src="home/video.jpg" width="1600" height="900" alt="A scene from the Bloodman film: an agent in a glass box with one shared directory"><span class="play"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path fill="currentColor" d="M0 0l14 8-14 8z"/></svg>Play the film</span></a>
 </div></section>
 
@@ -310,6 +310,9 @@ claude mcp add bloodman -- bloodman mcp \
     const seen = new IntersectionObserver(es => { if (es[0].isIntersecting) { seen.disconnect(); race(); } }, { threshold: .8 });
     seen.observe($('lanes'));
   }
+
+  // The film is private on YouTube until 2 January 2027, 08:00 in London. After that, this line and `hidden` can go.
+  if (Date.now() >= Date.UTC(2027, 0, 2, 8, 2)) $('watch').hidden = false;
 
   // YouTube is only contacted once somebody presses play.
   $('film').onclick = e => {
