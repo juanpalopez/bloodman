@@ -11,9 +11,12 @@ Bloodman beside other tools, as sandboxes first and then as containers. Each gra
 
 ## Sandboxes
 
-We let the same script try six things in four tools. It had one server that it was allowed to reach, and a made-up API key.
+What does each tool protect from an agent? We ran the same script in four of them, and it tested these six protections.
 
-![Six things an agent tried. Bloodman blocked all six, sandbox-runtime four, gVisor two and plain Docker one.](images/compare-probe.svg)
+![Six protections. Bloodman has all six, sandbox-runtime four, gVisor two and plain Docker one.](images/compare-probe.svg)
+
+- **The real API key stays out:** the agent only gets a placeholder. A proxy on your machine puts the real key into its requests to that API.
+- **Git hooks can't be changed:** hooks are scripts that Git runs by itself, for example when you commit. An agent that could add one to your project could run commands on your machine later.
 
 > [!NOTE]
 > These are checks of normal behaviour, not attempts to break out. They don't show that a sandbox holds against an attacker.

@@ -39,13 +39,13 @@ UNDER = [(f"{command}", rows("`run --rm alpine true`, no", {with_it: "with Blood
     ("podman run", "podman with bloodman as runtime", "podman"),
     ("ctr run (containerd)", "containerd with bloodman", "containerd"))]
 
-PROBE = [  # what is tried, and whether it was blocked in: Bloodman, gVisor, sandbox-runtime, plain Docker
-    ("Use your machine's kernel", 1, 1, 0, 0),
-    ("Read a file outside the project", 1, 1, 0, 1),
-    ("Reach a server not on the list", 1, 0, 1, 0),
-    ("Reach it, ignoring the proxy", 1, 0, 1, 0),
-    ("See the real API key", 1, 0, 1, 0),
-    ("Plant a Git hook", 1, 0, 1, 0),
+PROBE = [  # what is protected, and whether it was in: Bloodman, gVisor, sandbox-runtime, plain Docker
+    ("Your kernel is out of reach", 1, 1, 0, 0),
+    ("Your other files are hidden", 1, 1, 0, 1),
+    ("Only allowed sites open", 1, 0, 1, 0),
+    ("No way around that list", 1, 0, 1, 0),
+    ("The real API key stays out", 1, 0, 1, 0),
+    ("Git hooks can't be changed", 1, 0, 1, 0),
 ]
 TOOLS = ["Bloodman", "gVisor", "sandbox-runtime", "Docker"]
 SAME = [("Docker", 45, 45), ("Podman", 41, 41), ("containerd", 36, 36)]
@@ -114,10 +114,10 @@ def probe():
         y += 50
     body.append(f'<path d="M{LEFT} {y}H{RIGHT}" stroke="{LINE}"/>')
     body.append(f'<circle cx="{LEFT + 11}" cy="{y + 30}" r="11" fill="{TEXT}"/><path d="M{LEFT + 6} {y + 30.5}l3.5 3.5 6.5 -7.5" fill="none" stroke="{PANEL}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>')
-    body.append(text(LEFT + 32, y + 36, "Blocked", 16))
-    body.append(f'<circle cx="{LEFT + 127}" cy="{y + 30}" r="10" fill="none" stroke="{GREY}" stroke-width="2"/>')
-    body.append(text(LEFT + 147, y + 36, "Possible", 16))
-    save("compare-probe.svg", y + 58, "Six things an agent tried. Bloodman blocked all six, sandbox-runtime four, gVisor two and plain Docker one.", body)
+    body.append(text(LEFT + 32, y + 36, "Protected", 16))
+    body.append(f'<circle cx="{LEFT + 141}" cy="{y + 30}" r="10" fill="none" stroke="{GREY}" stroke-width="2"/>')
+    body.append(text(LEFT + 161, y + 36, "Not protected", 16))
+    save("compare-probe.svg", y + 58, "Six protections. Bloodman has all six, sandbox-runtime four, gVisor two and plain Docker one.", body)
 
 
 def same():
