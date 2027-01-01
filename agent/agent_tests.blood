@@ -1,0 +1,75 @@
+namespace bloodman
+
+test "an agent uses only the images it may" {
+    assert image_allowed([], "debian:stable")?
+    assert !image_allowed([], "ghcr.io/a/b")?
+    assert !image_allowed([], "169.254.169.254/a")?
+    assert image_allowed(["node:22", "ghcr.io/me/*"], "docker.io/library/node:22")?
+    assert image_allowed(["ghcr.io/me/*"], "ghcr.io/me/tool:1")?
+    assert !image_allowed(["ghcr.io/me/*"], "ghcr.io/melon/tool")?
+    assert !image_allowed(["node:22"], "node:20")?
+    for pattern in ["node*", "me/*", "localhost*", "ghcr.io*"] { for other in ["node.example/x", "me/../x.example/y", "localhost/x", "localhost:5000/x", "ghcr.io.example/x"] { assert !(image_allowed([pattern.clone()], other) ?? false) } }
+    assert image_allowed(["node*"], "node:20")?
+    assert image_allowed(["docker.io/node*"], "node:20")?
+    assert image_allowed(["me/*"], "me/tool")?
+    for all in ["*", "docker.io/*"] {
+        assert image_allowed([all.clone()], "me/tool")?
+        assert image_allowed([all.clone()], "node:20")?
+        assert !image_allowed([all.clone()], "ghcr.io/me/tool")?
+    }
+    assert !image_allowed(["ghcr.io/*"], "ghcr.io.example/x")?
+}
+
+test "a name for an agent is no ID" {
+    for id in ["a", "deadbeef", "0123", "ABC"] { assert plain_hex(id) }
+    for name in ["agent-12", "web", "a_b"] { assert !plain_hex(name) }
+    assert name_trouble("x".repeat(63)) == ""
+    for name in ["x".repeat(64), "", "../x", "beef"] { assert name_trouble(name) != "" }
+}
+
+test "long output keeps its start and its end" {
+    let s = Ends {}
+    s.add(b"abcdef", 4)
+    assert s.text() == "abcdef"
+    for _ in 0..30000 { s.add(b"0123456789", 4) }
+    s.add(b"wxyz", 4)
+    s.cut(4)
+    assert s.text().starts_with("abcd\n[... ")
+    assert s.text().ends_with("]\nwxyz")
+    assert s.dropped == 300002
+}
+
+test "no character is cut in two" {
+    let whole = Ends {}
+    whole.add(std.bytes.of_str("aé🎉b"), 2)
+    assert whole.text() == "aé🎉b"
+    for room in 1..12u64 {
+        let s = Ends {}
+        s.add(std.bytes.of_str("é🎉é🎉é🎉é🎉é🎉é🎉"), room)
+        s.cut(room)
+        assert !s.text().contains("\u{fffd}")
+    }
+}
+
+test "warnings are picked out" {
+    assert careful_lines("pulling\n") == ""
+    assert careful_lines("pulling\nbloodman: careful: x\n") == "\nTell the person:\nbloodman: careful: x"
+}
+
+test "the proxy log as rows" {
+    assert reach_rows("") == []
+    let rows = reach_rows("2027-01-01T00:00:00Z key POST api.example.com/v1\n")
+    assert rows == [ReachRow { time: "2027-01-01T00:00:00Z", verdict: "key", target: "POST api.example.com/v1" }]
+}
+
+test "two lists as one" {
+    assert one_list("[1,2]\n", "[3]") == "[1,2,3]"
+    assert one_list("[]", "[3]") == "[3]"
+    assert one_list("[1]", "[]") == "[1]"
+}
+
+test "the tools are valid JSON" {
+    let l = McpLimits { workspace: "/w", allow: ["a.example"], keys: [], images: ["say \"hi\"*"], most: 4, memory: "", cpus: "", kernel: "", owner: "", label: "" }
+    assert std.json.Value.parse(tool_list(l))?.len() == 4
+    assert json_text("a\"\n") == "\"a\\\"\\n\""
+}

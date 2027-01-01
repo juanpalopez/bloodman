@@ -552,7 +552,7 @@ priv fn own_source(mut extras: Vec<i32>, dir: str, name: str) -> (Origin, Source
 
 priv fn download(url: str, into: str) needs { System } fails { Trouble } {
     // -R takes over the time that the server has for the file.
-    let t = run_tool(["curl", "-fsSLR", "--proto", "=http,https", "--proto-redir", "=http,https", "--retry", "3", "--connect-timeout", "20", "-o", into.clone(), "--", url.clone()])?
+    let t = run_tool(joined(curl_words(), ["-fsSLR", "--proto", "=http,https", "--proto-redir", "=http,https", "--retry", "3", "--connect-timeout", "20", "-o", into.clone(), "--", url.clone()]))?
     if t.code != 0 { fail trouble("download $url: ${t.err}") }
 }
 

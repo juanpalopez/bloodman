@@ -1,0 +1,72 @@
+namespace bloodman
+
+test "a Dockerfile is read line by line" {
+    let d = parse_dockerfile("# a comment\nFROM a AS b\n\nRUN one \\\n  # inside\n  two\ncopy --from=b --chown=1:2 [\"x y\", \"/\"]\n")?
+    assert [s.name.clone() for s in d.steps] == ["FROM", "RUN", "COPY"]
+    assert d.steps[1].line == 4
+    assert d.steps[1].text.contains("one") && d.steps[1].text.contains("two") && !d.steps[1].text.contains("inside")
+    assert d.steps[2].flag("from") == "b"
+    assert d.steps[2].flag("chown") == "1:2"
+    assert d.steps[2].list == .Some(["x y", "/"])
+    for bad in ["", "RUN x", "FROM", "FROM a\nRUNN x", "FROM a\nRUN", "FROM a\nRUN <<E\nx\n"] { assert (try { plan_stages(parse_dockerfile(bad)?, Map.new(), Map.new(), "linux/amd64")? }).is_err() }
+}
+
+test "here-documents keep their lines" {
+    let d = parse_dockerfile("FROM a\nRUN <<E cat - <<-'F'\none\n\\\nE\n\ttwo $$x\n\tF\nCMD x\n")?
+    let s = d.steps[1]
+    assert s.docs.len() == 2
+    assert s.docs[0].body == "one\n\\\n"
+    assert s.docs[0].expand
+    assert s.docs[1].body == "two $$x\n"
+    assert !s.docs[1].expand
+    assert d.steps[2].name == "CMD"
+}
+
+test "variables are replaced as Docker does it" {
+    let vars: Map<str, str> = Map.new()
+    vars.insert("A", "a.tar.gz")
+    vars.insert("E", "")
+    for (text, want) in [
+        ("$$A-$${A}-$$B", "a.tar.gz-a.tar.gz-"), ("'$$A' \"$$A\" \\$$A", "$$A a.tar.gz $$A"), ("$${B:-x}$${E:-y}$${E-z}", "xy"), ("$${A:+s}$${E:+t}$${E+u}", "su"),
+        ("$${A#*.}", "tar.gz"), ("$${A##*.}", "gz"), ("$${A%.*}", "a.tar"), ("$${A%%.*}", "a"), ("$${A/a/b}", "b.tar.gz"), ("$${A//a/b}", "b.tbr.gz"), ("$${B:-$${A%%.*}}", "a"), ("5$$", "5$$"),
+    ] { assert expand(text, vars, '\\')? == want }
+    for bad in ["$${A", "$${B:?gone}", "$${A^}", "'x"] { assert (try expand(bad, vars, '\\')).is_err() }
+}
+
+test "only the stages that are needed are built" {
+    let d = parse_dockerfile("ARG V=1\nFROM x:$$V AS a\nFROM scratch\nFROM a AS c\nCOPY --from=1 / /\nFROM c\n")?
+    let given: Map<str, str> = Map.new()
+    given.insert("V", "2")
+    let p = plan_stages(d, given, Map.new(), "linux/amd64")?
+    assert p.stages[0].base == "x:2"
+    assert p.needed(2) == [true, true, true, false]
+    assert p.needed(1) == [false, true, false, false]
+    assert p.source("C", 3) == .Some(2)
+}
+
+test "the rules of .dockerignore" {
+    let r = parse_ignored("# no\n*.log\n/tmp\n**/cache\ndocs/*\n!docs/keep.md\n!x.log\n")
+    for path in ["a.log", "tmp", "tmp/x/y", "cache", "a/b/cache/c", "docs/a", "docs/sub/b"] { assert is_ignored(r, path) }
+    for path in ["sub/a.log", "x.log", "docs", "docs/keep.md", "a/tmp"] { assert !is_ignored(r, path) }
+}
+
+test "options of mounts, secrets, ports and times" {
+    let m = parse_mount("type=cache,target=x/../y,mode=0700,sharing=locked", "/w")?
+    assert m.kind == "cache" && m.alone && m.mode == .Some(0o700)
+    assert !m.target.contains("..")
+    assert parse_mount("type=secret,id=k", "/")?.target == "/run/secrets/k"
+    for bad in ["type=ssh", "type=cache", "type=tmpfs,target=/", "type=bind,target=/a:b", "target=/x,why=1"] { assert (try parse_mount(bad, "/")).is_err() }
+    assert parse_secret("id=a,src=/f")?.file == "/f"
+    assert parse_secret("id=a")?.env == "a"
+    assert (try parse_secret("src=/f")).is_err()
+    assert exposed_ports("53/UDP")? == ["53/udp"]
+    assert exposed_ports("8-10")? == ["8/tcp", "9/tcp", "10/tcp"]
+    assert parse_duration("1m30s")? == 90000000000
+    assert parse_duration("0.5s")? == 500000000
+    for bad in ["", "3", "x", "3y"] { assert (try parse_duration(bad)).is_err() }
+}
+
+test "a cache key depends on each part" {
+    assert cache_key(["a"], ["b", "c"]) != cache_key(["a"], ["bc"])
+    assert cache_key(["a", "b"], ["c"]) != cache_key(["a"], ["b", "c"])
+}

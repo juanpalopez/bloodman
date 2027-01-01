@@ -22,7 +22,8 @@ priv fn Registry.header(r: Registry, key: str) -> str needs { System } {
 
 /// Sends a request with the file `body`, or with nothing, and answers the status code.
 priv fn Registry.send(r: Registry, method: str, url: str, body: str, kind: str) -> str needs { System } fails { Trouble } {
-    let argv: Vec<str> = ["curl", "-sS", "--connect-timeout", "20", "-D", "${r.box}/headers", "-o", "${r.box}/answer", "-w", "%{http_code}"]
+    let argv = curl_words()
+    for x in ["-sS", "--connect-timeout", "20", "-D", "${r.box}/headers", "-o", "${r.box}/answer", "-w", "%{http_code}"] { argv.push(x.clone()) }
     if method == "HEAD" { argv.push("--head") } else { argv.push("-X"); argv.push(method.clone()) }
     if body != "" {
         for x in ["-T", body.clone(), "-H", "Content-Type: $kind"] { argv.push(x.clone()) }
@@ -192,10 +193,11 @@ pub fn Registry.try_login(r: Registry, auth: str) -> bool needs { System } fails
     }
     let realm = challenge_part(asked, "realm")
     if !safe_realm(r.base, realm) { fail trouble("$host asks for a login in a way Bloodman does not know") }
-    let argv: Vec<str> = [
-        "curl", "-sS", "--connect-timeout", "20", "-o", "${r.box}/answer", "-w", "%{http_code}", "-G",
+    let argv = curl_words()
+    for x in [
+        "-sS", "--connect-timeout", "20", "-o", "${r.box}/answer", "-w", "%{http_code}", "-G",
         "--data-urlencode", "service=${challenge_part(asked, "service")}", "-H", "@${r.box}/token", realm.clone(),
-    ]
+    ] { argv.push(x.clone()) }
     let t = run_tool(argv)?
     if t.code != 0 { fail trouble("$host: ${t.err}") }
     code = std.text.from_utf8_lossy(t.out.view_of())

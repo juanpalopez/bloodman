@@ -14,6 +14,7 @@ pub struct CacheEntry {
 /// The name of a step: what it stands on, and everything that decides what it does.
 pub fn cache_key(layers: Vec<str>, parts: Vec<str>) -> str {
     let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str("${layers.len()}\n"))
     for p in joined(layers, parts) { h.update(std.bytes.of_str("${p.len()} $p\n")) }
     std.enc.hex_32(h.finish())
 }

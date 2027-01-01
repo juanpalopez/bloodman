@@ -37,6 +37,11 @@ pub const HELP: str = """
     Sandboxes for AI agents, each in a virtual machine of its own:
       sandbox run [OPTIONS] IMAGE [COMMAND ...], sandbox allow, sandbox log; see bloodman sandbox help
 
+    For agents that use Bloodman themselves:
+      mcp --workspace DIR ...  sandboxes as tools, within limits that you set; see bloodman mcp --help
+      skill                    what an agent should know, as a skill file
+      ps, images and sandbox log print JSON with --json, as inspect always does
+
     For Docker, containerd and Podman:
       oci COMMAND ...          the command line of runc; see bloodman oci --help
     """
@@ -200,10 +205,12 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
     }
     let more = top.rest.slice(1, top.rest.len())
-    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" {
+    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "mcp" {
         out("$HELP\n")
         return 0
     }
+    if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
+    if top.rest[0] == "mcp" && more.contains("--help") { return mcp_help() }
     let e = open_engine(top.get("data"))?
     match top.rest[0] {
         "pull" => { pull_command(e, more)?; 0 }
@@ -239,6 +246,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "rm" => { remove_command(e, more)?; 0 }
         "inspect" => { inspect_command(e, more)?; 0 }
         "sandbox" => { run_sealed(all_args(args))?; if !more.is_empty() { show_as("bloodman sandbox ${more[0]}") }; sandbox_command(e, more)? }
+        "mcp" => mcp_command(e, more)?,
         "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)?; out("$word\n") }; 0 }
         "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)?; out("$word\n") }; 0 }
         _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman --help"),

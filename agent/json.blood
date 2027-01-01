@@ -1,0 +1,81 @@
+/// What `--json` prints: the same facts as the tables, with names that stay the same.
+namespace bloodman
+
+/// `text` as JSON writes it, with its quotes.
+pub fn json_text(text: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    std.json.push_str(mut b, text)
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+pub fn quoted_list(words: Vec<str>) -> str { "[${std.text.join([json_text(w) for w in words], ",")}]" }
+
+@derive(std.Json)
+pub struct ContainerRow {
+    pub id: str = ""
+    pub name: str = ""
+    /// `container` or `sandbox`.
+    pub kind: str = ""
+    pub image: str = ""
+    pub command: Vec<str> = []
+    /// `created`, `running`, `paused` or `exited`.
+    pub status: str = ""
+    pub exit_code: Option<i32> = .None
+    pub ports: Vec<str> = []
+    pub labels: Vec<str> = []
+    pub created: str = ""
+}
+
+pub fn container_row(c: Container, status: str) -> ContainerRow {
+    ContainerRow {
+        id: c.id.clone(), name: c.name.clone(), kind: if c.wishes.sandbox is .Some(_) { "sandbox" } else { "container" }, image: c.image.clone(),
+        command: if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() },
+        status: status.clone(), exit_code: if status == "exited" { c.exit } else { .None }, ports: c.wishes.publish.clone(), labels: c.wishes.labels.clone(), created: c.created.clone(),
+    }
+}
+
+@derive(std.Json)
+pub struct ImageRow {
+    pub id: str = ""
+    pub name: str = ""
+    pub digest: str = ""
+    pub layers: u64 = 0
+    pub size_bytes: u64 = 0
+    pub pulled: str = ""
+}
+
+pub fn image_row(i: Image) -> ImageRow {
+    ImageRow { id: i.id.clone(), name: i.name.clone(), digest: i.digest.clone(), layers: i.layers.len(), size_bytes: i.size, pulled: i.pulled.clone() }
+}
+
+@derive(Eq, std.Json)
+pub struct ReachRow {
+    pub time: str = ""
+    /// `allow`, `deny` or `key`.
+    pub verdict: str = ""
+    pub target: str = ""
+}
+
+/// The lines of a sandbox's proxy log.
+pub fn reach_rows(text: str) -> Vec<ReachRow> {
+    let out: Vec<ReachRow> = []
+    for l in text.split("\n") {
+        let w = l.split(" ")
+        if w.len() >= 3 { out.push(ReachRow { time: w[0].clone(), verdict: w[1].clone(), target: std.text.join(w.slice(2, w.len()), " ") }) }
+    }
+    out
+}
+
+/// What `ps --json` prints.
+pub fn container_rows(e: Engine, all: bool) -> str needs { System } {
+    let rows = [container_row(c, status_word(e, c)) for c in all_containers(e)]
+    std.json.encode([r.clone() for r in rows if all || r.status == "running" || r.status == "paused"])
+}
+
+/// Two JSON arrays as one.
+pub fn one_list(a: str, b: str) -> str {
+    let (x, y) = (a.trim().clone(), b.trim().clone())
+    if x == "[]" || x == "" { return y }
+    if y == "[]" { return x }
+    "${x[..x.len() - 1]},${y[1..]}"
+}
