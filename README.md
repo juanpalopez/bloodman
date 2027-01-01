@@ -10,12 +10,21 @@ Bloodman runs containers, and sandboxes for AI agents, on Linux and on a Mac. It
 
 ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](docs/images/sandbox.svg)
 
-```console
-$ sudo bloodman run --rm alpine echo hello
-hello
+Install it on Linux, then run a container:
+
+```bash
+curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
+sudo bloodman run --rm alpine echo hello
 ```
 
-[Install it](docs/install.md) on Linux on x86-64, as root, or [on a Mac](docs/mac.md) with Apple silicon, without `sudo`. Then run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+With Homebrew on a [Mac](docs/mac.md) with Apple silicon, and without `sudo`:
+
+```bash
+brew install juanpalopez/tap/bloodman
+bloodman run --rm alpine echo hello
+```
+
+[Install](docs/install.md) says what you need and how to build Bloodman yourself. Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
 
 ## What it does
 
@@ -41,6 +50,10 @@ Both start from the same images. They differ in what stands between the program 
 | Network | Open, unless you turn it off | Closed, except for hosts you allow |
 | API keys | Visible inside if you pass them | Can stay outside, added by a proxy |
 | Use it for | Services and tools you trust | Programs that decide for themselves what to run |
+
+## See it
+
+[Heartbeat](showcase/heartbeat/README.md) starts a thousand containers that have to find one heartbeat. You kill some by dragging over the logo, and it heals.
 
 ## License
 

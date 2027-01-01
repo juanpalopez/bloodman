@@ -31,7 +31,8 @@ same "pause and resume" 'start; d pause $N >/dev/null; d inspect -f "{{.State.St
 same "the cgroup seen inside" 'd run --rm --runtime $R alpine cat /proc/self/cgroup; d run --rm --runtime $R alpine grep cgroup /proc/mounts'
 same "the host's cgroups on request" 'd run --rm --cgroupns host --runtime $R alpine cat /proc/self/cgroup'
 same "a slice of its own" 'd run --rm --cgroup-parent my-work.slice --cgroupns host --runtime $R alpine cat /proc/self/cgroup'
-same "systemd stops the scope" 'start; systemctl stop $(unit $N) 2>/dev/null; d wait $N; end'
+# With a first process that ends when it is told to. Without one, systemd waits for 90 seconds.
+same "systemd stops the scope" 'd run -d --init --name $N --runtime $R alpine sleep 1000 >/dev/null; systemctl stop $(unit $N) 2>/dev/null; d wait $N; end'
 sleep 1
 same "no scope is left" 'systemctl list-units --all --no-legend "docker-*.scope" | wc -l'
 echo; echo "$((RAN-BAD)) of $RAN are the same"; [ $BAD = 0 ]
