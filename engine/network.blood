@@ -2,11 +2,11 @@
 /// small relay for every published port.
 namespace bloodman
 
-priv const BRIDGE: str = "bloodman0"
-/// The first two parts of every container's address. The bridge itself ends in .0.1.
+/// The first two parts of every container's address in the shared network. The bridge itself ends in .0.1.
 priv const SUBNET: str = "10.213"
 
-priv fn cable(id: str) -> str { "bm${id[..10]}" }
+/// The container's cable number `n`, as it is called on this machine.
+priv fn cable(id: str, n: u64) -> str { if n == 0 { "bm${id[..10]}" } else { "bm${id[..10]}-$n" } }
 
 /// The first address no container has. Hold the lock until the container is saved with it.
 pub fn free_address(taken: Vec<str>) -> str fails { Trouble } {
@@ -18,42 +18,73 @@ pub fn free_address(taken: Vec<str>) -> str fails { Trouble } {
     fail trouble("all addresses for containers are in use")
 }
 
-priv fn make_bridge() needs { System } fails { Trouble } {
-    if !(std.sys.Fs.exists("/sys/class/net/$BRIDGE") ?? false) {
-        let _ = must_run(["ip", "link", "add", BRIDGE.clone(), "type", "bridge"])?
-        let _ = must_run(["ip", "addr", "add", "$SUBNET.0.1/16", "dev", BRIDGE.clone()])?
-        let _ = must_run(["ip", "link", "set", BRIDGE.clone(), "up"])?
+pub fn has_bridge(name: str) -> bool needs { System } { std.sys.Fs.exists("/sys/class/net/$name") ?? false }
+
+/// The rules of the firewall for a bridge. None lets anything go from one bridge to another.
+priv fn rules_for(n: Net) -> Vec<str> {
+    let b = n.bridge
+    let zeros = if n.bits == 16 { ".0.0" } else { ".0" }
+    [
+        "nat POSTROUTING -s ${n.range}$zeros/${n.bits} ! -o $b -j MASQUERADE",
+        // All bridges of Bloodman have names that start so.
+        "filter FORWARD -i $b ! -o bloodman+ -j ACCEPT",
+        "filter FORWARD -i $b -o $b -j ACCEPT",
+        "filter FORWARD -o $b -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+        // Only published ports are for others, and those do not come this way.
+        "filter FORWARD ! -i $b -o $b -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP",
+    ]
+}
+
+priv fn change_rule(how: str, rule: str) -> bool needs { System } fails { Trouble } {
+    let words = rule.split(" ")
+    run_tool(joined("iptables -w -t ${words[0]} $how".split(" "), words.slice(1, words.len())))?.code == 0
+}
+
+pub fn make_bridge(n: Net) needs { System } fails { Trouble } {
+    let b = n.bridge
+    if !has_bridge(b) {
+        let _ = must_run(["ip", "link", "add", b.clone(), "type", "bridge"])?
+        let _ = must_run(["ip", "addr", "add", "${n.gateway}/${n.bits}", "dev", b.clone()])?
+        let _ = must_run(["ip", "link", "set", b.clone(), "up"])?
     }
     // The bridge stands for this machine, which no container may tell where its router is.
-    put_file("/proc/sys/net/ipv6/conf/$BRIDGE/accept_ra", "0") ?? ()
+    put_file("/proc/sys/net/ipv6/conf/$b/accept_ra", "0") ?? ()
     put_file("/proc/sys/net/ipv4/ip_forward", "1")?
-    for rule in [
-        "nat POSTROUTING -s $SUBNET.0.0/16 ! -o $BRIDGE -j MASQUERADE",
-        "filter FORWARD -i $BRIDGE ! -o $BRIDGE -j ACCEPT",
-        "filter FORWARD -i $BRIDGE -o $BRIDGE -j ACCEPT",
-        "filter FORWARD -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
-        // Only published ports are for others, and those do not come this way.
-        "filter FORWARD ! -i $BRIDGE -o $BRIDGE -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP",
-    ] {
+    for rule in rules_for(n) {
+        if change_rule("-C", rule)? { continue }
         let words = rule.split(" ")
-        let rest = words.slice(1, words.len())
-        if run_tool(joined("iptables -w -t ${words[0]} -C".split(" "), rest))?.code != 0 { let _ = must_run(joined("iptables -w -t ${words[0]} -I".split(" "), rest))? }
+        let _ = must_run(joined("iptables -w -t ${words[0]} -I".split(" "), words.slice(1, words.len())))?
+        // Version 0.1.0 had a rule here that would let containers into other networks.
+        if rule.contains("! -o bloodman+") { let _ = change_rule("-D", "filter FORWARD -i $b ! -o $b -j ACCEPT")? }
     }
+}
+
+pub fn remove_bridge(n: Net) needs { System } {
+    for rule in rules_for(n) { let _ = try change_rule("-D", rule) }
+    if has_bridge(n.bridge) { let _ = try run_tool(["ip", "link", "del", n.bridge.clone()]) }
 }
 
 /// Only one at a time may make the bridge. What follows is each container's own affair.
-priv fn share_bridge(e: Engine) needs { System } fails { Trouble } {
+priv fn share_bridge(e: Engine, n: Net) needs { System } fails { Trouble } {
     let lock = take_lock(e)?
     defer close_fd(lock)
-    make_bridge()?
+    make_bridge(n)?
 }
 
-/// Gives the container whose first process is `pid` the address `ip`.
-pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System } fails { Trouble } {
-    share_bridge(e)?
-    let name = cable(id)
-    let _ = must_run("ip link add $name type veth peer name eth0 netns $pid".split(" "))?
-    let _ = must_run("ip link set $name master $BRIDGE up".split(" "))?
+/// Gives the container whose first process is `pid` its addresses, each on a cable of its own.
+pub fn connect_container(e: Engine, c: Container, pid: i32) needs { System } fails { Trouble } {
+    let links: Vec<Link> = if c.wishes.network == "bridge" { [Link { network: "bridge", ip: c.ip.clone() }] } else { c.links.clone() }
+    let inside = ""
+    for i in 0..links.len() {
+        let n = find_net(e, links[i].network)?
+        share_bridge(e, n)?
+        let name = cable(c.id, i)
+        let _ = must_run("ip link add $name type veth peer name eth$i netns $pid".split(" "))?
+        let _ = must_run("ip link set $name master ${n.bridge} up".split(" "))?
+        inside.push("addr add ${links[i].ip}/${n.bits} dev eth$i\nlink set eth$i up\n")
+        if i == 0 { inside.push("route add default via ${n.gateway}\n") }
+    }
+    if links.is_empty() { return }
     let ns = open_fd("/proc/$pid/ns/net", O_RDONLY)?
     defer close_fd(ns)
     let (read_err, err) = pipe_pair()?
@@ -62,7 +93,7 @@ pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System }
         let code: i32 = 1
         try {
             setns(ns, CLONE_NEWNET, "net")?
-            let _ = must_run("ip -batch -".split(" "), "addr add $ip/16 dev eth0\nlink set eth0 up\nroute add default via $SUBNET.0.1\n")?
+            let _ = must_run("ip -batch -".split(" "), inside)?
             code = 0
         } catch { Trouble { what } => say(err, what) }
         exit_now(code)
@@ -73,10 +104,12 @@ pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System }
     if wait_for(helper)? != 0 { fail trouble("connect the container to the network: $said") }
 }
 
-/// Takes the cable away, in case the end of the container did not.
-pub fn disconnect_container(id: str) needs { System } {
-    let name = cable(id)
-    if std.sys.Fs.exists("/sys/class/net/$name") ?? false { let _ = try run_tool("ip link del $name".split(" ")) }
+/// Takes the cables away, in case the end of the container did not.
+pub fn disconnect_container(c: Container) needs { System } {
+    for i in 0..std.num.max<u64>(c.links.len(), 1) {
+        let name = cable(c.id, i)
+        if std.sys.Fs.exists("/sys/class/net/$name") ?? false { let _ = try run_tool("ip link del $name".split(" ")) }
+    }
 }
 
 /// The name servers of the machine, without those that answer only on the machine itself.

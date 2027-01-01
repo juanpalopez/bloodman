@@ -16,16 +16,19 @@ pub const HELP: str = """
       run [OPTIONS] IMAGE [COMMAND ...]
           -d, -i, -t, --rm, --name NAME, -e K=V, -v HERE:THERE[:ro], -p HOST:INSIDE
           -w DIR, -u USER[:GROUP], --entrypoint PROGRAM, --hostname NAME
-          --network bridge|none|host, --memory 512m, --cpus 1.5, --pids-limit N
+          --network bridge|none|host|NAME, --memory 512m, --cpus 1.5, --pids-limit N
           --cap-add C, --cap-drop C, --read-only, --security-opt no-new-privileges
           --env-file FILE, --tmpfs DIR, --add-host NAME:IP, --dns IP, --ulimit nofile=N:M
           --device /dev/X, --privileged, --init, --label K=V
+          --restart no|always|unless-stopped|on-failure[:N], --health-cmd LINE, --no-healthcheck
+          --network-alias NAME, --stop-signal S, --stop-timeout SECONDS
           --file FILE              takes these from a YAML or JSON file; options here go before it
       create (the same, without starting it), start [-a] NAME ...
       ps [-a] [-q], logs [-f] NAME, inspect NAME, top NAME, wait NAME ...
       exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME COMMAND ...
       stop [-t SECONDS] NAME ..., kill [-s SIGNAL] NAME ..., rm [-f] NAME ...
       restart [-t SECONDS] NAME ...
+      network ls|create|rm, volume ls|create|rm
       pause NAME ..., unpause NAME ...
 
     Sandboxes for AI agents, each in a virtual machine of its own:
@@ -219,6 +222,8 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
             let w = split_words(more, "", "", "", 1)?
             processes(e.setup, [find_container(e, w.id()?)?.id])?
         }
+        "network" => { network_command(e, more)?; 0 }
+        "volume" => { volume_command(e, more)?; 0 }
         "ps" => { ps_command(e, more)?; 0 }
         "logs" => { logs_command(e, more)?; 0 }
         "exec" => {

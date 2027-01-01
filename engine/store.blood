@@ -15,7 +15,7 @@ pub struct Wishes {
     /// The sources of volumes that are directories of a Mac, and not of the machine the container runs in.
     pub from_mac: Vec<str> = []
     pub publish: Vec<str> = []
-    /// `bridge`, `none` or `host`.
+    /// `bridge`, `none`, `host`, or `own` for a container in networks that people made.
     pub network: str = "bridge"
     pub memory: Option<i64> = .None
     pub cpus: str = ""
@@ -38,6 +38,12 @@ pub struct Wishes {
     /// As `/dev/here[:/dev/there[:rwm]]`.
     pub devices: Vec<str> = []
     pub labels: Vec<str> = []
+    /// When to start again after the end, as `--restart` says it. Nothing means never.
+    pub restart: str = ""
+    pub health: Option<HealthCheck> = .None
+    /// How to ask it to end, when not as the image says, and how long to wait then.
+    pub stop_signal: str = ""
+    pub stop_seconds: Option<u64> = .None
     /// Runs the command below a small first process that passes on signals and buries the dead.
     pub init: bool = false
     /// Set for a sandbox, which is a container around a virtual machine.
@@ -55,6 +61,8 @@ pub struct Container {
     pub created: str = ""
     pub wishes: Wishes = Wishes {}
     pub ip: str = ""
+    /// Its networks beside the one that all share. The first address is also `ip`.
+    pub links: Vec<Link> = []
     /// The process that watches over the container, and when it began.
     pub keeper: i32 = 0
     pub keeper_began: u64 = 0
@@ -64,6 +72,8 @@ pub struct Container {
     pub started: str = ""
     pub exit: Option<i32> = .None
     pub finished: str = ""
+    /// How often it started again by itself since a person started it.
+    pub restarts: u64 = 0
 }
 
 pub struct Engine {
@@ -142,13 +152,14 @@ pub fn keeper_lives(c: Container) -> bool needs { System } {
     if process_facts(c.keeper) is .Some((state, began)) { began == c.keeper_began && state != "Z" } else { false }
 }
 
-/// `created`, `running`, `paused` or `exited`.
+/// `created`, `running`, `paused`, `restarting` or `exited`.
 pub fn status_word(e: Engine, c: Container) -> str needs { System } {
     if std.os.target() is .MacOs { return if keeper_lives(c) { if c.started == "" { "created" } else { "running" } } else if c.exit is .None && c.started == "" { "created" } else { "exited" } }
     if (try read_record(e.setup, c.id)).ok() is .Some(r) {
         let s = status_of(e.setup, r)
         return if s == "stopped" { "exited" } else { s }
     }
+    if c.wishes.restart != "" && c.exit is .Some(_) && keeper_lives(c) { return "restarting" }
     if keeper_lives(c) || (c.started == "" && c.exit is .None) { "created" } else { "exited" }
 }
 

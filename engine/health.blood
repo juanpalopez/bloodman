@@ -1,0 +1,151 @@
+/// Looks after a container that runs: whether it is healthy, and whether it starts again when it has ended.
+namespace bloodman
+
+/// How to find out whether a container works, as an image or `--health-cmd` says it. Times are in
+/// nanoseconds, as images have them, and zero means the usual.
+@derive(std.Json)
+pub struct HealthCheck {
+    /// `CMD` and a program with its arguments, `CMD-SHELL` and a line for the shell, or `NONE`.
+    @std.Json(rename: "Test", omit_empty: true) pub probe: Vec<str> = []
+    @std.Json(rename: "Interval") pub interval: i64 = 0
+    @std.Json(rename: "Timeout") pub timeout: i64 = 0
+    /// While a container is this young, a failure does not count.
+    @std.Json(rename: "StartPeriod") pub start_period: i64 = 0
+    @std.Json(rename: "StartInterval") pub start_interval: i64 = 0
+    @std.Json(rename: "Retries") pub retries: i64 = 0
+}
+
+priv fn first_of(a: i64, b: i64) -> i64 { if a != 0 { a } else { b } }
+priv fn in_ms(ns: i64, usual: i64) -> i64 { if ns <= 0 { usual } else { std.num.max<i64>(ns / 1_000_000, 1) } }
+
+/// The check that counts for `c`: what the person said, filled up with what the image says.
+pub fn check_of(c: Container) -> Option<HealthCheck> {
+    let image = c.defaults.health.clone() ?? HealthCheck {}
+    let own = c.wishes.health.clone() ?? HealthCheck {}
+    let h = HealthCheck {
+        probe: if own.probe.is_empty() { image.probe.clone() } else { own.probe.clone() }, interval: first_of(own.interval, image.interval), timeout: first_of(own.timeout, image.timeout),
+        start_period: first_of(own.start_period, image.start_period), start_interval: first_of(own.start_interval, image.start_interval), retries: first_of(own.retries, image.retries),
+    }
+    if h.probe.len() < 2 || h.probe[0] == "NONE" { .None } else { .Some(h) }
+}
+
+/// Reads `1m30s`, `500ms` or `2h` as nanoseconds. A number alone is refused, because nobody knows of what.
+pub fn parse_span(word: str) -> i64 fails { Trouble } {
+    let bad = trouble("\"$word\" is not a time such as 30s, 1m30s or 500ms")
+    if word == "0" { return 0 }
+    let total: u64 = 0
+    let digits = ""
+    let unit = ""
+    let b = std.bytes.of_str(word)
+    for i in 0..=b.len() {
+        let is_digit = i < b.len() && b[i] >= '0' && b[i] <= '9'
+        if (is_digit || i == b.len()) && unit != "" {
+            let size: u64 = match unit { "ns" => 1, "us" => 1_000, "ms" => 1_000_000, "s" => 1_000_000_000, "m" => 60_000_000_000, "h" => 3_600_000_000_000, _ => fail bad }
+            let n = std.num.parse_u64(digits) ?? fail bad
+            if n > 100_000_000 || n * (size / 1000) > 31_536_000_000_000 { fail bad }
+            total += n * size
+            digits = ""
+            unit = ""
+        }
+        if i == b.len() { break }
+        if b[i] > 127 { fail bad }
+        if is_digit { digits.push(word[i..i + 1]) } else { unit.push(word[i..i + 1]) }
+    }
+    if digits != "" || total == 0 { fail bad }
+    total.to_i64()
+}
+
+/// `starting`, `healthy` or `unhealthy`, or nothing for a container without a check.
+pub fn health_of(e: Engine, c: Container) -> str needs { System } {
+    if check_of(c) is .None { return "" }
+    let said = (std.sys.Fs.read_text("${box_of(e, c.id)}/health") ?? "").trim().clone()
+    if said == "" { "starting" } else { said }
+}
+
+/// Checks the container again and again. Runs in a process of its own, which ends with the keeper.
+pub fn watch_health(e: Engine, c: Container, h: HealthCheck) needs { System } {
+    let every = in_ms(h.interval, 30_000)
+    let patience = in_ms(h.timeout, 30_000)
+    let young = in_ms(h.start_period, 0)
+    let at_first = in_ms(h.start_interval, 5_000)
+    let most = if h.retries <= 0 { 3 } else { h.retries }
+    let file = "${box_of(e, c.id)}/health"
+    let age = std.time.Timer.start()
+    let failed: i64 = 0
+    let state = "starting"
+    let _ = try control("adopt what a check leaves behind", 36, 1)
+    while true {
+        let is_young = state == "starting" && age.elapsed_ms().to_i64() < young
+        std.time.sleep(std.time.millis(if is_young { std.num.min<i64>(at_first, every) } else { every }))
+        let good = (try check_once(e, c, h, patience)).ok() ?? false
+        let before = state.clone()
+        if good { failed = 0; state = "healthy" } else if state != "starting" || age.elapsed_ms().to_i64() >= young {
+            failed += 1
+            if failed >= most { state = "unhealthy" }
+        }
+        if state != before { let _ = try save_text(file, state) }
+    }
+}
+
+priv fn check_once(e: Engine, c: Container, h: HealthCheck, patience: i64) -> bool needs { System } fails { Trouble } {
+    if status_word(e, c) == "paused" { return true }
+    let p = read_saved_spec(e.setup, c.id)?.process.clone() ?? Process {}
+    p.terminal = false
+    p.size = .None
+    p.args = if h.probe[0] == "CMD-SHELL" { ["/bin/sh", "-c", h.probe[1].clone()] } else { h.probe.slice(1, h.probe.len()) }
+    // What the last check printed helps to see why it failed.
+    let told = open_fd("${box_of(e, c.id)}/health.out", O_WRONLY | O_CREAT | O_TRUNC)?
+    move_fd(told, 1)?
+    move_fd(told, 2)?
+    close_fd(told)
+    let pid = exec_in(e.setup, c.id, p, ExecOptions {})?
+    let clock = std.time.Timer.start()
+    loop {
+        while reap_one(false) is .Some((who, code)) { if who == pid { return code == 0 } }
+        if clock.elapsed_ms().to_i64() > patience {
+            let _ = signal_to(pid, SIGKILL)?
+            let _ = wait_for(pid)?
+            return false
+        }
+        std.time.sleep(std.time.millis(10))
+    }
+}
+
+/// Reads `no`, `always`, `unless-stopped`, `on-failure` or `on-failure:N`.
+pub fn check_restart(word: str) fails { Trouble } {
+    let p = word.split(":")
+    if p[0] == "on-failure" && p.len() == 2 { let _ = number(p[1], "restart")?; return }
+    if p.len() != 1 || !"no always unless-stopped on-failure".split(" ").contains(p[0]) { fail trouble("--restart is no, always, unless-stopped, on-failure or on-failure:N") }
+}
+
+/// Whether a container with the rule `word` starts again after ending with `code`, having done so `times` already.
+pub fn starts_again(word: str, code: i32, times: u64) -> bool {
+    let p = word.split(":")
+    match p[0] {
+        "always" | "unless-stopped" => true,
+        "on-failure" => code != 0 && (p.len() < 2 || times < (std.num.parse_u64(p[1]) ?? 0)),
+        _ => false,
+    }
+}
+
+/// Is there from when a person ends a container until they start it again.
+priv fn end_mark(e: Engine, id: str) -> str { "${box_of(e, id)}/ended" }
+
+pub fn mark_ended(e: Engine, c: Container, ended: bool) needs { System } {
+    if c.wishes.restart == "" { return }
+    if ended { let _ = try save_text(end_mark(e, c.id), "") } else { std.sys.Fs.remove(end_mark(e, c.id)) ?? () }
+}
+
+pub fn was_ended(e: Engine, c: Container) -> bool needs { System } { std.sys.Fs.exists(end_mark(e, c.id)) ?? false }
+
+/// Waits before the next start: a tenth of a second, then twice as long each time, up to a minute. False when
+/// a person has ended the container meanwhile.
+pub fn wait_to_restart(e: Engine, c: Container, tries: u64) -> bool needs { System } {
+    let left = std.num.min<u64>(100u64 << std.num.min<u64>(tries, 10), 60_000).to_i64()
+    while left > 0 {
+        if was_ended(e, c) { return false }
+        std.time.sleep(std.time.millis(50))
+        left -= 50
+    }
+    !was_ended(e, c)
+}

@@ -70,7 +70,7 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
             defer forget_images(e)
             in_machine(e, top.rest, false, false, false)?
         }
-        "images" => in_machine(e, top.rest, false, false, false)?,
+        "images" | "network" | "volume" => in_machine(e, top.rest, false, false, false)?,
         "start" | "stop" | "kill" | "rm" | "restart" | "wait" | "logs" | "inspect" | "top" | "pause" | "unpause" => by_name(e, name, more)?,
         "oci" => fail trouble("bloodman oci is a part of Linux; it is there in the machine: bloodman machine shell"),
         _ => fail trouble("unknown command \"$name\"; see bloodman --help"),

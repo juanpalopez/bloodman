@@ -1,0 +1,63 @@
+#!/bin/bash
+# Checks networks, names, volumes, health checks and restarts.
+# usage: e2e/networks.sh out/bloodman    (as root, with access to Docker Hub)
+V=$(realpath "$1")
+export BLOODMAN_DATA=${BLOODMAN_DATA:-$(mktemp -d /tmp/bloodman-networks.XXXX)}
+pass=0; all=0
+check() { # name, what it should be, what it is
+  all=$((all + 1))
+  if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok    $1"; else echo "FAIL  $1"; echo "  want: $2"; echo "  got:  $3"; fi
+}
+# Waits up to ten seconds until a command prints something.
+until_is() { for _ in $(seq 100); do [ "$(eval "$2" 2>/dev/null)" = "$1" ] && break; sleep 0.1; done; eval "$2"; }
+status() { "$V" ps -a --json | python3 -I -c 'import json, sys; print(*[c["status"] + (":" + c["health"] if c.get("health") else "") for c in json.load(sys.stdin) if c["name"] == sys.argv[1]])' "$1"; }
+ip_of() { "$V" inspect "$1" | sed -n 's/^  "ip": "\(.*\)".*/\1/p'; }
+"$V" pull alpine >/dev/null 2>&1 || { echo "cannot pull alpine"; exit 1; }
+serve='while true; do printf "HTTP/1.0 200 OK\r\n\r\nfrom $NAME" | nc -l -p 80; done'
+
+"$V" network create front back >/dev/null
+check "networks are listed" "back front" "$(echo $("$V" network ls -q))"
+"$V" run -d --name api -e NAME=api --network name=back,alias=service alpine sh -c "$serve" >/dev/null
+"$V" run -d --name web -e NAME=web --network front --network back alpine sh -c "$serve" >/dev/null
+"$V" run -d --name plain -e NAME=plain alpine sh -c "$serve" >/dev/null
+sleep 0.3
+check "by name" "from api" "$("$V" exec web wget -T 3 -qO- http://api/)"
+check "by another name" "from api" "$("$V" exec web wget -T 3 -qO- http://service/)"
+check "one that came later" "from web" "$("$V" exec api wget -T 3 -qO- http://web/)"
+check "in two networks" "eth0 eth1 lo" "$(echo $("$V" exec web ls /sys/class/net))"
+"$V" run -d --name lone --network front alpine sleep 60 >/dev/null
+check "a name from another network is not known" "1" "$("$V" exec lone wget -T 3 -qO- http://api/ >/dev/null 2>&1; echo $?)"
+check "nor is its address reached" "closed closed closed" "$(for to in api plain; do "$V" exec lone nc -w 1 "$(ip_of $to)" 80 </dev/null >/dev/null 2>&1 && echo open || echo closed; done | tr '\n' ' ')$("$V" exec plain nc -w 1 "$(ip_of api)" 80 </dev/null >/dev/null 2>&1 && echo open || echo closed)"
+check "the way out is open" "yes" "$("$V" exec lone ping -c 1 -W 2 "$(ip route get 1.1.1.1 | sed -n 's/.*src \([0-9.]*\).*/\1/p')" >/dev/null && echo yes)"
+check "a network in use stays" 1 "$("$V" network rm front >/dev/null 2>&1; echo $?)"
+"$V" rm -f api >/dev/null
+check "a name that is gone" "1" "$("$V" exec web wget -T 3 -qO- http://api/ >/dev/null 2>&1; echo $?)"
+"$V" run -d --name pub --network back -e NAME=pub -p 127.0.0.1:18092:80 alpine sh -c "$serve" >/dev/null; sleep 0.3
+check "published port" "from pub" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18092/)"
+"$V" rm -f web plain lone pub >/dev/null; "$V" network rm front back >/dev/null
+check "nothing left of networks" "0 0" "$(ls /sys/class/net | grep -c '^bloodman-') $(iptables-save | grep -c 'bloodman-')"
+
+check "a new volume has the image's files" "$("$V" run --rm alpine ls /etc/apk | tr '\n' ' ')" "$("$V" run --rm -v seeded:/etc/apk alpine ls /etc/apk | tr '\n' ' ')"
+check "and the owner" "1777 1777" "$("$V" run --rm alpine stat -c %a /tmp) $("$V" run --rm -v tmp:/tmp alpine stat -c %a /tmp)"
+check "volumes are listed and removed" "seeded tmp seeded" "$(echo $("$V" volume ls -q) $("$V" volume rm seeded))"
+
+"$V" run -d --name sick --health-cmd 'test -e /well' --health-interval 200ms --health-retries 2 alpine sleep 60 >/dev/null
+check "starting, then unhealthy" "running:starting running:unhealthy" "$(status sick) $(until_is running:unhealthy 'status sick')"
+"$V" exec sick touch /well
+check "healthy" "running:healthy" "$(until_is running:healthy 'status sick')"
+"$V" rm -f sick >/dev/null
+"$V" run -d --name slow --health-cmd 'sleep 9' --health-interval 100ms --health-timeout 200ms --health-retries 1 alpine sleep 60 >/dev/null
+check "a check that takes too long" "running:unhealthy" "$(until_is running:unhealthy 'status slow')"; "$V" rm -f slow >/dev/null
+
+"$V" run -d --name again --restart on-failure:2 alpine sh -c 'echo run; exit 3' >/dev/null
+check "starts again twice" "exited run run run" "$(until_is exited 'status again') $(echo $("$V" logs again))"; "$V" rm again >/dev/null
+"$V" run -d --name keep --restart always alpine sh -c 'echo run; sleep 0.3' >/dev/null
+check "starts again after a good end" "3" "$(until_is 3 '"$V" logs keep | head -3 | wc -l')"
+check "stop ends it for good" "keep exited exited" "$("$V" stop -t 1 keep) $(status keep) $(sleep 1; status keep)"
+"$V" start keep >/dev/null; "$V" rm -f keep >/dev/null
+check "rm --force while it starts again and again" "" "$("$V" run -d --name loop --restart always alpine false >/dev/null; sleep 0.5; "$V" rm -f loop >/dev/null; sleep 0.5; status loop)"
+"$V" run -d --name deaf --restart always alpine sleep 60 >/dev/null
+check "kill ends it for good" "exited" "$("$V" kill deaf >/dev/null; until_is exited 'status deaf')"; "$V" rm deaf >/dev/null
+check "nothing left" "0 0 0" "$(ls "$BLOODMAN_DATA/containers" | wc -l) $(grep -c "$BLOODMAN_DATA" /proc/mounts) $(ps -eo args | grep -c '[b]loodman keeper')"
+echo; echo "$pass of $all passed"
+[ "$pass" = "$all" ]

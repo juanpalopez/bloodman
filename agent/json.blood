@@ -27,8 +27,10 @@ pub struct ContainerRow {
     pub kind: str = ""
     pub image: str = ""
     pub command: Vec<str> = []
-    /// `created`, `running`, `paused` or `exited`.
+    /// `created`, `running`, `paused`, `restarting` or `exited`.
     pub status: str = ""
+    /// `starting`, `healthy` or `unhealthy`, for a container with a health check.
+    pub health: Option<str> = .None
     pub exit_code: Option<i32> = .None
     pub ports: Vec<str> = []
     pub labels: Vec<str> = []
@@ -77,8 +79,13 @@ pub fn reach_rows(text: str) -> Vec<ReachRow> {
 
 /// What `ps --json` prints.
 pub fn container_rows(e: Engine, all: bool) -> str needs { System } {
-    let rows = [container_row(c, status_word(e, c)) for c in all_containers(e)]
-    std.json.encode([r.clone() for r in rows if all || r.status == "running" || r.status == "paused"])
+    let rows: Vec<ContainerRow> = []
+    for c in all_containers(e) {
+        let r = container_row(c, status_word(e, c))
+        if r.status == "running" && health_of(e, c) != "" { r.health = .Some(health_of(e, c)) }
+        rows.push(r)
+    }
+    std.json.encode([r.clone() for r in rows if all || is_up(r.status)])
 }
 
 /// Two JSON arrays as one.

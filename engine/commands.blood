@@ -5,8 +5,8 @@ priv const DATA: str = "/var/lib/bloodman"
 
 /// The options of `run` and `create`, which a Mac reads too before it passes them on.
 /// `from-mac` is for the Mac to give: the directories of the volumes are its own.
-pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged from-mac"
-pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label file"
+pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged from-mac no-healthcheck"
+pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label file restart health-cmd health-test health-interval health-timeout health-start-period health-start-interval health-retries network-alias stop-signal stop-timeout"
 pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
 
 /// The engine for these options. It needs root, because it mounts and makes networks.
@@ -60,6 +60,56 @@ pub fn pass_on(mut env: Vec<str>, word: str) needs { System } {
 
 pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { System } fails { Trouble } {
     let w = run_words(args, RUN_FLAGS, RUN_VALUES, RUN_SHORT, false)?
+    let c = make_container(e, w)?
+    if only_create { out("${c.id}\n"); return 0 }
+    launch(e, mut c, w.has("detach"))?
+}
+
+/// The networks that `w` names: how the container is connected, and the networks of its own if it has any.
+priv fn networks_of(e: Engine, w: Words) -> (str, Vec<Link>) needs { System } fails { Trouble } {
+    let links: Vec<Link> = []
+    for word in w.all("network") { links.push(parse_link(word)?) }
+    let plain = links.is_empty() || (links.len() == 1 && "bridge none host".split(" ").contains(links[0].network))
+    let aliases = w.all("network-alias")
+    if plain {
+        if !aliases.is_empty() || (!links.is_empty() && !links[0].aliases.is_empty()) { fail trouble("other names for a container need a network of its own; make one with bloodman network create") }
+        return (if links.is_empty() { "bridge" } else { links[0].network.clone() }, [])
+    }
+    for i in 0..links.len() {
+        if "bridge none host".split(" ").contains(links[i].network) { fail trouble("--network ${links[i].network} cannot be joined with others") }
+        let _ = find_net(e, links[i].network)?
+        for j in 0..i { if links[j].network == links[i].network { fail trouble("the network ${links[i].network} is named twice") } }
+        for a in aliases { check_id(a) catch { Trouble { .. } => fail trouble("\"$a\" is not a name for a container") }; links[i].aliases.push(a.clone()) }
+    }
+    ("own", links)
+}
+
+priv fn health_wish(w: Words) -> Option<HealthCheck> fails { Trouble } {
+    if w.has("no-healthcheck") { return .Some(HealthCheck { probe: ["NONE"] }) }
+    let h = HealthCheck {}
+    let line = w.get("health-cmd")
+    if line != "" { h.probe = ["CMD-SHELL", line] }
+    // From a file, where the command may be a list.
+    if w.get("health-test") != "" { h.probe = std.json.decode<Vec<str>>(w.get("health-test")) catch { _ => fail trouble("--health-test should be a JSON list, such as [\"CMD\", \"true\"]") } }
+    if !h.probe.is_empty() && !"NONE CMD CMD-SHELL".split(" ").contains(h.probe[0]) { fail trouble("a health check starts with CMD, CMD-SHELL or NONE") }
+    if h.probe.len() == 1 && h.probe[0] != "NONE" { fail trouble("the health check has no command") }
+    let any = !h.probe.is_empty()
+    let times: Vec<i64> = []
+    for name in ["health-interval", "health-timeout", "health-start-period", "health-start-interval"] {
+        let word = w.get(name)
+        if word != "" { any = true }
+        times.push(if word == "" { 0 } else { parse_span(word)? })
+    }
+    if w.get("health-retries") != "" { h.retries = number(w.get("health-retries"), "retry")?.to_i64(); any = true }
+    h.interval = times[0]
+    h.timeout = times[1]
+    h.start_period = times[2]
+    h.start_interval = times[3]
+    if any { .Some(h) } else { .None }
+}
+
+/// Makes the container that the words of `run` ask for, and does not start it.
+pub fn make_container(e: Engine, w: Words) -> Container needs { System } fails { Trouble } {
     if w.rest.is_empty() { fail trouble("run: which image?") }
     let name = w.get("name")
     if name != "" { check_id(name)? }
@@ -69,8 +119,11 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
         for l in text.split("\n") { if l.trim() != "" && !l.starts_with("#") { pass_on(mut env, l) } }
     }
     for v in w.all("env") { pass_on(mut env, v) }
-    let network = w.get("network", "bridge")
-    if network != "bridge" && network != "none" && network != "host" { fail trouble("--network is bridge, none or host") }
+    let (network, links) = networks_of(e, w)?
+    let restart = if w.get("restart") == "no" { "" } else { w.get("restart") }
+    if restart != "" { check_restart(restart)? }
+    if restart != "" && w.has("rm") { fail trouble("--rm and --restart exclude each other") }
+    if w.get("stop-signal") != "" { let _ = signal_number(w.get("stop-signal"))? }
     for s in w.all("security-opt") { if s != "no-new-privileges" { fail trouble("--security-opt $s is not known; only no-new-privileges is") } }
     let wishes = Wishes {
         command: w.rest.slice(1, w.rest.len()), env, cwd: w.get("workdir"), user: w.get("user"), volumes: w.all("volume"), publish: w.all("publish"),
@@ -79,7 +132,8 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
         pids: number(w.get("pids-limit", "2048"), "process")?.to_i64(), cap_add: w.all("cap-add"), cap_drop: w.all("cap-drop"), read_only: w.has("read-only"),
         no_new_privileges: !w.all("security-opt").is_empty(), tty: w.has("tty"), interactive: w.has("interactive"), remove: w.has("rm"), init: w.has("init"),
         privileged: w.has("privileged"), tmpfs: w.all("tmpfs"), hosts: w.all("add-host"), dns: w.all("dns"), ulimits: w.all("ulimit"),
-        devices: w.all("device"), labels: w.all("label"),
+        devices: w.all("device"), labels: w.all("label"), restart, health: health_wish(w)?, stop_signal: w.get("stop-signal"),
+        stop_seconds: if w.get("stop-timeout") == "" { .None } else { .Some(number(w.get("stop-timeout"), "second")?) },
     }
     // The container may be started from another directory later, so its volumes get their full path now.
     wishes.volumes = [full_volume(v)? for v in wishes.volumes]
@@ -91,29 +145,33 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
     for h in wishes.hosts { let _ = hosts_line(h)? }
     for a in wishes.dns { let _ = address_bits(a)? }
     for p in wishes.publish { let _ = parse_port(p)? }
-    if !wishes.publish.is_empty() && network != "bridge" { fail trouble("--publish needs --network bridge") }
+    if !wishes.publish.is_empty() && (network == "none" || network == "host") { fail trouble("--publish does not go with --network $network") }
     let image = need_image(e, w.rest[0])?
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
     let c = Container {
         id: id.clone(), name: name.clone(), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(),
-        defaults: image.defaults.clone(), created: now_text(), wishes,
+        defaults: image.defaults.clone(), created: now_text(), wishes, links,
     }
     save_new(e, mut c)?
-    if only_create { out("$id\n"); return 0 }
-    launch(e, mut c, w.has("detach"))?
+    c
+}
+
+priv fn write_new(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    take_name(e, c)?
+    take_addresses(e, mut c)?
+    make_dirs(box_of(e, c.id))?
+    chmod(box_of(e, c.id), 0o710)?
+    save_container(e, c)?
 }
 
 /// Writes down a new container, with a name and an address that nobody else has.
 pub fn save_new(e: Engine, mut c: Container) needs { System } fails { Trouble } {
-    let lock = take_lock(e)?
-    defer close_fd(lock)
-    take_name(e, c)?
-    if c.wishes.network == "bridge" { c.ip = free_address([o.ip.clone() for o in all_containers(e)])? }
-    make_dirs(box_of(e, c.id))?
-    chmod(box_of(e, c.id), 0o710)?
-    save_container(e, c)?
+    write_new(e, mut c)?
+    tell_peers(e, c)
     tell_names(e)
 }
 
@@ -162,11 +220,14 @@ pub fn start_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { 
     0
 }
 
+/// How many seconds a container gets to end by itself.
+pub fn stop_time(c: Container, word: str) -> u64 fails { Trouble } { if word != "" { number(word, "second")? } else { c.wishes.stop_seconds ?? 10 } }
+
 pub fn restart_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "", "time", "t=time", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
-        stop_container(e, c, number(w.get("time", "10"), "second")?)?
+        stop_container(e, c, stop_time(c, w.get("time"))?)?
         let _ = start_command(e, [word.clone()])?
     }
 }
@@ -187,11 +248,16 @@ pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } 
     print_rows(e, w.has("all"), w.has("quiet"))
 }
 
+/// Whether a container with this status counts as one that runs.
+pub fn is_up(status: str) -> bool { status == "running" || status == "paused" || status == "restarting" }
+
 pub fn print_rows(e: Engine, all: bool, quiet: bool) needs { System } {
     for c in all_containers(e) {
         let status = status_word(e, c)
-        if !all && status != "running" && status != "paused" { continue }
+        if !all && !is_up(status) { continue }
         if quiet { out("${c.id[..12]}\n"); continue }
+        let health = if status == "running" { health_of(e, c) } else { "" }
+        if health != "" { status = "$health" }
         if status == "exited" { status = "exited (${if c.exit is .Some(n) { "$n" } else { "?" }})" }
         let command = std.text.join(if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }, " ").replace("\n", " ")
         // By characters, so that none is cut in two.
@@ -220,7 +286,7 @@ pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
         let c = find_container(e, word)?
         tell_warnings(e, c)
         let old_git = known_git(e, c)
-        stop_container(e, c, number(w.get("time", "10"), "second")?)?
+        stop_container(e, c, stop_time(c, w.get("time"))?)?
         warn_of_new_git(c, old_git)
         out("$word\n")
     }
@@ -229,7 +295,11 @@ pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 pub fn kill_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "", "signal", "s=signal", 99)?
     for word in w.rest {
-        kill(e.setup, find_container(e, word)?.id, signal_number(w.get("signal", "KILL"))?, false)?
+        let c = find_container(e, word)?
+        let signal = signal_number(w.get("signal", "KILL"))?
+        // These are to end it for good, whatever it does when it ends by itself.
+        if signal == SIGKILL || signal == SIGTERM { mark_ended(e, c, true) }
+        kill(e.setup, c.id, signal, false)?
         out("$word\n")
     }
 }
@@ -239,7 +309,7 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
     for word in w.rest {
         let c = find_container(e, word)?
         tell_warnings(e, c)
-        if runs_now(e, c) {
+        if is_up(status_word(e, c)) {
             if !w.has("force") { fail trouble("$word runs; stop it first, or use rm --force") }
             let old_git = known_git(e, c)
             stop_container(e, c, 0)?

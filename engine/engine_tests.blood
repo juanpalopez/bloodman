@@ -72,3 +72,38 @@ test "a user number that would wrap around to root is refused" {
     assert owner_number("1000", "user")? == 1000
     for bad in ["4294967295", "4294967296", "18446744073709551616", "-1", "x", ""] { assert (try owner_number(bad, "user")).is_err() }
 }
+
+test "times of health checks" {
+    assert parse_span("1m30s")? == 90_000_000_000
+    assert parse_span("500ms")? == 500_000_000
+    for bad in ["", "5", "s", "1x", "1.5s", "0s", "99999999999h", "1é"] { assert (try parse_span(bad)).is_err() }
+}
+
+test "when a container starts again" {
+    assert starts_again("always", 0, 99)
+    assert !starts_again("on-failure", 0, 0)
+    assert starts_again("on-failure:2", 1, 1)
+    assert !starts_again("on-failure:2", 1, 2)
+    assert !starts_again("", 1, 0)
+    for bad in ["", "never", "always:2", "on-failure:x"] { assert (try check_restart(bad)).is_err() }
+}
+
+test "a network with other names" {
+    let l = parse_link("name=n,alias=a,alias=b")?
+    assert l.network == "n"
+    assert l.aliases == ["a", "b"]
+    for bad in ["name=n,alias=a b", "name=n,x=y"] { assert (try parse_link(bad)).is_err() }
+}
+
+test "the health check of an image is filled in by the person's" {
+    let c = Container {}
+    assert check_of(c) is .None
+    c.defaults.health = .Some(HealthCheck { probe: ["CMD-SHELL", "true"], interval: 5, retries: 7 })
+    c.wishes.health = .Some(HealthCheck { interval: 9 })
+    let h = check_of(c) ?? HealthCheck {}
+    assert h.probe == ["CMD-SHELL", "true"]
+    assert h.interval == 9
+    assert h.retries == 7
+    c.wishes.health = .Some(HealthCheck { probe: ["NONE"] })
+    assert check_of(c) is .None
+}

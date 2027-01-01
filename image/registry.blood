@@ -47,6 +47,7 @@ pub struct ImageDefaults {
     @std.Json(rename: "User", omit_empty: true) pub user: str = ""
     @std.Json(rename: "WorkingDir", omit_empty: true) pub cwd: str = ""
     @std.Json(rename: "StopSignal", omit_empty: true) pub stop_signal: str = ""
+    @std.Json(rename: "Healthcheck") pub health: Option<HealthCheck> = .None
 }
 
 /// An image on this machine.
