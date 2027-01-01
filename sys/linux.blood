@@ -130,6 +130,9 @@ pub extern service Linux {
     priv fn s_mount_setattr(nr: i64, ...at: i64, path: std.ffi.CStr, flags: u64, @ptr attr: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
     // And these are looked up by name.
     priv fn s_bpf(nr: i64, ...cmd: i64, @ptr attr: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_epoll_create1(nr: i64, ...flags: i64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_epoll_ctl(nr: i64, ...at: i64, what: i64, fd: i64, @ptr event: [u8]) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_epoll_pwait(nr: i64, ...at: i64, @ptr mut events: [u8], n: i64, ms: i64, mask: u64, size: u64) -> i64 fails { std.os.Errno } = "syscall";
     priv fn s_keyctl(nr: i64, ...op: i64, a: i64, b: i64, c: i64, d: i64) -> i64 fails { std.os.Errno } = "syscall";
 }
 
@@ -530,6 +533,24 @@ pub fn wait_fd(fds: Vec<i32>, events: Vec<u32>, ms: i32) -> Vec<u32> needs { Sys
     let n = set.len()
     let _ = (try Linux.c_poll(mut set.items.slice_mut(0, n), n, ms)).ok()
     [(w >> 48).to_u32() for w in set]
+}
+
+/// A descriptor for `wait_change`, which tells when something about `fd` has changed. Waiting for `fd` itself
+/// would return at once for as long as nobody is at its other end.
+pub fn watch_changes(fd: i32) -> i32 needs { System } fails { Trouble } {
+    let at = told("make an epoll", try Linux.s_epoll_create1(if is_arm() { 20 } else { 291 }, 0x80000))?
+    // To read, to write, and only what is new.
+    let event = [0u8; 16]
+    event[0] = 5
+    event[3] = 0x80
+    let _ = told("watch descriptor $fd", try Linux.s_epoll_ctl(if is_arm() { 21 } else { 233 }, at, 1, fd.to_i64(), event))?
+    at.to_i32()
+}
+
+/// Waits for the next change, for `ms` milliseconds at most. One since the last wait counts too.
+pub fn wait_change(at: i32, ms: i32) needs { System } {
+    let event = [0u8; 16]
+    let _ = try Linux.s_epoll_pwait(if is_arm() { 22 } else { 281 }, at.to_i64(), mut event, 1, ms.to_i64(), 0, 8)
 }
 
 /// Two connected sockets: `(ours, theirs)`.
