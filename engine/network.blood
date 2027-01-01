@@ -147,7 +147,7 @@ pub fn parse_port(word: str) -> Port fails { Trouble } {
     let w = if udp || word.ends_with("/tcp") { word[..word.len() - 4].clone() } else { word.clone() }
     let p = w.split(":")
     if p.len() == 1 && !w.contains("/") { return Port { address: 0, outside: 0, inside: port_number(w)?, udp } }
-    if w.contains("/") || p.len() > 3 { fail trouble("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80, and may end in /udp") }
+    if w.contains("/") || p.len() > 3 { fail misuse("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80, and may end in /udp") }
     let address: u32 = 0
     if p.len() == 3 { address = address_bits(p[0])? }
     Port { address, outside: if p.len() == 3 && p[1] == "" { 0 } else { port_number(p[p.len() - 2])? }, inside: port_number(p[p.len() - 1])?, udp }
@@ -170,12 +170,12 @@ pub fn choose_port(word: str) -> str needs { System } fails { Trouble } {
 
 pub fn port_number(text: str) -> u16 fails { Trouble } {
     let n = std.num.parse_u64(text) ?? 0
-    if n == 0 || n > 65535 { fail trouble("\"$text\" is not a port") }
+    if n == 0 || n > 65535 { fail misuse("\"$text\" is not a port") }
     n.to_u16()
 }
 
 pub fn address_bits(text: str) -> u32 fails { Trouble } {
-    let ip = std.sys.Ipv4Addr.parse_bytes(std.bytes.of_str(text)) catch { _ => fail trouble("\"$text\" is not an IPv4 address") }
+    let ip = std.sys.Ipv4Addr.parse_bytes(std.bytes.of_str(text)) catch { _ => fail misuse("\"$text\" is not an IPv4 address") }
     ip.bits()
 }
 

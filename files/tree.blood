@@ -17,7 +17,7 @@ priv const DEEPEST: u64 = 64
 /// Reads the one document in `text`. `name` is for what to say when it cannot be read.
 pub fn parse_tree(text: str, name: str) -> Tree fails { Trouble } {
     let doc = yaml.Doc.parse(std.bytes.of_str(text), yaml.Options { allow_duplicate_keys: false, validate_aliases: true, max_input_bytes: 1 << 22, max_depth: DEEPEST }) catch {
-        yaml.Error { line, msg, .. } => fail trouble("$name, line $line: $msg"),
+        yaml.Error { line, msg, .. } => fail problem("bad_file", "$name, line $line: $msg"),
     }
     let .Some(root) = doc.root_id() else { return .Nothing }
     let left = MOST_VALUES
@@ -27,7 +27,7 @@ pub fn parse_tree(text: str, name: str) -> Tree fails { Trouble } {
 priv fn grow(doc: yaml.Doc, id: yaml.NodeId, name: str, depth: u64, mut left: u64) -> Tree fails { Trouble } {
     let tag = tag_of(doc, id)
     // The marks of YAML itself, such as `!!str`, say what is known anyway.
-    if tag != "" && tag != "!" && !tag.starts_with("tag:yaml.org,2002:") { fail trouble("$name has the mark \"$tag\", which Bloodman does not know here") }
+    if tag != "" && tag != "!" && !tag.starts_with("tag:yaml.org,2002:") { fail problem("bad_file", "$name has the mark \"$tag\", which Bloodman does not know here") }
     grow_bare(doc, id, name, depth, mut left)?
 }
 
@@ -35,11 +35,11 @@ priv fn tag_of(doc: yaml.Doc, id: yaml.NodeId) -> str { if doc.tag(id) is .Some(
 
 /// The value without regard to its own mark.
 priv fn grow_bare(doc: yaml.Doc, id: yaml.NodeId, name: str, depth: u64, mut left: u64) -> Tree fails { Trouble } {
-    if left == 0 || depth > DEEPEST { fail trouble("$name has too many values, or an alias that contains itself") }
+    if left == 0 || depth > DEEPEST { fail problem("bad_file", "$name has too many values, or an alias that contains itself") }
     left -= 1
     match doc.kind(id) {
         .Alias => {
-            let .Some(there) = doc.resolve(id) else { fail trouble("$name has an alias that leads nowhere") }
+            let .Some(there) = doc.resolve(id) else { fail problem("bad_file", "$name has an alias that leads nowhere") }
             grow(doc, there, name, depth + 1, mut left)?
         }
         .Seq => {
@@ -57,7 +57,7 @@ priv fn grow_bare(doc: yaml.Doc, id: yaml.NodeId, name: str, depth: u64, mut lef
             let at = doc.first_child(id)
             while at is .Some(k) {
                 let .Some(v) = doc.next_child(id, k) else { break }
-                let .Word(key) = grow(doc, k, name, depth + 1, mut left)? else { fail trouble("$name has a key that is not a word") }
+                let .Word(key) = grow(doc, k, name, depth + 1, mut left)? else { fail problem("bad_file", "$name has a key that is not a word") }
                 // Compose marks what one file takes back from another so. `merge` goes by the key.
                 let tag = tag_of(doc, v)
                 if tag == "!reset" { own.push(("!reset $key", .Nothing)); at = doc.next_child(id, v); continue }
@@ -78,10 +78,10 @@ priv fn merge_from(value: Tree, name: str, mut taken: Vec<(str, Tree)>) fails { 
     match value {
         .Map(all) => for (k, v) in all { if !taken.any({ o => o.0 == k }) { taken.push((k.clone(), v.clone())) } },
         .List(all) => for one in all {
-            if !(one is .Map(_)) { fail trouble("$name: << takes a map, or a list of maps") }
+            if !(one is .Map(_)) { fail problem("bad_file", "$name: << takes a map, or a list of maps") }
             merge_from(one, name, mut taken)?
         },
-        _ => fail trouble("$name: << takes a map, or a list of maps"),
+        _ => fail problem("bad_file", "$name: << takes a map, or a list of maps"),
     }
 }
 
@@ -90,7 +90,7 @@ priv fn merge_from(value: Tree, name: str, mut taken: Vec<(str, Tree)>) fails { 
 priv const MOST_IN_ONE: u64 = 1 << 20
 pub const MOST_IN_ALL: u64 = 1 << 24
 
-pub fn check_size(size: u64, most: u64) fails { Trouble } { if size > most { fail trouble("with its variables filled in, this is longer than ${most >> 20} MB") } }
+pub fn check_size(size: u64, most: u64) fails { Trouble } { if size > most { fail problem("bad_file", "with its variables filled in, this is longer than ${most >> 20} MB") } }
 
 priv fn size_of(t: Tree) -> u64 {
     let n: u64 = 0
@@ -131,7 +131,7 @@ priv fn in_name(c: u8, first: bool) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A
 pub fn fill_text(text: str, vars: Map<str, str>) -> str fails { Trouble } { let missing: Vec<str> = []; expand_at(text, vars, 0, mut missing)? }
 
 priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<str>) -> str fails { Trouble } {
-    if depth > 16 { fail trouble("\"$text\" has too many variables inside each other") }
+    if depth > 16 { fail problem("bad_file", "\"$text\" has too many variables inside each other") }
     let b = std.bytes.of_str(text)
     let out = ""
     let i: u64 = 0
@@ -148,7 +148,7 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<s
         let start = i
         while i < b.len() && in_name(b[i], i == start) { i += 1 }
         let name = text[start..i].clone()
-        if name == "" { fail trouble("\"$text\" has a $$ that starts no variable; write $$$$ for the sign itself") }
+        if name == "" { fail problem("bad_file", "\"$text\" has a $$ that starts no variable; write $$$$ for the sign itself") }
         let value = vars.lookup(name)
         if !braced { if value is .None && !missing.contains(name) { missing.push(name.clone()) }; out.push(value ?? ""); continue }
         // Up to the brace that closes this one.
@@ -159,7 +159,7 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<s
             if b[i] == '}' { open -= 1; if open == 0 { break } }
             i += 1
         }
-        if open != 0 { fail trouble("\"$text\" has a $${ without its }") }
+        if open != 0 { fail problem("bad_file", "\"$text\" has a $${ without its }") }
         let more = text[rest..i].clone()
         i += 1
         if more == "" { if value is .None && !missing.contains(name) { missing.push(name.clone()) }; out.push(value ?? ""); continue }
@@ -168,8 +168,8 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<s
         let there = if value is .Some(v) { !strict || v != "" } else { false }
         if op.starts_with("-") { out.push(if there { value ?? "" } else { expand_at(op[1..].clone(), vars, depth + 1, mut missing)? }) }
         else if op.starts_with("+") { out.push(if there { expand_at(op[1..].clone(), vars, depth + 1, mut missing)? } else { "" }) }
-        else if op.starts_with("?") { if !there { fail trouble("the variable $name is missing${if op.len() > 1 { ": ${op[1..]}" } else { "" }}") }; out.push(value ?? "") }
-        else { fail trouble("\"$text\" has a variable that cannot be read") }
+        else if op.starts_with("?") { if !there { fail problem("bad_file", "the variable $name is missing${if op.len() > 1 { ": ${op[1..]}" } else { "" }}") }; out.push(value ?? "") }
+        else { fail problem("bad_file", "\"$text\" has a variable that cannot be read") }
     }
     if text.contains("$$") { check_size(out.len(), MOST_IN_ONE)? }
     out
@@ -214,7 +214,7 @@ pub fn shell_words(text: str) -> Vec<str> fails { Trouble } {
         }
         word.push_bytes([c])
     }
-    if quote != 0 { fail trouble("the command \"$text\" has a quote without its end") }
+    if quote != 0 { fail problem("bad_file", "the command \"$text\" has a quote without its end") }
     if begun || word.len() > 0 { words.push(word.to_str() ?? "") }
     words
 }
@@ -223,7 +223,7 @@ pub fn shell_words(text: str) -> Vec<str> fails { Trouble } {
 pub fn yaml_of(text: str) -> str fails { Trouble } {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     out.push_str("---")
-    try { write_yaml(std.json.Cursor.new(std.bytes.of_str(text)), 0, false, mut out)? } catch { e => fail trouble("write YAML: $e") }
+    try { write_yaml(std.json.Cursor.new(std.bytes.of_str(text)), 0, false, mut out)? } catch { e => fail problem("bad_file", "write YAML: $e") }
     out.push_str("\n")
     out.to_str() ?? ""
 }

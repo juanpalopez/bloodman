@@ -33,7 +33,9 @@ pub const SKILL: str = """
 
     - Start with `-d` and a `--name`, and use `exec` for each command. Without `-d`, `run` stays until the program ends.
     - Leave out `-t`. Give `-i` only when you send input.
-    - `bloodman ps -a --json`, `images --json`, `sandbox log --json` and `inspect NAME` print JSON.
+    - Put `--json` before the command for answers as JSON: `bloodman --json ps -a`, `bloodman --json stop work`.
+    - When a command fails, read `now:` and `next:` below the message. With `--json`, the last line of the error output has the kind of failure in `error`, what was found in `state`, and commands that help in `next`.
+    - `bloodman guide` explains the rest, for this version: `bloodman guide list` has the topics, and `bloodman guide commands run` prints one part of a page. Look there before you guess an option.
     - `run` and `exec` end with the program's own exit code. 125 means that the container could not be made, 126 that the program can't be run, 127 that it is not there.
     - Limit the time of a command in a sandbox from outside: `timeout 120 bloodman exec work ...` ends it inside too.
     - Options are as Docker's. `bloodman --help` lists all there are. `compose` runs Compose files, and `events --since 10m --until now --json` tells what happened. There is no `cp`; to move a file, use `exec -i NAME sh -c 'cat > FILE' < FILE`.

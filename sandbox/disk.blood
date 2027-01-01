@@ -24,7 +24,7 @@ pub fn find_kernel(asked: str) -> Kernel needs { System } fails { Trouble } {
             let place = "/lib/modules/${versions[versions.len() - 1 - i]}"
             if (std.sys.Fs.exists("$place/vmlinuz") ?? false) && (std.sys.Fs.exists("$place/modules.dep") ?? false) { return Kernel { file: "$place/vmlinuz", modules: place } }
         }
-        fail trouble("no kernel for sandboxes in /boot; install one, such as the package linux-image-virtual, or give --kernel FILE")
+        fail problem("program_missing", "no kernel for sandboxes in /boot; install one, such as the package linux-image-virtual, or give --kernel FILE")
     }
     let file = roots[roots.len() - 1].clone()
     if !(std.sys.Fs.exists(file) ?? false) { fail trouble("there is no kernel at $file") }

@@ -146,7 +146,7 @@ priv fn Registry.get(r: Registry, path: str, accept: str, into: str) -> str need
 
 priv fn fetch(argv: Vec<str>) -> str needs { System } fails { Trouble } {
     let t = run_tool(argv)?
-    if t.code != 0 { fail trouble("download: ${t.err}") }
+    if t.code != 0 { fail problem("registry_failed", "download: ${t.err}") }
     std.text.from_utf8_lossy(t.out.view_of())
 }
 
@@ -182,7 +182,7 @@ pub fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
     for line in (std.sys.Fs.read_text("${r.box}/headers") ?? "").split("\n") { if line.lower().starts_with("www-authenticate:") { header = line.clone() } }
     let login = if r.openly { "" } else { saved_login(r.data, r.name) }
     if header.lower().contains("basic ") {
-        if login == "" { fail trouble("${r.name.full}: the registry wants a login; give it one with bloodman login ${r.name.full.split("/")[0]}") }
+        if login == "" { fail problem("login_needed", "${r.name.full}: the registry wants a login; give it one with bloodman login ${r.name.full.split("/")[0]}") }
         private_file("${r.box}/token", "Authorization: Basic $login\n")?
         return
     }
@@ -213,8 +213,8 @@ priv fn Registry.manifest(r: Registry, reference: str) -> Vec<u8> needs { System
         r.log_in()?
         code = r.get("manifests/$reference", KINDS, file)?
     }
-    if code == "401" || code == "403" || code == "404" { fail trouble("${r.name.full}: there is no such image, or it needs a login; see bloodman login") }
-    if code != "200" { fail trouble("${r.name.full}: the registry answered with status $code") }
+    if code == "401" || code == "403" || code == "404" { fail problem("image_not_found", "${r.name.full}: there is no such image, or it needs a login; see bloodman login", ["bloodman login ${r.name.full.split("/")[0]}"]) }
+    if code != "200" { fail problem("registry_failed", "${r.name.full}: the registry answered with status $code") }
     let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { kind, .. } => fail trouble("read $file: $kind") }
     if is_digest(reference) && digest_of(bytes) != reference { fail trouble("${r.name.full}: the registry sent something else than $reference") }
     bytes
@@ -240,7 +240,7 @@ pub fn Registry.blob(r: Registry, d: Descriptor, into: str) needs { System } fai
         r.log_in()?
         code = r.get("blobs/${d.digest}", "*/*", into)?
     }
-    if code != "200" { fail trouble("${r.name.full}: the registry answered with status $code for ${d.digest}") }
+    if code != "200" { fail problem("registry_failed", "${r.name.full}: the registry answered with status $code for ${d.digest}") }
     if digest_of_file(into)? != d.digest { fail trouble("${r.name.full}: ${d.digest} arrived damaged") }
 }
 
@@ -269,7 +269,7 @@ pub fn pull(data: str, name: ImageName, arch: str = "", openly: bool = false, ke
     if chosen {
         let fit = manifest_for(m, got)
         if fit is .None && arch == "" { for other in other_kinds() { if fit is .None && can_run(other) { fit = manifest_for(m, other); got = other.clone() } } }
-        let .Some(found) = fit else { fail trouble("${name.full}: there is no image for linux/${if arch == "" { ours } else { arch.clone() }}") }
+        let .Some(found) = fit else { fail problem("wrong_platform", "${name.full}: there is no image for linux/${if arch == "" { ours } else { arch.clone() }}") }
         if !is_digest(found) { fail trouble("${name.full}: the image names a part by the digest \"$found\", which Bloodman does not know") }
         m = from_json<Manifest>(r.manifest(found)?, "the manifest of ${name.full}")?
     }
@@ -280,7 +280,7 @@ pub fn pull(data: str, name: ImageName, arch: str = "", openly: bool = false, ke
     // An image that is there for one kind only says in its config which.
     let says = (try read_platform(config.architecture)).ok() ?? config.architecture.clone()
     if !chosen && says != "" && says != got {
-        if arch != "" { fail trouble("${name.full}: there is no image for linux/$arch, only for linux/$says") }
+        if arch != "" { fail problem("wrong_platform", "${name.full}: there is no image for linux/$arch, only for linux/$says") }
         // Some say something wrong, so what cannot run is tried all the same.
         if other_kinds().contains(says) && can_run(says) { got = says } else { std.sys.Stdio.eprintln("bloodman: careful: ${name.full} says it is for linux/$says, and this machine is linux/$ours") }
     }

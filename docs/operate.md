@@ -47,6 +47,8 @@ Any other program that speaks the protocol works the same way: it starts that co
 | `sandbox_list` | List its sandboxes |
 | `sandbox_remove` | Delete one |
 
+The answers are text, and all but those of `sandbox_exec` come as `structuredContent` too. A failure has the fields `error`, `message` and `state`, with the sandboxes that there are. Its words are those of [the command line](commands.md#failures), and `sandbox_not_found`, `image_not_allowed`, `limit_reached` and `disk_full`.
+
 The sandboxes are [the same as yours](sandboxes.md), with your Git data protected. They stop when the last session that uses them ends, and keep their files for the next one. If a sandbox left Git data behind that could run commands on your machine, the next session's agent is told to warn you, and so are you by `bloodman start`, `stop` and `rm`.
 
 ## What only you can do
@@ -79,6 +81,8 @@ On Linux, `bloodman mcp` also runs [without root](security.md#without-root), and
 
 An agent that may run `bloodman` itself, for example as root in a virtual machine of its own, can do everything you can. Nothing holds it to a sandbox's limits but what you tell it. These help it to work well:
 
+- `bloodman guide` prints an overview for agents, and has this documentation as topics: `bloodman guide sandboxes`, or only a part of one with `bloodman guide commands run`. It always fits the version that is installed, and needs no network.
+- `bloodman --json COMMAND` prints answers and [failures](commands.md#failures) as JSON. A failure has a word for its kind, the state that was found and the commands that help. Without `--json`, the same stands below the message as text.
 - `bloodman skill` prints a skill file with what to use, what to leave out, and what to ask you first. For Claude Code, save it in your project:
 
   ```bash
@@ -86,6 +90,5 @@ An agent that may run `bloodman` itself, for example as root in a virtual machin
   bloodman skill > .claude/skills/bloodman/SKILL.md
   ```
 
-- `ps`, `images` and `sandbox log` [print JSON](commands.md#json) with `--json`.
 - On a Mac, `ps` and `images` start [the machine for containers](mac.md#the-machine-for-containers) first if it isn't running.
 - No command asks a question, and [exit codes](commands.md#exit-codes) tell a failure of Bloodman from one of the program.

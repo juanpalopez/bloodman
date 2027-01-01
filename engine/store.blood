@@ -90,6 +90,8 @@ pub struct Engine {
     pub group: str = "/bloodman"
     /// The network of the bridge, as a file, or nothing when it is the one of the machine.
     pub net: str = ""
+    /// How this call was asked to answer.
+    pub voice: Voice = Voice {}
 }
 
 pub fn now_text() -> str needs { System } { std.time.format_rfc3339(std.sys.Clock.wall()) }
@@ -129,7 +131,7 @@ pub fn take_name(e: Engine, c: Container) needs { System } fails { Trouble } {
         std.sys.Fs.rename("$dir.new", dir) catch { std.sys.IoError { kind, .. } => fail trouble("make $dir: $kind") }
     }
     if c.name == "" { return }
-    if named_container(e, c.name) is .Some(_) { fail trouble("there is a container ${c.name} already; remove it with bloodman rm ${c.name}") }
+    if named_container(e, c.name) is .Some(o) { fail about(e, o, "name_taken", "there is a container ${c.name} already; remove it with bloodman rm ${c.name}", []) }
     save_text("$dir/${c.name}", c.id)?
 }
 
@@ -155,7 +157,8 @@ pub fn find_container(e: Engine, word: str) -> Container needs { System } fails 
         if word != "" && c.id.starts_with(word) { close.push(c.clone()) }
     }
     if close.len() == 1 { return close[0].clone() }
-    fail trouble(if close.is_empty() { "there is no container $word" } else { "more than one container starts with $word" })
+    if close.is_empty() { fail no_container(e, word) }
+    fail problem("ambiguous_name", "more than one container starts with $word", ["bloodman ps -a"])
 }
 
 pub fn keeper_lives(c: Container) -> bool needs { System } {

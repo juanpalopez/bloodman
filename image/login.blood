@@ -36,7 +36,7 @@ pub fn saved_login(data: str, name: ImageName) -> str needs { System } {
 pub fn registry_named(word: str) -> ImageName fails { Trouble } {
     let host = word.replace("https://", "").split("/")[0].clone()
     if host == "" || host == "index.docker.io" || host == "registry-1.docker.io" { host = "docker.io" }
-    if !host.contains(".") && !host.contains(":") && host != "localhost" { fail trouble("\"$word\" is not the name of a registry, such as ghcr.io") }
+    if !host.contains(".") && !host.contains(":") && host != "localhost" { fail misuse("\"$word\" is not the name of a registry, such as ghcr.io") }
     parse_image("$host/login/check")?
 }
 
@@ -66,18 +66,18 @@ priv fn ask(question: str, hidden: bool) -> str needs { System } fails { Trouble
 pub fn login_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "password-stdin", "username", "u=username", 99) catch { Trouble { what } => {
         // Anyone on this machine could read it in the list of processes.
-        for a in args { if a == "-p" || a.starts_with("--password") { fail trouble("a password is not taken from the command line; use --password-stdin, or type it when asked") } }
+        for a in args { if a == "-p" || a.starts_with("--password") { fail misuse("a password is not taken from the command line; use --password-stdin, or type it when asked") } }
         fail trouble(what)
     } }
-    if w.rest.len() > 1 { fail trouble("login takes one registry") }
+    if w.rest.len() > 1 { fail misuse("login takes one registry") }
     let name = registry_named(if w.rest.is_empty() { "" } else { w.rest[0].clone() })?
     let host = name.full.split("/")[0].clone()
     let user = w.get("username")
     if user == "" {
-        if w.has("password-stdin") { fail trouble("--password-stdin needs --username too") }
+        if w.has("password-stdin") { fail misuse("--password-stdin needs --username too") }
         user = ask("Username for $host: ", false)?.trim().clone()
     }
-    if user == "" || user.contains(":") { fail trouble("\"$user\" is not a user name") }
+    if user == "" || user.contains(":") { fail misuse("\"$user\" is not a user name") }
     let password = if w.has("password-stdin") { read_input("-")?.trim_end().clone() } else { ask("Password or token: ", true)? }
     if password == "" { fail trouble("the password is empty") }
     let auth = std.enc.base64_str(std.bytes.of_str("$user:$password"), .Standard)

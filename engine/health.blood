@@ -129,7 +129,7 @@ priv fn check_once(e: Engine, c: Container, h: Healthcheck, patience: i64) -> bo
 pub fn check_restart(word: str) fails { Trouble } {
     let p = word.split(":")
     if p[0] == "on-failure" && p.len() == 2 { let _ = number(p[1], "restart")?; return }
-    if p.len() != 1 || !"no always unless-stopped on-failure".split(" ").contains(p[0]) { fail trouble("--restart is no, always, unless-stopped, on-failure or on-failure:N") }
+    if p.len() != 1 || !"no always unless-stopped on-failure".split(" ").contains(p[0]) { fail misuse("--restart is no, always, unless-stopped, on-failure or on-failure:N") }
 }
 
 /// Whether a container with the rule `word` starts again after ending with `code`, having done so `times` already.

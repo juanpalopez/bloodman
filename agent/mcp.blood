@@ -149,7 +149,8 @@ priv fn serve_mcp(e: Engine, l: McpLimits) needs { System } fails { Trouble } {
     }
 }
 
-priv fn reply_line(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str("$text\n")) }
+/// One message is one line, whatever is in it: a line more would be taken for another message.
+priv fn reply_line(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str("${text.replace("\n", " ").replace("\r", " ")}\n")) }
 
 pub fn rpc_error(id: str, code: i64, what: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${json_text(what)}}}" }
 
@@ -158,12 +159,23 @@ priv fn rpc_result(id: str, modern: bool, body: str) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$more$body}}"
 }
 
-priv fn tool_result(id: str, modern: bool, text: str, bad: bool) -> str { rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${json_text(text)}}],\"isError\":$bad") }
+/// What a tool answers: a text, and the same as JSON where that says more than the text does.
+priv struct ToolAnswer { text: str, data: str = "" }
+
+priv fn tool_result(id: str, modern: bool, t: ToolAnswer, bad: bool = false) -> str {
+    rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${json_text(t.text)}}],${if t.data == "" { "" } else { "\"structuredContent\":${t.data}," }}\"isError\":$bad")
+}
+
+/// A failure, with the word for its kind and the state that led to it. The sentence says what to do.
+priv fn tool_failure(id: str, modern: bool, t: Trouble) -> str {
+    let data = "{\"ok\":false,\"error\":${json_text(kind_of(t))},\"message\":${json_text(t.what)}${if t.state == "" { "" } else { ",\"state\":${t.state}" }}}"
+    tool_result(id, modern, ToolAnswer { text: t.what.clone(), data }, true)
+}
 
 priv fn server_info() -> str { "{\"name\":\"bloodman\",\"title\":\"Bloodman sandboxes\",\"version\":\"$VERSION\"}" }
 
 /// The text at `path` in `v`, one key after the other.
-priv fn text_at(v: std.json.Value, path: Vec<str>) -> Option<str> {
+pub fn text_at(v: std.json.Value, path: Vec<str>) -> Option<str> {
     let here = v.clone()
     for k in path { if here.get_view(k) is .Some(next) { here = next.to_owned() } else { return .None } }
     here.as_str()
@@ -220,7 +232,7 @@ priv fn hear_line(e: Engine, l: McpLimits, line: str, mut session: Session, mut 
 priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.Value, mut session: Session, mut calls: Vec<Call>) needs { System } fails { Trouble } {
     let name = text_at(v, ["params", "name"]) ?? ""
     if !"sandbox_start sandbox_exec sandbox_list sandbox_remove".split(" ").contains(name) { reply_line(rpc_error(id, -32602, "Unknown tool: $name")); return }
-    if calls.len() >= MOST_CALLS { reply_line(tool_result(id, modern, "$MOST_CALLS calls are being worked on already. Wait for one to end, and try again", true)); return }
+    if calls.len() >= MOST_CALLS { reply_line(tool_failure(id, modern, problem("busy", "$MOST_CALLS calls are being worked on already. Wait for one to end, and try again"))); return }
     let given = (try (v.get("params") ?? v.clone()).get("arguments")).ok() ?? std.json.Value.from_u64(0)
     let sandbox = text_at(given, [if name == "sandbox_start" { "name" } else { "sandbox" }]) ?? ""
     if name == "sandbox_start" {
@@ -239,15 +251,18 @@ priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.V
         close_fd(session.keeper)
         close_fd(session.file)
         close_fd(ours)
-        let (text, bad) = match try {
+        let done = match try {
             match name {
                 "sandbox_start" => start_for_agent(e, l, sandbox, text_at(given, ["image"]) ?? "")?,
                 "sandbox_exec" => exec_for_agent(e, l, sandbox, given)?,
                 "sandbox_list" => list_for_agent(e, l),
                 _ => remove_for_agent(e, l, sandbox)?,
             }
-        } { .Ok(t) => (t, false), .Err(t) => (t.what.clone(), true) }
-        let _ = write_fd(theirs, std.bytes.of_str(tool_result(id, modern, text, bad)))
+        } {
+            .Ok(t) => tool_result(id, modern, t),
+            .Err(t) => tool_failure(id, modern, t),
+        }
+        let _ = write_fd(theirs, std.bytes.of_str(done))
         exit_now(0)
     }
     close_fd(theirs)
@@ -335,7 +350,27 @@ priv fn own_sandboxes(e: Engine, l: McpLimits) -> Vec<Container> needs { System 
 priv fn own_sandbox(e: Engine, l: McpLimits, name: str) -> Container needs { System } fails { Trouble } {
     let all = own_sandboxes(e, l)
     for c in all { if name != "" && (c.name == name || c.id == name) { return c.clone() } }
-    fail trouble("there is no sandbox \"$name\". ${if all.is_empty() { "Make one with sandbox_start" } else { "There are: ${std.text.join([c.name.clone() for c in all], ", ")}" }}")
+    fail failed_with(e, l, "sandbox_not_found", "there is no sandbox \"$name\". ${if all.is_empty() { "Make one with sandbox_start" } else { "There are: ${std.text.join([c.name.clone() for c in all], ", ")}" }}")
+}
+
+/// A sandbox as the agent sees it in JSON.
+priv fn sandbox_json(e: Engine, c: Container) -> str needs { System } {
+    let s = c.wishes.sandbox.clone() ?? SandboxWishes {}
+    "{\"name\":${json_text(c.name)},\"status\":\"${if runs_now(e, c) { "running" } else { "stopped" }}\",\"image\":${json_text(c.image)},\"created\":\"${c.created}\",\"workspace\":${if s.workspace == "" { "null" } else { json_text(s.workspace) }},\"read_only\":${s.read_only},\"hosts\":${quoted_list(s.allow)}}"
+}
+
+priv fn sandboxes_json(e: Engine, l: McpLimits) -> str needs { System } {
+    "{\"sandboxes\":[${std.text.join([sandbox_json(e, c) for c in own_sandboxes(e, l)], ",")}],\"most\":${l.most}}"
+}
+
+/// A failure together with the sandboxes that there are.
+priv fn failed_with(e: Engine, l: McpLimits, kind: str, what: str) -> Trouble needs { System } { Trouble { what: what.clone(), kind: kind.clone(), state: sandboxes_json(e, l) } }
+
+/// Why a run of this program failed.
+priv fn why_failed(t: Ran) -> Trouble {
+    let .Some(f) = told_trouble(t.told) else { return trouble(t.err.text()) }
+    // The warnings are told only once, so they must not get lost here.
+    f.saying("${f.what}${careful_lines(t.err.text())}")
 }
 
 /// The start of an image's name written out, so that `node*` can't stand for a registry called node.example.
@@ -391,27 +426,27 @@ priv fn disk_free(dir: str) -> u64 needs { System } fails { Trouble } {
     number(words[3], "size")? * 1024
 }
 
-priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str needs { System } fails { Trouble } {
-    if name_trouble(name) != "" { fail trouble(name_trouble(name)) }
+priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> ToolAnswer needs { System } fails { Trouble } {
+    if name_trouble(name) != "" { fail misuse(name_trouble(name)) }
     let _ = lock_starts(e, l)?
     let mine = own_sandboxes(e, l)
     let known: Option<Container> = .None
     for c in mine { if c.name == name { known = .Some(c.clone()) } }
     if known is .Some(c) {
-        if image != "" && parse_image(image)?.full != c.image { fail trouble("the sandbox $name is made from ${c.image}. Choose another name, or remove it first") }
-        if runs_now(e, c) { return "$name is running already.\n${rules_of(c)}" }
+        if image != "" && parse_image(image)?.full != c.image { fail failed_with(e, l, "name_taken", "the sandbox $name is made from ${c.image}. Choose another name, or remove it first") }
+        if runs_now(e, c) { return ToolAnswer { text: "$name is running already.\n${rules_of(c)}", data: started(e, c, "") } }
         let t = run_own(e, ["start", c.id.clone()], "", 300)?
-        if t.code != 0 { fail trouble(t.err.text()) }
-        return "$name runs again, with its files as they were.\n${rules_of(c)}${careful_lines(t.err.text())}"
+        if t.code != 0 { fail why_failed(t) }
+        return ToolAnswer { text: "$name runs again, with its files as they were.\n${rules_of(c)}${careful_lines(t.err.text())}", data: started(e, c, t.err.text()) }
     }
-    if image == "" { fail trouble("say which image the sandbox is made from, such as debian:stable or node:22") }
-    if !image_allowed(l.images, image)? { fail trouble("the image $image is not allowed here. ${if l.images.is_empty() { "Use one of Docker Hub" } else { "Allowed: ${std.text.join(l.images, ", ")}" }}, or ask the person to start bloodman mcp with --image") }
+    if image == "" { fail misuse("say which image the sandbox is made from, such as debian:stable or node:22") }
+    if !image_allowed(l.images, image)? { fail problem("image_not_allowed", "the image $image is not allowed here. ${if l.images.is_empty() { "Use one of Docker Hub" } else { "Allowed: ${std.text.join(l.images, ", ")}" }}, or ask the person to start bloodman mcp with --image") }
     let free = disk_free(e.data)?
-    if free < LEAST_FREE { fail trouble("only ${free >> 20} MB are free on the disk of Bloodman, and ${LEAST_FREE >> 20} have to stay. Remove a sandbox that is not needed, or ask the person to delete images with bloodman rmi") }
+    if free < LEAST_FREE { fail problem("disk_full", "only ${free >> 20} MB are free on the disk of Bloodman, and ${LEAST_FREE >> 20} have to stay. Remove a sandbox that is not needed, or ask the person to delete images with bloodman rmi") }
     // A Mac's containers are in its Linux machine, and not among these.
-    if std.os.target() is .MacOs { if container_named(e, name) { fail trouble("the name $name is taken; choose another") } }
-    for c in all_containers(e) { if c.name == name { fail trouble("the name $name is taken; choose another") } }
-    if mine.len() >= l.most { fail trouble("there are ${mine.len()} sandboxes, and ${l.most} are allowed: ${std.text.join([c.name.clone() for c in mine], ", ")}. Use one of them, or remove one that is not needed") }
+    if std.os.target() is .MacOs { if container_named(e, name) { fail problem("name_taken", "the name $name is taken; choose another") } }
+    for c in all_containers(e) { if c.name == name { fail problem("name_taken", "the name $name is taken; choose another") } }
+    if mine.len() >= l.most { fail failed_with(e, l, "limit_reached", "there are ${mine.len()} sandboxes, and ${l.most} are allowed: ${std.text.join([c.name.clone() for c in mine], ", ")}. Use one of them, or remove one that is not needed") }
     let args: Vec<str> = ["sandbox", "run", "-d", "--name=$name", "--label=${l.label}", "--workspace=${l.workspace}"]
     for a in l.allow { args.push("--allow=$a") }
     for k in l.keys { args.push("--key=$k") }
@@ -423,14 +458,19 @@ priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str n
     if t.code != 0 {
         // Or it would count as one of those that are allowed.
         if (try own_sandbox(e, l, name)).ok() is .Some(c) { let _ = try run_own(e, ["rm", "-f", c.id.clone()], "", 60) }
-        fail trouble(if t.late { "the sandbox was not ready after 15 minutes" } else { t.err.text() })
+        fail if t.late { problem("sandbox_failed", "the sandbox was not ready after 15 minutes") } else { why_failed(t) }
     }
-    "$name is ready.\n${rules_of(own_sandbox(e, l, name)?)}${careful_lines(t.err.text())}"
+    let c = own_sandbox(e, l, name)?
+    ToolAnswer { text: "$name is ready.\n${rules_of(c)}${careful_lines(t.err.text())}", data: started(e, c, t.err.text()) }
 }
+
+priv fn started(e: Engine, c: Container, said: str) -> str needs { System } { "{\"ok\":true,\"sandbox\":${sandbox_json(e, c)},\"warnings\":${quoted_list(careful_list(said))}}" }
+
+priv fn careful_list(text: str) -> Vec<str> { [l.clone() for l in text.split("\n") if l.contains("bloodman: careful: ")] }
 
 /// The warnings among what a command printed, for the agent to pass on.
 pub fn careful_lines(text: str) -> str {
-    let all = [l.clone() for l in text.split("\n") if l.contains("bloodman: careful: ")]
+    let all = careful_list(text)
     if all.is_empty() { "" } else { "\nTell the person:\n${std.text.join(all, "\n")}" }
 }
 
@@ -441,17 +481,17 @@ priv fn rules_of(c: Container) -> str {
     "$files\n${if s.allow.is_empty() { "It reaches no hosts." } else { "It reaches only: ${std.text.join(s.allow, " ")}" }}"
 }
 
-priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value) -> str needs { System } fails { Trouble } {
+priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value) -> ToolAnswer needs { System } fails { Trouble } {
     let command = text_at(given, ["command"]) ?? ""
-    if command.trim() == "" { fail trouble("say which command to run, as a line for sh") }
+    if command.trim() == "" { fail misuse("say which command to run, as a line for sh") }
     let seconds: u64 = 120
     if given.get_view("timeout_seconds") is .Some(t) { seconds = t.as_u64() ?? 0 }
-    if seconds == 0 || seconds > 3600 { fail trouble("timeout_seconds is a whole number from 1 to 3600") }
+    if seconds == 0 || seconds > 3600 { fail misuse("timeout_seconds is a whole number from 1 to 3600") }
     let c = own_sandbox(e, l, name)?
-    if !runs_now(e, c) { fail trouble("the sandbox ${c.name} is stopped. Call sandbox_start with its name to go on with it") }
+    if !runs_now(e, c) { fail failed_with(e, l, "not_running", "the sandbox ${c.name} is stopped. Call sandbox_start with its name to go on with it") }
     let args: Vec<str> = ["exec", "-i"]
     if text_at(given, ["workdir"]) is .Some(dir) && dir != "" {
-        if !dir.starts_with("/") { fail trouble("workdir is a path that starts with /") }
+        if !dir.starts_with("/") { fail misuse("workdir is a path that starts with /") }
         args.push("--workdir=$dir")
     }
     for a in [c.id.clone(), "sh", "-c", command.clone()] { args.push(a.clone()) }
@@ -460,7 +500,8 @@ priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value
     let clock = std.time.Timer.start()
     let t = run_own(e, args, text_at(given, ["input"]) ?? "", seconds)?
     let took = clock.elapsed_ms()
-    if !t.late && t.code == 1 && t.err.text().starts_with("bloodman: ") { fail trouble(t.err.text()) }
+    // Not from what was printed, which a program in the sandbox can make look like anything.
+    if !t.late && t.code != 0 && told_trouble(t.told) is .Some(f) { fail f }
     let refused: Vec<str> = []
     let rows = reach_rows(std.sys.Fs.read_text(log) ?? "")
     if rows.len() > before { for r in rows.slice(before, rows.len()) { if r.verdict == "deny" && !refused.contains(r.target) { refused.push(r.target.clone()) } } }
@@ -469,24 +510,27 @@ priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value
     if !refused.is_empty() {
         all.push("\n--- refused hosts\n${std.text.join(refused, " ")}\nOnly the person can open a host: ${if on_mac() || in_user_ns() { "" } else { "sudo " }}bloodman sandbox allow ${c.name} HOST")
     }
-    all
+    // Only as text: output is easier to read so than within JSON, and twice would be too much.
+    ToolAnswer { text: all }
 }
 
-priv fn list_for_agent(e: Engine, l: McpLimits) -> str needs { System } {
+priv fn list_for_agent(e: Engine, l: McpLimits) -> ToolAnswer needs { System } {
     let all = own_sandboxes(e, l)
-    if all.is_empty() { return "There are no sandboxes. Up to ${l.most} are allowed." }
+    if all.is_empty() { return ToolAnswer { text: "There are no sandboxes. Up to ${l.most} are allowed.", data: sandboxes_json(e, l) } }
     let lines = ["${c.name}: ${if runs_now(e, c) { "running" } else { "stopped" }}, from ${c.image}, made ${c.created}" for c in all]
     let careful = std.text.join([kept_warnings(e, c) for c in all], "\n")
-    "${std.text.join(lines, "\n")}\n${all.len()} of ${l.most} allowed${careful_lines(careful)}"
+    let data = sandboxes_json(e, l)
+    ToolAnswer { text: "${std.text.join(lines, "\n")}\n${all.len()} of ${l.most} allowed${careful_lines(careful)}", data: "${data[..data.len() - 1]},\"warnings\":${quoted_list(careful_list(careful))}}" }
 }
 
-priv fn remove_for_agent(e: Engine, l: McpLimits, name: str) -> str needs { System } fails { Trouble } {
+priv fn remove_for_agent(e: Engine, l: McpLimits, name: str) -> ToolAnswer needs { System } fails { Trouble } {
     let c = own_sandbox(e, l, name)?
     // Stopped first and not forced, so that what it wrote to the shared directory is complete.
     let s = run_own(e, ["stop", c.id.clone()], "", 60)?
     let t = run_own(e, ["rm", "-f", c.id.clone()], "", 60)?
-    if t.code != 0 { fail trouble(t.err.text()) }
-    "${c.name} is removed.${careful_lines("${s.err.text()}\n${t.err.text()}")}"
+    if t.code != 0 { fail why_failed(t) }
+    let said = "${s.err.text()}\n${t.err.text()}"
+    ToolAnswer { text: "${c.name} is removed.${careful_lines(said)}", data: "{\"ok\":true,\"removed\":${json_text(c.name)},\"warnings\":${quoted_list(careful_list(said))}}" }
 }
 
 /// The start and the end of what may be a long text.
@@ -535,13 +579,35 @@ pub fn Ends.text(s: Ends) -> str {
     "$first\n[... ${s.dropped + s.first.len() - end + begin} bytes left out; write long output to a file and read parts of it ...]\n$last"
 }
 
-priv struct Ran { code: i32, late: bool, out: Ends, err: Ends }
+/// How a run of this program ended, what was printed, and what it told of its own failure.
+priv struct Ran { code: i32, late: bool, out: Ends, err: Ends, told: str }
+
+/// Makes the file in which a run of this program tells its failure. The lock says that someone reads it.
+priv fn told_file(e: Engine) -> (str, i32) needs { System } fails { Trouble } {
+    let dir = "${e.data}/told"
+    make_dirs(dir)?
+    // What is left of calls that were ended.
+    for f in std.sys.Fs.list(dir) ?? [] {
+        let fd = (try open_fd("$dir/${f.name}", O_RDWR)).ok() ?? -1
+        if fd >= 0 && try_lock_fd(fd) { std.sys.Fs.remove("$dir/${f.name}") ?? () }
+        close_fd(fd)
+    }
+    loop {
+        let name = new_id()?
+        let fd = open_fd("$dir/$name", O_RDWR | O_CREAT | O_EXCL)?
+        // Before the lock is there, another call can take the file for one that was left.
+        if try_lock_fd(fd) && (std.sys.Fs.exists("$dir/$name") ?? false) { return (name, fd) }
+        close_fd(fd)
+    }
+}
 
 /// Runs this same program with `args`, for at most `seconds`, and keeps the ends of what it prints.
 priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran needs { System } fails { Trouble } {
     let argv: Vec<str> = ["bloodman", "--data", e.data.clone()]
     for a in args { argv.push(a.clone()) }
     let own = own_program()?
+    let (told, told_fd) = told_file(e)?
+    defer { std.sys.Fs.remove("${e.data}/told/$told") ?? (); close_fd(told_fd) }
     let (in_read, in_write) = pipe_pair()?
     let (out_read, out_write) = pipe_pair()?
     let (err_read, err_write) = pipe_pair()?
@@ -552,7 +618,8 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
             move_fd(in_read, 0)?
             move_fd(out_write, 1)?
             move_fd(err_write, 2)?
-            let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
+            let env = [w.to_str() ?? "" for w in std.os.environ_bytes() if !(w.to_str() ?? "").starts_with("BLOODMAN_JSON=") && !(w.to_str() ?? "").starts_with("$TELL=")]
+            env.push("$TELL=$told")
             // On a Mac these are the person's own settings for the person's own rights.
             if !(std.os.target() is .MacOs) { env.push("$PLAIN_CURL=1") }
             exec_now(own, argv, env)?
@@ -568,7 +635,7 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
         exit_now(0)
     }
     close_fd(in_write)
-    let r = Ran { code: 0, late: false, out: Ends {}, err: Ends {} }
+    let r = Ran { code: 0, late: false, out: Ends {}, err: Ends {}, told: "" }
     let part = [0u8; 65536]
     let clock = std.time.Timer.start()
     while out_read >= 0 || err_read >= 0 {
@@ -591,6 +658,7 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
     r.code = wait_for(pid)?
     r.out.cut(SHOWN)
     r.err.cut(SHOWN)
+    r.told = std.sys.Fs.read_text("${e.data}/told/$told") ?? ""
     r
 }
 
