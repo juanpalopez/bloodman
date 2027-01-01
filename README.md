@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-banner-dark.svg">
+  <img src="docs/brand/readme-banner-light.svg" alt="bloodman: containers and agent sandboxes, written in Blood" width="100%">
+</picture>
+
 # Bloodman
 
 A container runtime written in [Blood](https://blood-lang.org), that also runs sandboxes for AI agents. It is one program, with no daemon and no C code of its own, in three layers:
