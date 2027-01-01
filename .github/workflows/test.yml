@@ -1,0 +1,107 @@
+name: Test
+
+# Builds Bloodman and runs its tests on every pull request and on main. Changes to the documentation alone
+# are left to the Docs workflow. e2e/mac.sh is not here: GitHub's Macs can't run virtual machines.
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'assets/**', 'blud.toml', 'LICENSE']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'assets/**', 'blud.toml', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run of the one before.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - run: blood test
+      - run: blood build -o out/bloodman --target x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bloodman
+          path: out/bloodman
+          if-no-files-found: error
+          retention-days: 3
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - run: blood test
+      - run: blood build -o out/bloodman --target aarch64-unknown-linux-musl
+      - run: sudo bash e2e/engine.sh out/bloodman
+
+  # A minute on a Mac costs ten of the minutes that a private repository has, so there it waits for main.
+  mac:
+    if: github.event_name != 'pull_request' || !github.event.repository.private
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - run: blood test
+      - run: blood build -o out/bloodman --target aarch64-apple-macosx
+      - run: out/bloodman --version
+
+  e2e:
+    name: ${{ matrix.test }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [engine, docker, systemd, podman, containerd, sandbox]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bloodman
+          path: out
+      - run: chmod +x out/bloodman
+      - name: Get the network plugins and crictl, to test as Kubernetes does
+        if: matrix.test == 'containerd'
+        env:
+          VERSION: 1.35.0
+          SHA256: 2e141e5b22cb189c40365a11807d69b76b9b3caced89fac2f4ec879408ce2177
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq containernetworking-plugins
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crictl.tar.gz" \
+            "https://github.com/kubernetes-sigs/cri-tools/releases/download/v$VERSION/crictl-v$VERSION-linux-amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/crictl.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/crictl.tar.gz" -C /usr/local/bin crictl
+      # The machine's own kernel is made for Azure and lacks the file system that sandboxes share files with.
+      - name: Get QEMU and a kernel for sandboxes
+        if: matrix.test == 'sandbox'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs linux-image-virtual
+          ls -l /dev/kvm
+          echo "KERNEL=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - name: Test
+        timeout-minutes: 5
+        env:
+          TEST: ${{ matrix.test }}
+        run: sudo --preserve-env=KERNEL bash "e2e/$TEST.sh" out/bloodman
