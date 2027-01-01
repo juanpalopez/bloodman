@@ -156,7 +156,7 @@ priv fn start_holder(data: str) -> i32 needs { System } fails { Trouble } {
     let _ = wait_for(helper)?
     if !last.starts_with("pid ") {
         if (std.sys.Fs.read_text("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") ?? "").trim() == "1" {
-            fail trouble("${last.replace("error ", "")}. AppArmor lets only programs with a profile make user namespaces on this machine; the page on running without root has a profile for bloodman")
+            fail trouble("${last.replace("error ", "")}. AppArmor lets only programs with a profile make user namespaces on this machine; docs/install.md#without-root has a profile for bloodman")
         }
         fail trouble(if last == "" { "the process that keeps the namespaces ended without a word" } else { last.replace("error ", "") })
     }

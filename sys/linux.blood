@@ -323,17 +323,16 @@ priv fn open_flags(flags: i32) -> i32 {
     out
 }
 
-/// The file of this program, with links followed.
+/// What to start to run this same program again. On Linux it has no other name that is sure: the file
+/// may have been replaced, or this is a sealed copy in memory.
 pub fn own_program() -> str needs { System } fails { Trouble } {
-    let path = "/proc/self/exe"
-    if std.os.target() is .MacOs {
-        let buf = [0u8; 4096]
-        let size: u32 = 4096
-        if Linux.c_own_path(mut buf, mut size) != 0 { fail trouble("find the file of this program") }
-        let end: u64 = 0
-        while end < 4096 && buf[end] != 0 { end += 1 }
-        path = std.bytes.to_str(buf[..end]) ?? ""
-    }
+    if !(std.os.target() is .MacOs) { return "/proc/self/exe" }
+    let buf = [0u8; 4096]
+    let size: u32 = 4096
+    if Linux.c_own_path(mut buf, mut size) != 0 { fail trouble("find the file of this program") }
+    let end: u64 = 0
+    while end < 4096 && buf[end] != 0 { end += 1 }
+    let path = std.bytes.to_str(buf[..end]) ?? ""
     std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, .. } => fail trouble("find the file of this program: $kind") }
 }
 

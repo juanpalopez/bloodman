@@ -26,7 +26,8 @@ same "limits outlive another unit with more controllers" 'start; systemd-run -q 
 same "changed limits, and a reload" 'start; d update -m 80m --memory-swap 100m --pids-limit 60 --cpus 1 $N >/dev/null; systemctl daemon-reload; files $N; known $N; end'
 same "no limits" 'LIMITS=; start; files $N; known $N; end'
 same "restarted, the same name is used again" 'start; for i in 1 2 3; do d restart -t 0 $N >/dev/null; done; files $N; end'
-same "killed for memory, started again" 'd run --name $N --runtime $R -m 16m --memory-swap 16m alpine tail /dev/zero; echo $?; d inspect -f "{{.State.OOMKilled}}" $N; d start $N >/dev/null; d wait $N; end'
+# When the container ends before Docker has read the kernel's count, Docker says false, with runc too. That was 4 in 10 with runc and 3 in 10 with Bloodman, of 760 each on GitHub's machines. So it gets 12 tries to say true.
+same "killed for memory, started again" 'for i in $(seq 12); do d rm -f $N >/dev/null 2>&1; d run --name $N --runtime $R -m 16m --memory-swap 16m alpine tail /dev/zero; code=$?; oom=$(d inspect -f "{{.State.OOMKilled}}" $N); [ "$oom" = true ] && break; done; echo $code $oom; d start $N >/dev/null; d wait $N; end'
 same "pause and resume" 'start; d pause $N >/dev/null; d inspect -f "{{.State.Status}}" $N; d unpause $N >/dev/null; d exec $N echo on; end'
 same "the cgroup seen inside" 'd run --rm --runtime $R alpine cat /proc/self/cgroup; d run --rm --runtime $R alpine grep cgroup /proc/mounts'
 same "the host's cgroups on request" 'd run --rm --cgroupns host --runtime $R alpine cat /proc/self/cgroup'

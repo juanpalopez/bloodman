@@ -29,13 +29,13 @@ An own kernel, a closed network and hidden keys are not unique to Bloodman. Thes
 
 | | Network at first | Keys outside | Runs on |
 | --- | --- | --- | --- |
-| **Bloodman** | Closed | Yes | Linux on x86-64, as root |
+| **Bloodman** | Closed | Yes | Linux on x86-64 |
 | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/security/isolation/) | You choose: [all, balanced or none](https://docs.docker.com/reference/cli/sbx/policy/init/) | Yes | macOS, Windows, Ubuntu |
 | [microsandbox](https://github.com/superradcompany/microsandbox) | Internet open, private networks closed | Yes | macOS, Windows, Linux |
 | [E2B](https://github.com/e2b-dev/infra) | Open, can be limited by host | Yes | Its cloud, or your Linux server |
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | Left to the container engine | Not part of it | Linux |
 
-Choose one of them if you need Windows, a sandbox without root on Linux, or snapshots. Bloodman has none of these, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
+Choose one of them if you need Windows or snapshots. Bloodman has neither, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
 
 We can't say how fast Bloodman's sandboxes are. They have only run on an emulated processor so far.
 

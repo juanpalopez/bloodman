@@ -13,7 +13,7 @@ Find the message you got. `bloodman logs NAME` shows what a container or a sandb
 
 ### `this command needs root; try it with sudo`
 
-Bloodman mounts file systems and makes networks, which only root may do.
+This command works on the machine itself, which only root may do. Containers and sandboxes also run [without root](security.md#without-root).
 
 ### `unknown option --...`
 
