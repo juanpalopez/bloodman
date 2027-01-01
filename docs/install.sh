@@ -37,6 +37,7 @@ on_mac() {
     die "BLOODMAN_ settings have no effect on a Mac, where Homebrew installs the latest version"
   say "Running: brew install juanpalopez/tap/bloodman"
   brew install juanpalopez/tap/bloodman </dev/null
+  say "Try it: bloodman run --rm alpine echo hello"
 }
 
 # Sets `missing` to the tools that are not there. Root's PATH has the sbin folders, yours may not.

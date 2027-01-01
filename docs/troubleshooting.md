@@ -19,6 +19,28 @@ Bloodman mounts file systems and makes networks, which only root may do.
 
 The option doesn't exist here, or it stands after the image name. Options go before the image. [Commands](commands.md) lists them all.
 
+## On a Mac
+
+### `Bloodman needs QEMU on a Mac`
+
+Install it with `brew install qemu`.
+
+### `the file bloodman-linux-arm64 is missing`
+
+The Mac program needs its Linux half beside it. Install both again, from the same version.
+
+### `containers cannot see ...`
+
+The directory is outside of what the virtual machine sees. [Your files](mac.md#your-files) shows how to share it.
+
+### A directory given with `--share` is empty or old inside
+
+It was deleted and made again while the virtual machine ran. Run `bloodman machine stop`, and the next command finds the new one.
+
+### The machine does not start
+
+`bloodman machine status` shows where its files are. The last lines of `log` in that directory say what went wrong. If the disk is damaged, `bloodman machine rm --force` makes a new one, and deletes its images, containers and volumes.
+
 ## Images
 
 ### `there is no such image, or it needs a login`
@@ -63,7 +85,7 @@ Bloodman adds its `iptables` rules when a container starts. If a firewall was re
 
 ### `sandboxes need ...; install the packages for QEMU, qemu-utils and e2fsprogs`
 
-See [what you need](install.md#what-you-need).
+See [what you need](install.md#what-you-need-on-linux).
 
 ### `no kernel for sandboxes in /boot` or `the modules of the kernel ... are not in ...`
 
@@ -84,6 +106,10 @@ The sandbox made a new Git repository in your project. Look at its `config` and 
 ### `... is a link, so the sandbox could change Git's data through it`
 
 A `.git` in your project is a symbolic link, which Bloodman can't protect. Share the directory it leads to, or accept the risk with `--share-git`.
+
+### `... is a bare Git repository`
+
+The directory you share is itself Git's data, so the sandbox could change Git's settings in it. Share a directory with a normal checkout, or give `--share-git` if you trust the program.
 
 ### `403 Forbidden`, or `... is not on this sandbox's allowlist`
 

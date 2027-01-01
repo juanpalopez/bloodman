@@ -57,6 +57,15 @@ pub fn read_saved_spec(s: Setup, id: str) -> Spec needs { System } fails { Troub
 /// `(state letter, start time)` of a process, or `.None` once it is gone.
 pub fn process_facts(pid: i32) -> Option<(str, u64)> needs { System } {
     if pid <= 0 { return .None }
+    if std.os.target() is .MacOs {
+        // Without /proc the time has no number, so its text is made into one. That has to be
+        // the same text for every caller, whatever their time zone and language.
+        let .Some(t) = (try run_tool(["/usr/bin/env", "TZ=UTC", "LC_ALL=C", "/bin/ps", "-o", "stat=,lstart=", "-p", "$pid"])).ok() else { return .None }
+        let line = std.text.from_utf8_lossy(t.out.view_of()).trim().clone()
+        let at = line.find(" ") ?? 0
+        if t.code != 0 || at == 0 { return .None }
+        return .Some((line[..1].clone(), std.bytes.load_u64_le(std.crypto.sha256(std.bytes.of_str(line[at..].trim())), 0)))
+    }
     let text = std.sys.Fs.read_text("/proc/$pid/stat") ?? ""
     // The name in brackets may itself hold spaces and brackets, so count from the last one.
     let at = text.len()

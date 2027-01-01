@@ -13,7 +13,7 @@ A sandbox is an image in a virtual machine of its own. It is made for programs s
 
 ## Start one
 
-Sandboxes need a few more tools than containers. [Install](install.md) lists them.
+Sandboxes need a few more tools than containers. [Install](install.md) lists them. On a Mac, leave out `sudo` in the commands below.
 
 Go to the project you want to share, and start a shell:
 
@@ -117,7 +117,7 @@ System directories such as `/`, `/etc` and `/usr` can't be shared as a whole.
 
 ### Your Git data is protected
 
-Git runs hooks, and commands named in its settings, even for `git status`. A program that could change them could run commands on your machine. So the project's `.git` is read-only for the sandbox, and so are the hook directories, included settings and submodules that it names inside the project.
+Git runs hooks, and commands named in its settings, even for `git status`. A program that could change them could run commands on your machine. So the project's `.git` is read-only for the sandbox, also when it has another name or is a bare repository, and so are the hook directories, included settings and submodules that it names inside the project.
 
 Git still works inside. What it changes, such as new commits, goes to the sandbox's own disk and stays there when the sandbox stops. [Run an AI agent](agents.md#when-it-is-done) shows how to get the commits out.
 
@@ -129,7 +129,7 @@ Git still works inside. What it changes, such as new commits, goes to the sandbo
 Two cases are only reported, not prevented:
 
 - **The sandbox makes a new Git repository in the project.** When it stops, Bloodman names it. Don't use Git there before you have looked at its `.git/config` and `.git/hooks`.
-- **Your settings name a hook directory that doesn't exist.** Bloodman warns at the start, because the sandbox could create it.
+- **Your settings name a hook directory that doesn't exist.** Bloodman warns at the start, because the sandbox could create it. On a Mac this is prevented too.
 
 ## Size it
 

@@ -3,6 +3,12 @@ namespace bloodman
 
 priv const DATA: str = "/var/lib/bloodman"
 
+/// The options of `run` and `create`, which a Mac reads too before it passes them on.
+/// `from-mac` is for the Mac to give: the directories of the volumes are its own.
+pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged from-mac"
+pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label"
+pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
+
 /// The engine for these options. It needs root, because it mounts and makes networks.
 pub fn open_engine(data: str) -> Engine needs { System } fails { Trouble } {
     if (std.sys.Fs.read_text("/proc/self/status") ?? "").contains("Uid:\t0\t0") == false { fail trouble("this command needs root; try it with sudo") }
@@ -47,16 +53,12 @@ pub fn remove_image_command(e: Engine, args: Vec<str>) needs { System } fails { 
 }
 
 /// Adds `NAME=value`, or for a name alone the value it has here.
-priv fn pass_on(mut env: Vec<str>, word: str) needs { System } {
+pub fn pass_on(mut env: Vec<str>, word: str) needs { System } {
     if word.contains("=") { env.push(word.clone()) } else if std.sys.Env.var(word) is .Some(here) { env.push("$word=$here") }
 }
 
 pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { System } fails { Trouble } {
-    let w = split_words(
-        args, "detach interactive tty rm read-only init privileged",
-        "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label",
-        "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label", 1,
-    )?
+    let w = split_words(args, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
     if w.rest.is_empty() { fail trouble("run: which image?") }
     let name = w.get("name")
     if name != "" { check_id(name)? }
@@ -80,6 +82,10 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
     }
     // The container may be started from another directory later, so its volumes get their full path now.
     wishes.volumes = [full_volume(v)? for v in wishes.volumes]
+    for v in wishes.volumes {
+        let source = parse_volume(v)?.source
+        if source.starts_with("/") && (w.has("from-mac") || is_shared(source)) { wishes.from_mac.push(source.clone()) }
+    }
     for l in wishes.ulimits { let _ = parse_ulimit(l)? }
     for h in wishes.hosts { let _ = hosts_line(h)? }
     for a in wishes.dns { let _ = address_bits(a)? }
@@ -111,6 +117,7 @@ pub fn save_new(e: Engine, mut c: Container) needs { System } fails { Trouble } 
     make_dirs(box_of(e, c.id))?
     chmod(box_of(e, c.id), 0o710)?
     save_container(e, c)?
+    tell_names(e)
 }
 
 /// The code for a container that did not start: as a shell's for a program that is not there or
@@ -141,8 +148,10 @@ pub fn start_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { 
         let c = find_container(e, w.rest[0])?
         if runs_now(e, c) || keeper_lives(c) { fail trouble("${w.rest[0]} runs already") }
         if c.wishes.sandbox is .Some(_) { fail trouble("a sandbox starts on its own; use bloodman exec to work in it") }
-        clean_up(e, c)
-        return launch(e, mut c, false)?
+        if std.os.target() is .MacOs { fail trouble("only sandboxes are here") } else {
+            clean_up(e, c)
+            return launch(e, mut c, false)?
+        }
     }
     for word in w.rest {
         let c = find_container(e, word)?
@@ -176,10 +185,14 @@ pub fn wait_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "all quiet", "", "a=all q=quiet", 99)?
     if !w.has("quiet") { out("${pad("ID", 14)}${pad("IMAGE", 38)}${pad("COMMAND", 26)}${pad("STATUS", 14)}${pad("KIND", 11)}${pad("PORTS", 22)}NAME\n") }
+    print_rows(e, w.has("all"), w.has("quiet"))
+}
+
+pub fn print_rows(e: Engine, all: bool, quiet: bool) needs { System } {
     for c in all_containers(e) {
         let status = status_word(e, c)
-        if !w.has("all") && status != "running" && status != "paused" { continue }
-        if w.has("quiet") { out("${c.id[..12]}\n"); continue }
+        if !all && status != "running" && status != "paused" { continue }
+        if quiet { out("${c.id[..12]}\n"); continue }
         if status == "exited" { status = "exited (${if c.exit is .Some(n) { "$n" } else { "?" }})" }
         let command = std.text.join(if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }, " ").replace("\n", " ")
         // By characters, so that none is cut in two.

@@ -1,6 +1,7 @@
 /// How the machine talks to a sandbox: a few serial lines into the virtual machine, each for one
 /// command at a time. What goes over them are frames: a letter, a length in four bytes, and that
 /// many bytes.
+/// The Linux machine of a Mac takes its commands the same way.
 ///   to the sandbox:   R request (JSON), I input, E end of input, W window size, S signal, Q shut down
 ///   from the sandbox: H the request's nonce, O output, X errors, C exit code, F failure in words
 namespace bloodman
@@ -16,6 +17,27 @@ pub struct Request {
     pub cwd: str = ""
     pub user: str = ""
     pub tty: bool = false
+    /// Hangs up, and does not kill, when the person goes away: for `run`, which has a container to end.
+    pub patient: bool = false
+}
+
+/// A virtual machine that takes commands: its directory, what to call it, and how many at a time.
+pub struct Place {
+    pub dir: str
+    pub name: str
+    pub lines: u64
+    /// Where to look for what went wrong.
+    pub logs: str
+    /// The sandbox this is, or nothing for the machine of a Mac.
+    pub sandbox: Option<Container> = .None
+}
+
+pub fn place_of(e: Engine, c: Container) -> Place {
+    Place { dir: box_of(e, c.id), name: "the sandbox", lines: SESSIONS, logs: "bloodman logs ${c.id[..12]}", sandbox: .Some(c.clone()) }
+}
+
+priv fn place_lives(e: Engine, p: Place) -> bool needs { System } {
+    if p.sandbox is .Some(c) { if read_container(e, c.id) is .Some(now) { runs_now(e, now) } else { false } } else { machine_lives(e) }
 }
 
 pub struct Frames {
@@ -54,7 +76,7 @@ pub fn Frames.next(mut f: Frames) -> Option<(u8, Vec<u8>)> {
 }
 
 /// Connects by a short name from where the socket is, because its path may have only 108 characters.
-priv fn connect_in(dir: str, name: str) -> i32 needs { System } fails { Trouble } {
+pub fn connect_in(dir: str, name: str) -> i32 needs { System } fails { Trouble } {
     let back = where_now()
     chdir(dir)?
     defer { chdir(if back == "" { "/" } else { back.clone() }) ?? () }
@@ -68,11 +90,11 @@ priv fn at_bytes(all: Vec<u8>, part: [u8]) -> u64 {
 }
 
 /// A line into the sandbox that no other command uses, and the lock that says so.
-priv fn open_line(e: Engine, c: Container) -> (i32, i32) needs { System } fails { Trouble } {
-    let dir = "${box_of(e, c.id)}/run"
+priv fn open_line(e: Engine, p: Place) -> (i32, i32) needs { System } fails { Trouble } {
+    let dir = "${p.dir}/run"
     for _ in 0..300 {
-        for i in 0..SESSIONS {
-            let lock = open_fd("${box_of(e, c.id)}/line$i.lock", O_RDWR | O_CREAT)?
+        for i in 0..p.lines {
+            let lock = open_fd("${p.dir}/line$i.lock", O_RDWR | O_CREAT)?
             if !try_lock_fd(lock) { close_fd(lock); continue }
             let mark = [0u8; 1]
             // Someone was cut off in the middle. The other end needs a moment to notice.
@@ -85,34 +107,52 @@ priv fn open_line(e: Engine, c: Container) -> (i32, i32) needs { System } fails 
             close_fd(lock)
             break
         }
-        if !runs_now(e, c) { fail trouble("the sandbox does not run; see bloodman logs ${c.id[..12]}") }
+        if !place_lives(e, p) { fail trouble("${p.name} does not run; see ${p.logs}") }
         std.time.sleep(std.time.millis(50))
     }
-    fail trouble("the sandbox has no free line; $SESSIONS commands can run in it at the same time")
+    fail trouble("${p.name} has no free line; ${p.lines} commands can run in it at the same time")
 }
 
 /// Runs a command in a sandbox with this terminal or these pipes, and answers its exit code.
-pub fn run_inside(e: Engine, c: Container, r: Request, input: bool) -> i32 needs { System } fails { Trouble } {
-    let (line, lock) = open_line(e, c)?
+pub fn run_inside(e: Engine, c: Container, r: Request, input: bool) -> i32 needs { System } fails { Trouble } { run_at(e, place_of(e, c), r, input)? }
+
+pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { System } fails { Trouble } {
+    let (line, lock) = open_line(e, p)?
     defer close_fd(lock)
     defer close_fd(line)
     let nonce = new_id()?
     let _ = send_frame(line, 'R', std.bytes.of_str(std.json.encode(Request { nonce: nonce.clone(), ..r.clone() })))
-    let saved: Option<[u32; 16]> = if r.tty { raw_terminal(0) } else { .None }
+    let saved: Option<[u32; 18]> = if r.tty { raw_terminal(0) } else { .None }
     defer restore_terminal(0, saved)
+    let (told, tell) = pipe_pair()?
+    defer close_fd(tell)
     // One process sends and this one receives, so that neither can block the other.
+    let own = my_pid()
     let sender = fork_now()?
     if sender == 0 {
         // It must not outlive this process, because the command ends when the line closes.
-        let _ = try control("end with the parent", 1, 9)
-        send_input(line, r.tty, input)
+        if !(std.os.target() is .MacOs) { let _ = try control("end with the parent", 1, 9) }
+        // Ctrl-C reaches both processes, but only the one that receives decides what becomes of it.
+        ignore_signals([1, 2, 3, 15], true)
+        close_fd(tell)
+        send_input(line, r.tty, input, told, own)
         exit_now(0)
     }
     defer { let _ = try signal_to(sender, SIGKILL); let _ = try wait_for(sender) }
+    close_fd(told)
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
+    defer { signals.close() ?? () }
     let f = Frames { fd: line }
     let begun = false
     loop {
-        if !f.fill() { fail trouble("the sandbox ended; see bloodman logs ${c.id[..12]}") }
+        while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(got) {
+            let number: u8 = match got { .Int => 2, .Hup => 1, .Quit => 3, _ => 15 }
+            // Without patience the command ends as soon as its line closes.
+            if !r.patient { return 128 + number.to_i32() }
+            let _ = write_fd(tell, [number])
+        }
+        if wait_fd([line], [1], 200)[0] == 0 { continue }
+        if !f.fill() { fail trouble("${p.name} ended; see ${p.logs}") }
         if !begun {
             let at = (try std.text.from_utf8_lossy(f.buf).find(nonce)).ok()
             if at == .None { continue }
@@ -134,12 +174,40 @@ pub fn run_inside(e: Engine, c: Container, r: Request, input: bool) -> i32 needs
     }
 }
 
-priv fn send_input(line: i32, tty: bool, input: bool) needs { System } {
+/// Waits until a virtual machine that was just started answers. False when it ended instead.
+/// It asks anew every now and then, because a line that was opened too early stays silent.
+pub fn answers_soon(e: Engine, p: Place) -> bool needs { System } {
+    while place_lives(e, p) {
+        let (line, lock) = open_line(e, p) catch { Trouble { .. } => return false }
+        defer close_fd(lock)
+        defer close_fd(line)
+        let nonce = new_id() ?? "0"
+        let _ = send_frame(line, 'R', std.bytes.of_str(std.json.encode(Request { nonce: nonce.clone(), args: ["/usr/local/bin/bloodman", "ready"], cwd: "/" })))
+        let _ = send_frame(line, 'E', b"")
+        let f = Frames { fd: line }
+        let clock = std.time.Timer.start()
+        while clock.elapsed_ms() < 3000 {
+            if wait_fd([line], [1], 200)[0] == 0 { continue }
+            if !f.fill() { return false }
+            if (try std.text.from_utf8_lossy(f.buf).find(nonce)).is_ok() {
+                // Its end is not worth waiting for, but it should not meet the next command.
+                while clock.elapsed_ms() < 6000 && !(f.buf.len() >= 6 && f.buf[f.buf.len() - 6] == 'C') { if wait_fd([line], [1], 200)[0] != 0 && !f.fill() { return false } }
+                cut_file(lock)
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn send_input(line: i32, tty: bool, input: bool, told: i32, parent: i32) needs { System } {
     let open = input
     if !open { let _ = send_frame(line, 'E', b"") }
     let size: Option<(u32, u32)> = .None
     let part = [0u8; 32768]
+    let one = [0u8; 1]
     loop {
+        if parent_pid() != parent { return }
         if tty {
             let now = terminal_size(0)
             if now != size {
@@ -147,16 +215,21 @@ priv fn send_input(line: i32, tty: bool, input: bool) needs { System } {
                 if now is .Some((rows, cols)) { let _ = send_frame(line, 'W', std.bytes.of_str("$rows $cols")) }
             }
         }
-        if !open && !tty { return }
-        if wait_fd([if open { 0 } else { -1 }], [1], 300)[0] == 0 { continue }
+        let has = wait_fd([if open { 0 } else { -1 }, told], [1, 1], 300)
+        if has[1] != 0 {
+            // The other process is gone, and the line with it.
+            if read_fd(told, mut one) == 0 { return }
+            let _ = send_frame(line, 'S', std.bytes.of_str("${one[0]}"))
+        }
+        if has[0] == 0 { continue }
         let n = read_fd(0, mut part)
         if n == 0 { open = false; let _ = send_frame(line, 'E', b"") } else if !send_frame(line, 'I', part[..n]) { return }
     }
 }
 
 /// Asks the sandbox to write its disk and end. False when nobody in it answers.
-pub fn ask_to_end(e: Engine, c: Container) -> bool needs { System } {
-    let (line, lock) = open_line(e, c) catch { Trouble { .. } => return false }
+pub fn ask_to_end(e: Engine, p: Place) -> bool needs { System } {
+    let (line, lock) = open_line(e, p) catch { Trouble { .. } => return false }
     let _ = send_frame(line, 'Q', b"")
     // The lines close when the virtual machine is gone.
     let has = wait_fd([line], [1], 10_000)
