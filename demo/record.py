@@ -6,7 +6,7 @@ usage: demo/record.py DIR [PART ...]    (as root on Linux; DIR is empty or missi
 PART is for example sandbox-bug; the others keep what was recorded before.
 Needs the images alpine, curlimages/curl and node:22, Git, OpenSSL, and the port 8080.
 It stops if a command doesn't print what the page says about it.
-Commands "inside" run with `bloodman exec`. Only containers reach collect.example.com, which is a test server in this script.
+Commands "inside" run with `bloodman exec`, or by my-agent, which is no AI: it is a script that runs the steps one by one. Only containers reach collect.example.com, which is a test server in this script.
 It needs a proxy in HTTPS_PROXY, and the file with that proxy's certificate in CA_BUNDLE. Sandboxes and containers get the
 file, and containers the proxy's address. That, and the switched-off update notice of npm, is all that runs differently
 from what the page shows.
@@ -34,7 +34,7 @@ I subscribed on 31 January. My plan should renew on the last
 day of February, but it says 3 March.
 """)
 (project / "renew.js").write_text("""// A plan renews one month after it started.
-exports.renewsOn = (date) => new Date(date.getFullYear(), date.getMonth() + 1, date.getDate());
+exports.renewsOn = (d) => new Date(d.setMonth(d.getMonth() + 1));
 """)
 (project / "test.js").write_text("""const { renewsOn } = require("./renew");
 const day = (date) => date.toDateString().slice(4, 10);
@@ -153,6 +153,32 @@ def record(shown, net=False):
     return events, os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
 
 
+def hire(name, steps):
+    """Puts my-agent into a sandbox or container: a stand-in for an AI agent, which runs these commands one after the other."""
+    script = f"""#!/usr/bin/env node
+const {{ spawnSync }} = require("child_process");
+for (const cmd of {json.dumps(steps)}) {{
+  process.stdout.write("\\x1e");
+  spawnSync("sh", ["-c", cmd], {{ stdio: "inherit" }});
+}}
+"""
+    subprocess.run(["bloodman", "exec", "-i", name, "sh", "-c", "cat > /usr/local/bin/my-agent && chmod +x /usr/local/bin/my-agent"],
+                   input=script.encode(), env=env, check=True)
+
+
+def split(events):
+    """The output of my-agent, step by step, each with its own clock."""
+    parts, start = [[]], 0
+    for t, text in events:
+        for i, piece in enumerate(text.split("\x1e")):
+            if i:
+                parts.append([])
+                start = t
+            if piece:
+                parts[-1].append([round(t - start, 3), piece])
+    return parts
+
+
 def git(*args):
     subprocess.run(["git", "-c", "user.name=demo", "-c", "user.email=demo@example.com", *args], cwd=project, env=env, check=True, stdout=subprocess.DEVNULL)
 
@@ -185,11 +211,19 @@ for kind in kinds:
         git("clean", "-qfdx", "-e", ".ca.pem")
         (project / ".git/hooks/post-commit").unlink(missing_ok=True)
         out[name] = []
-        for step in example["steps"]:
+        typed = []  # what my-agent did, still to be shown
+        for n, step in enumerate(example["steps"]):
             if " --name " in step["cmd"]:
                 running = step["cmd"].split(" --name ")[1].split()[0]
-            cmd = f"bloodman exec {running} sh -c {shlex.quote(step['cmd'])}" if step["at"] == "inside" else step["cmd"]
-            events, code = record(cmd, step.get("net", False))
+            if step["at"] == "inside" and typed:
+                events, code = typed.pop(0), 0
+            else:
+                if step.get("agent"):
+                    hire(running, [x["cmd"] for x in example["steps"][n:] if x["at"] == "inside"])
+                cmd = f"bloodman exec {running} sh -c {shlex.quote(step['cmd'])}" if step["at"] == "inside" else step["cmd"]
+                events, code = record(cmd, step.get("net", False))
+                if step.get("agent"):
+                    events, *typed = split(events)
             out[name].append(events)
             text = "".join(t for _, t in events)
             missing = [m["sees"] for m in step["marks"] if m["sees"] not in text]

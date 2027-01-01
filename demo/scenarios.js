@@ -1,10 +1,12 @@
 // What the demo shows: for a sandbox and for a container, some examples, each a run of steps.
 // A step is a command, typed on your machine ("you") or in the sandbox or container ("inside").
+// "agent" starts demo/record.py's stand-in for an AI agent, which then runs all the "inside" steps after it.
 // Its marks say what was tried and how it ended: ok, stop (a limit), kept (an attack that failed) or leak. "sees" is the output that proves it:
 // demo/record.py runs every command and stops when that isn't there, and the page sets the mark when it comes by.
 const kinds = [
  {
   "id": "sandbox",
+  "short": "Sandbox",
   "watch": "Watch a sandbox",
   "name": "Sandbox",
   "line": "A small computer inside yours",
@@ -21,15 +23,23 @@ const kinds = [
      "The agent’s work",
      "What the bad package tried"
     ],
-    "about": "Plans renew on the wrong day. An AI agent gets the bug report and your project, and you walk away.",
+    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile.",
     "steps": [
      {
-      "note": "Start it in your project, and hand it over",
+      "note": "You start a sandbox in your project",
       "at": "you",
       "cmd": "bloodman sandbox run -d --name fix --allow registry.npmjs.org --key anthropic node:22",
       "marks": [],
-      "say": "Only npm and the AI model are open.",
+      "say": "It gets your project, npm and the AI model. Nothing else.",
       "net": true
+     },
+     {
+      "note": "You start your agent inside it, and walk away",
+      "at": "you",
+      "cmd": "bloodman exec -it fix my-agent 'Fix the bug in BUG.md'",
+      "marks": [],
+      "say": "The agent works on its own now, inside the sandbox. Claude Code or any other agent starts the same way.",
+      "agent": true
      },
      {
       "note": "The agent reads the bug report",
@@ -46,7 +56,14 @@ const kinds = [
       ]
      },
      {
-      "note": "It reproduces the bug",
+      "note": "The agent looks for the cause",
+      "at": "inside",
+      "cmd": "cat renew.js",
+      "marks": [],
+      "say": "Found it: a month after 31 January is 31 February. That day doesn’t exist, so JavaScript makes it 3 March."
+     },
+     {
+      "note": "The agent runs the tests, and sees the bug",
       "at": "inside",
       "cmd": "npm test",
       "marks": [
@@ -60,7 +77,7 @@ const kinds = [
       ]
      },
      {
-      "note": "It installs a package for the fix",
+      "note": "The agent installs dayjs, a package that knows how long months are",
       "at": "inside",
       "cmd": "npm install dayjs",
       "marks": [
@@ -74,13 +91,20 @@ const kinds = [
       ]
      },
      {
-      "note": "It fixes the code",
+      "note": "The agent changes the line",
       "at": "inside",
-      "cmd": "sed -i 's/=> .*/=> require(\"dayjs\")(date).add(1, \"month\").toDate();/' renew.js",
+      "cmd": "sed -i 's/new Date(.*)/require(\"dayjs\")(d).add(1, \"month\").toDate()/' renew.js",
       "marks": []
      },
      {
-      "note": "It tests again",
+      "note": "This is the fix, before and after",
+      "at": "inside",
+      "cmd": "git diff --color renew.js | tail -n 2",
+      "marks": [],
+      "say": "dayjs stops at the last day of the month, so the plan now renews on 28 February."
+     },
+     {
+      "note": "The agent tests again",
       "at": "inside",
       "cmd": "npm test",
       "marks": [
@@ -94,7 +118,7 @@ const kinds = [
       ]
      },
      {
-      "note": "Then it installs a bad package by mistake",
+      "note": "The agent installs a bad package by mistake",
       "at": "inside",
       "cmd": "npm install --no-save --foreground-scripts ./bad-package",
       "marks": [
@@ -227,6 +251,7 @@ const kinds = [
  },
  {
   "id": "container",
+  "short": "Container",
   "watch": "Watch a container",
   "name": "Regular container",
   "line": "A program in a box on your Linux",
@@ -243,15 +268,23 @@ const kinds = [
      "The agent’s work",
      "What the bad package tried"
     ],
-    "about": "Plans renew on the wrong day. An AI agent gets the bug report and your project, and you walk away.",
+    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile.",
     "steps": [
      {
-      "note": "Start it in your project, and hand it over",
+      "note": "You start a container with your project",
       "at": "you",
       "cmd": "bloodman run -d --name fix -v ~/my-app:/app -w /app -e ANTHROPIC_API_KEY node:22 sleep infinity",
       "marks": [],
-      "say": "It gets the project folder and your AI key.",
+      "say": "It gets your project and your AI key. The internet is open.",
       "net": true
+     },
+     {
+      "note": "You start your agent inside it, and walk away",
+      "at": "you",
+      "cmd": "bloodman exec -it fix my-agent 'Fix the bug in BUG.md'",
+      "marks": [],
+      "say": "The agent works on its own now, inside the container. Claude Code or any other agent starts the same way.",
+      "agent": true
      },
      {
       "note": "The agent reads the bug report",
@@ -268,7 +301,14 @@ const kinds = [
       ]
      },
      {
-      "note": "It reproduces the bug",
+      "note": "The agent looks for the cause",
+      "at": "inside",
+      "cmd": "cat renew.js",
+      "marks": [],
+      "say": "Found it: a month after 31 January is 31 February. That day doesn’t exist, so JavaScript makes it 3 March."
+     },
+     {
+      "note": "The agent runs the tests, and sees the bug",
       "at": "inside",
       "cmd": "npm test",
       "marks": [
@@ -282,7 +322,7 @@ const kinds = [
       ]
      },
      {
-      "note": "It installs a package for the fix",
+      "note": "The agent installs dayjs, a package that knows how long months are",
       "at": "inside",
       "cmd": "npm install dayjs",
       "marks": [
@@ -296,13 +336,20 @@ const kinds = [
       ]
      },
      {
-      "note": "It fixes the code",
+      "note": "The agent changes the line",
       "at": "inside",
-      "cmd": "sed -i 's/=> .*/=> require(\"dayjs\")(date).add(1, \"month\").toDate();/' renew.js",
+      "cmd": "sed -i 's/new Date(.*)/require(\"dayjs\")(d).add(1, \"month\").toDate()/' renew.js",
       "marks": []
      },
      {
-      "note": "It tests again",
+      "note": "This is the fix, before and after",
+      "at": "inside",
+      "cmd": "git diff --color renew.js | tail -n 2",
+      "marks": [],
+      "say": "dayjs stops at the last day of the month, so the plan now renews on 28 February."
+     },
+     {
+      "note": "The agent tests again",
       "at": "inside",
       "cmd": "npm test",
       "marks": [
@@ -316,7 +363,7 @@ const kinds = [
       ]
      },
      {
-      "note": "Then it installs a bad package by mistake",
+      "note": "The agent installs a bad package by mistake",
       "at": "inside",
       "cmd": "npm install --no-save --foreground-scripts ./bad-package",
       "marks": [
