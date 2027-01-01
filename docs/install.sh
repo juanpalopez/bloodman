@@ -111,8 +111,8 @@ on_linux() {
   trap 'exit 143' TERM
 
   # Never over plain HTTP, not even after a redirect. A mirror of your own may be anything, such as file://.
-  protocols==https
-  [ -z "${BLOODMAN_BASE_URL:-}" ] || protocols==https,http,file
+  protocols='=https'
+  [ -z "${BLOODMAN_BASE_URL:-}" ] || protocols='=https,http,file'
   say "Downloading $name"
   for file in SHA256SUMS "$name.tar.gz"; do
     curl -fsSL --proto "$protocols" --proto-redir =https --retry 3 -o "$work/$file" "$base/$file" || die "could not download $base/$file"
