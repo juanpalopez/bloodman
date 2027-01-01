@@ -2,6 +2,12 @@
 
 What changed for people who use Bloodman. The notes of a release are its part of this file.
 
+## [0.1.2]
+
+Fixes a fault on Macs: after about a thousand connections to published ports within a few seconds, the virtual machine for containers could stop for good, and only ending it by force helped. It now keeps running. In such a burst it refuses new connections and commands until old connections are gone, which takes some seconds.
+
+On a Mac, run `bloodman machine stop` once after the update, or the fix doesn't count yet. This ends running containers, but keeps them and their files. On Linux, nothing changes but the text of one error message.
+
 ## [0.1.1]
 
 Fixes two faults of 0.1.0 that could show while another program on the machine renames or mounts files:
