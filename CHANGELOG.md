@@ -2,6 +2,15 @@
 
 What changed for people who use Bloodman. The notes of a release are its part of this file.
 
+## [0.1.1]
+
+Fixes two faults of 0.1.0 that could show while another program on the machine renames or mounts files:
+
+- A container sometimes didn't start, and said "Resource temporarily unavailable".
+- A container with a user given as a number could get the group 0 (root) inside instead of the user's own group, without a word. This only concerns images that reach `/etc/passwd` or `/etc/group` through a link with `..` in it.
+
+Bloodman also reports an error now when it can't read these two files of an image, where it took them for missing before. An image without them starts as usual.
+
 ## [0.1.0]
 
 The first version: containers from any registry, agent sandboxes in virtual machines, and the command line of `runc`. It runs on Linux and on Macs with Apple silicon. Bloodman has had no security review and isn't ready for hostile code.

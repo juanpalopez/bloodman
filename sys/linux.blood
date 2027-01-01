@@ -596,18 +596,43 @@ pub fn receive_fd(sock: i32) -> i32 needs { System } {
     std.bytes.load_u32_le(head, 96).to_i32()
 }
 
+/// openat2. The kernel answers EAGAIN when something was renamed or mounted anywhere meanwhile, so that it cannot be
+/// sure where a `..` led. Then it has to be asked again, for up to some seconds on a busy machine.
+priv fn open_surely(at: i32, path: str, how: [u64; 3]) -> i32 needs { System } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let name = cstr(path)
+        for i in 0..3000 {
+            match try Linux.s_openat2(437, at.to_i64(), name, how, 24) {
+                .Ok(fd) => return fd.to_i32(),
+                .Err(x) => if x.code != 11 { fail x },
+            }
+            if i > 1000 { std.time.sleep(std.time.millis(1)) }
+        }
+        fail std.os.Errno { code: 11 }
+    }
+}
+
 /// Opens `path` the way a process confined to the directory `root` would see it: no `..` and no
 /// link in it leads outside.
 pub fn open_inside(root: i32, path: str, flags: i32) -> i32 needs { System } fails { std.os.Errno } {
     let how: [u64; 3] = [(flags | O_CLOEXEC).to_u64(), 0, 0x10 | 0x02]
     let inner = if path == "" { "." } else { path }
-    provide { std.mem.Arena } { Linux.s_openat2(437, root.to_i64(), cstr(inner), how, 24)?.to_i32() }
+    open_surely(root, inner, how)?
+}
+
+/// As `open_inside`, or -1 when nothing is there. Any other reason is a failure, and must not pass for that.
+pub fn open_if_there(root: i32, path: str, flags: i32) -> i32 needs { System } fails { Trouble } {
+    open_inside(root, path, flags) catch { std.os.Errno { code } => {
+        // ENOENT, ENOTDIR
+        if code != 2 && code != 20 { fail trouble("open $path in the image: ${why(code)}") }
+        -1
+    } }
 }
 
 /// Opens the absolute `path` as a place, and fails when any part of it is a link.
 pub fn open_without_links(path: str) -> i32 needs { System } fails { Trouble } {
     let how: [u64; 3] = [(O_PATH | O_CLOEXEC).to_u64(), 0, 0x04]
-    provide { std.mem.Arena } { told("open $path, which may not be or go through a link", try Linux.s_openat2(437, -100, cstr(path), how, 24))?.to_i32() }
+    told("open $path, which may not be or go through a link", try open_surely(-100, path, how))?
 }
 
 /// Sets and clears flags of the mount at `path`, and with `deep` of those under it too.
