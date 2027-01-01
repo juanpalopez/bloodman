@@ -12,7 +12,14 @@ priv fn connect_soon(dir: str, name: str) -> i32 needs { System } fails { Troubl
     fail trouble("the virtual machine does not answer")
 }
 
-/// Starts a program, and says its number and when it began. Its output goes to the file `log`, from the directory `dir`.
+/// macOS's number for the limit of open files.
+priv const MAC_OPEN_FILES: i32 = 8
+/// How many files QEMU may have open. It waits for them with `select`, which on a Mac knows only the
+/// first 1024. With one more it hears nothing at all any more, and its machine stands still for good.
+/// At the limit it only refuses new connections until old ones are gone.
+priv const MOST_OPEN_FILES: u64 = 1024
+
+/// Starts a virtual machine, and says its number and when it began. Its output goes to the file `log`, from the directory `dir`.
 pub fn start_logged(program: str, argv: Vec<str>, dir: str, log: i32) -> (i32, u64) needs { System } fails { Trouble } {
     let pid = fork_now()?
     if pid == 0 {
@@ -22,6 +29,8 @@ pub fn start_logged(program: str, argv: Vec<str>, dir: str, log: i32) -> (i32, u
             move_fd(nothing, 0)?
             move_fd(log, 1)?
             move_fd(log, 2)?
+            // The hard limit too, because QEMU raises the other one to it. Where that is lower already, it stays.
+            let _ = try set_limit(MAC_OPEN_FILES, "RLIMIT_NOFILE", MOST_OPEN_FILES, MOST_OPEN_FILES)
             // Not the whole environment, which may hold keys that are not for a virtual machine.
             exec_now(program, argv, ["$n=${std.sys.Env.var(n) ?? ""}" for n in ["PATH", "HOME", "TMPDIR", "USER"]])?
         } catch { Trouble { what } => say(log, "qemu: $what") }
