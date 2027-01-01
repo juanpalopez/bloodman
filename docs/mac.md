@@ -72,7 +72,7 @@ $ bloodman run --rm --platform linux/amd64 alpine uname -m
 x86_64
 ```
 
-The first time, Bloodman installs QEMU's emulator from Alpine's packages in the machine for containers. It doesn't use Apple's Rosetta. Emulated programs are several times slower than others, so choose ARM images where there are any. [Images for another processor](containers.md#images-for-another-processor) has the details.
+The first time, Bloodman installs QEMU's emulator from Alpine's packages in the machine for containers. It doesn't use Apple's Rosetta. Emulated programs are much slower: heavy computing took ten times as long in a test on an M2 Pro. So choose ARM images where there are any. [Images for another processor](containers.md#images-for-another-processor) has the details.
 
 Sandboxes run only ARM images.
 

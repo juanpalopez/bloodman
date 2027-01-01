@@ -54,7 +54,7 @@ bloodman run --rm --platform linux/amd64 alpine uname -m
 
 There are `linux/amd64`, for Intel and AMD, and `linux/arm64`. If an image isn't made for your processor and the other kind runs on your machine, Bloodman takes that and says so.
 
-- **An emulator runs these programs**, several times slower than your own kind. On a Mac, Bloodman [installs it](mac.md#images-for-intel-processors). On Linux, install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
+- **An emulator runs these programs**, much slower than your own kind. On a Mac, Bloodman [installs it](mac.md#images-for-intel-processors). On Linux, install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
 - **Both can be here under one name.** The name alone means the one for your processor.
 - **On a Mac, `sudo` and other programs that change the user** gain no rights in such a container. Start it with `--user root` instead.
 - **Some programs don't work in the emulator**, such as debuggers, and others that look closely at the system.
