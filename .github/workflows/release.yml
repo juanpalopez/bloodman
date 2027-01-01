@@ -11,6 +11,7 @@ on:
         default: false
   pull_request:
     paths:
+      - .github/actions/**
       - .github/workflows/release.yml
       - tools/homebrew-formula.sh
       - CHANGELOG.md
@@ -51,21 +52,7 @@ jobs:
           program=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' main.blood)
           [ -n "$version" ] && [ "$version" = "$program" ] || { echo "::error::package.blood has '$version', main.blood has '$program'"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      # For a new Blood version, read its installer and put the new checksum here.
-      - name: Install Blood and musl
-        env:
-          INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
-        run: |
-          blood=$(sed -nE 's/^ *toolchain: "([0-9.]+)".*/\1/p' package.blood)
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install-blood.sh" \
-            "https://raw.githubusercontent.com/anomalyco/blood/v$blood/tools/install/install.sh"
-          echo "$INSTALLER_SHA256  $RUNNER_TEMP/install-blood.sh" | shasum -a 256 -c -
-          sh "$RUNNER_TEMP/install-blood.sh" --version "$blood"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq musl-dev
-          fi
+      - uses: ./.github/actions/setup-blood
       - run: blood test
       - name: Build
         env:
