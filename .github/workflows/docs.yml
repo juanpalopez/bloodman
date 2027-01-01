@@ -1,7 +1,7 @@
 name: Docs
 
 # Builds the documentation site on every pull request, and publishes it from `main` to GitHub Pages.
-# That needs "GitHub Actions" as the source under Settings, Pages.
+# That needs "GitHub Actions" as the source under Settings, Pages. While the repository is private it only builds.
 on:
   pull_request:
   push:
@@ -50,14 +50,14 @@ jobs:
       - name: Build the site
         run: sh docs/build.sh
 
-      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
           include-hidden-files: true # .well-known, where agents look
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -107,6 +107,10 @@ The sandbox made a new Git repository in your project. Look at its `config` and 
 
 A `.git` in your project is a symbolic link, which Bloodman can't protect. Share the directory it leads to, or accept the risk with `--share-git`.
 
+### `... is a bare Git repository`
+
+The directory you share is itself Git's data, so the sandbox could change Git's settings in it. Share a directory with a normal checkout, or give `--share-git` if you trust the program.
+
 ### `403 Forbidden`, or `... is not on this sandbox's allowlist`
 
 Open the host with `bloodman sandbox allow NAME HOST`. `bloodman sandbox log NAME` shows which one was refused.

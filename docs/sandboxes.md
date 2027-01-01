@@ -117,7 +117,7 @@ System directories such as `/`, `/etc` and `/usr` can't be shared as a whole.
 
 ### Your Git data is protected
 
-Git runs hooks, and commands named in its settings, even for `git status`. A program that could change them could run commands on your machine. So the project's `.git` is read-only for the sandbox, and so are the hook directories, included settings and submodules that it names inside the project.
+Git runs hooks, and commands named in its settings, even for `git status`. A program that could change them could run commands on your machine. So the project's `.git` is read-only for the sandbox, also when it has another name or is a bare repository, and so are the hook directories, included settings and submodules that it names inside the project.
 
 Git still works inside. What it changes, such as new commits, goes to the sandbox's own disk and stays there when the sandbox stops. [Run an AI agent](agents.md#when-it-is-done) shows how to get the commits out.
 

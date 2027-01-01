@@ -37,7 +37,7 @@ If a keeper is killed, its container loses its log and ports, and other containe
 
 The image is turned into a disk once, and all sandboxes of that image share it. Each writes its changes to a small disk of its own.
 
-Bloodman then starts QEMU in a container with no network and no capabilities, as the user who owns the workspace. A program that broke out of the virtual machine would land there.
+Bloodman then starts QEMU in a container with no network and no capabilities, as the user who owns the workspace, or as a user that owns nothing if none is shared. A program that broke out of the virtual machine would land there.
 
 Inside, the same `bloodman` file runs as the first process. It mounts the disk and the workspace, then waits for commands. `bloodman exec` reaches it over serial lines, not over a network. Twelve commands can run at the same time.
 
@@ -70,6 +70,8 @@ A sandbox is a second QEMU beside that machine, started by the Mac program itsel
 | `volumes/` | Named volumes |
 | `machine/` | On a Mac, the virtual machine for containers, its settings and its log. Images, layers and volumes are on its disk. |
 
+Only root can look into this directory.
+
 ## The source
 
 | Folder | Part |
@@ -88,7 +90,7 @@ A sandbox is a second QEMU beside that machine, started by the Mac program itsel
 blood check --all-errors
 blood test
 sudo bash e2e/engine.sh out/bloodman
-sudo bash e2e/docker.sh out/bloodman   # also podman.sh and containerd.sh
+sudo bash e2e/docker.sh out/bloodman   # also podman.sh, containerd.sh and systemd.sh
 sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
 bash e2e/mac.sh out/bloodman-macos-arm64   # on a Mac, with bloodman-linux-arm64 beside it
 ```

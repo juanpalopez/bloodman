@@ -152,7 +152,7 @@ chart("compare-start.svg", [
 ])
 chart("compare-many.svg", [("Start 20 containers at once", "", MANY, most(MANY))])
 chart("compare-under.svg", [(title, "", found, most(*(u for _, u in UNDER))) for title, found in UNDER], names=160)
-chart("compare-behind.svg", [
+chart("compare-ports-memory.svg", [
     ("Data through a published port", "More is better", PORT, most(PORT)),
     ("Memory of the engine for 10 idle containers", "Less is better", MEMORY, most(MEMORY)),
 ])
