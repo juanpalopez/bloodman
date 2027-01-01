@@ -46,7 +46,7 @@ jobs:
       - uses: ./.github/actions/setup-blood
       - run: blood test
       - run: blood build -o out/bloodman --target aarch64-unknown-linux-musl
-      - run: sudo e2e/engine.sh out/bloodman
+      - run: sudo bash e2e/engine.sh out/bloodman
 
   # A minute on a Mac costs ten of the minutes that a private repository has, so there it waits for main.
   mac:
@@ -103,4 +103,4 @@ jobs:
       - name: Test
         env:
           TEST: ${{ matrix.test }}
-        run: sudo --preserve-env=KERNEL "e2e/$TEST.sh" out/bloodman
+        run: sudo --preserve-env=KERNEL bash "e2e/$TEST.sh" out/bloodman
