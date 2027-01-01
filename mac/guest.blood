@@ -6,6 +6,8 @@ namespace bloodman
 pub const MAC_ADDRESS: str = "10.0.2.2"
 /// Is there in the machine that runs a Mac's containers, and nowhere else.
 priv const MARK: str = "/run/bloodman-mac"
+/// There while the machine is being switched off.
+priv const ENDS: str = "/run/bloodman-ends"
 /// The directories of the Mac that are here now.
 priv const SHARED_NOW: str = "/run/bloodman-shares"
 /// Is there once the disk is complete.
@@ -117,6 +119,8 @@ pub fn join_mac(m: MachineFacts) needs { System } fails { Trouble } {
     if fork_now()? == 0 { follow_clock() }
     save_text(SHARED_NOW, std.text.join(m.shares, "\n"))?
     save_text(MARK, "")?
+    // The Mac may have an older list, when the machine was not ended in good order.
+    tell_names(open_engine("")?)
 }
 
 /// Sets the clock to what the Mac says, because it stands still while the Mac sleeps.
@@ -163,7 +167,10 @@ pub fn open_on_mac(id: str, p: Port) needs { System } fails { Trouble } {
     let where = if p.address == 0 { "" } else { "${p.address >> 24}.${p.address >> 16 & 255}.${p.address >> 8 & 255}.${p.address & 255}" }
     let _ = ask_mac("open $id ${p.outside} $where")?
 }
-pub fn close_on_mac(id: str) needs { System } { let _ = try ask_mac("close $id") }
+pub fn close_on_mac(id: str) needs { System } {
+    // All ports close with the machine, and its keeper may be gone already.
+    if !(std.sys.Fs.exists(ENDS) ?? false) { let _ = try ask_mac("close $id") }
+}
 
 /// What the Mac asks for with words of its own, which people do not need.
 pub fn mac_request(args: Vec<str>) -> Option<i32> needs { System } fails { Trouble } {
@@ -173,10 +180,11 @@ pub fn mac_request(args: Vec<str>) -> Option<i32> needs { System } fails { Troub
         // Ends all containers, before the machine is switched off.
         "stop-all" => {
             // All at once, so that one that does not listen keeps no other from its own ten seconds.
+            save_text(ENDS, "")?
             let helpers: Vec<i32> = []
             for c in all_containers(e) {
                 if !runs_now(e, c) { continue }
-                let helper = fork_now()?
+                let helper = fork_now() catch { Trouble { .. } => { let _ = try stop_container(e, c, 10); continue } }
                 if helper == 0 { let _ = try stop_container(e, c, 10); exit_now(0) }
                 helpers.push(helper)
             }

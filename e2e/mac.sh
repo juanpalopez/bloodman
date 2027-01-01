@@ -107,7 +107,7 @@ lifecycle() {
   check "another time zone and language change nothing" "running" "$(TZ=America/New_York LC_ALL=de_DE.UTF-8 "$B" machine status)"
   local state="$BLOODMAN_DATA/machine/state.json" vm
   vm=$(sed 's/.*"vm": *\([0-9]*\).*/\1/' "$state"); kill -9 "$(sed 's/.*"keeper": *\([0-9]*\).*/\1/' "$state")"; "$B" machine stop
-  is "a machine without its keeper is stopped too" "gone" "$(case "$(ps -o stat= -p "$vm")" in ""|Z*) echo gone;; *) echo "$vm runs";; esac)"
+  is "a machine without its keeper is stopped too" "gone" "$(case "$(ps -o stat= -p "$vm")" in (""|Z*) echo gone;; (*) echo "$vm runs";; esac)"
   ready
   check "the clock" "ok" "$(a=$("$B" run --rm alpine date +%s); b=$(date +%s); d=$((b - a)); [ ${d#-} -le 3 ] && echo ok || echo "$a $b")"
 }

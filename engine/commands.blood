@@ -78,10 +78,14 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
         pids: number(w.get("pids-limit", "2048"), "process")?.to_i64(), cap_add: w.all("cap-add"), cap_drop: w.all("cap-drop"), read_only: w.has("read-only"),
         no_new_privileges: !w.all("security-opt").is_empty(), tty: w.has("tty"), interactive: w.has("interactive"), remove: w.has("rm"), init: w.has("init"),
         privileged: w.has("privileged"), tmpfs: w.all("tmpfs"), hosts: w.all("add-host"), dns: w.all("dns"), ulimits: w.all("ulimit"),
-        from_mac: w.has("from-mac"), devices: w.all("device"), labels: w.all("label"),
+        devices: w.all("device"), labels: w.all("label"),
     }
     // The container may be started from another directory later, so its volumes get their full path now.
     wishes.volumes = [full_volume(v)? for v in wishes.volumes]
+    for v in wishes.volumes {
+        let source = parse_volume(v)?.source
+        if source.starts_with("/") && (w.has("from-mac") || is_shared(source)) { wishes.from_mac.push(source.clone()) }
+    }
     for l in wishes.ulimits { let _ = parse_ulimit(l)? }
     for h in wishes.hosts { let _ = hosts_line(h)? }
     for a in wishes.dns { let _ = address_bits(a)? }
