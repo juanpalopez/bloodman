@@ -10,7 +10,7 @@
   header p { margin-top: 6px; font-size: 19px; }
   main { display: flex; justify-content: center; gap: 5vw; }
   section { width: 43vw; display: grid; grid-template-columns: auto 1fr; gap: 2.5vw; align-items: center; text-align: left; }
-  canvas { height: 50vh; max-width: 20vw; object-fit: contain; }
+  canvas { height: 46vh; max-width: 20vw; object-fit: contain; }
   h2 { margin: 0 0 1.5vh; font-size: 30px; font-weight: 600; }
   .big { font-size: 72px; font-weight: 600; line-height: 1; }
   .label { font-size: 19px; margin: 4px 0 1.2vh; }
@@ -23,18 +23,19 @@
   #result em { font-style: normal; color: #FF5A66; }
   code { font: 500 16px "JetBrains Mono", ui-monospace, monospace; color: #F8F8F8; background: #252429; border-radius: 6px; padding: 3px 9px; }
   footer p { font-size: 16px; margin-top: 8px; }
+  #note { font-size: 23px; line-height: 1.35; color: #F8F8F8; white-space: pre-line; }
   button { font: inherit; color: #F8F8F8; background: #252429; border: 0; border-radius: 8px; padding: 4px 14px; cursor: pointer; }
 </style>
 <header><h1 id="what"></h1><p id="how"></p><p><code></code></p></header>
 <main></main>
 <footer>
   <div id="result" role="status"></div>
-  <p>Each square is one container, and beats when the program inside says so. <span id="speed">Real time.</span> <button id="again">Again</button></p>
   <p id="note"></p>
+  <p>Each square is one container, and beats when the program inside says so. <span id="speed">Real time.</span> <button id="again">Again</button></p>
 </footer>
 <script>/*DRAW*/</script>
 <script>
-const runs = /*RUNS*/[], note = /*NOTE*/""
+const runs = /*RUNS*/[], note = /*NOTE*/"", headline = /*RESULT*/""
 const $ = id => document.getElementById(id), number = n => n.toLocaleString("en")
 const sides = runs.map(run => {
   const s = document.createElement("section")
@@ -56,6 +57,7 @@ const order = [...runs].sort((a, b) => a.facts.start_s - b.facts.start_s), [firs
 function result(t) {
   if (t < first.facts.start_s) return ""
   if (t < last.facts.start_s) return `<em></em> is done after ${first.facts.start_s.toFixed(1)} s`
+  if (headline) return `<em></em> <span></span>`
   return `<em></em> was ${(last.facts.start_s / first.facts.start_s).toFixed(0)} times as fast: ${first.facts.start_s.toFixed(1)} s against ${last.facts.start_s.toFixed(1)} s`
 }
 // What is done to them after the start, as `[seconds from, seconds to, words]`.
@@ -84,7 +86,7 @@ function frame(now) {
     s.state.textContent = state(s.run, t)
   }
   const text = result(t)
-  if (text !== said) { said = text; $("result").innerHTML = text; const name = $("result").querySelector("em"); if (name) name.textContent = first.name }
+  if (text !== said) { said = text; $("result").innerHTML = text; const name = $("result").querySelector("em"); if (name) name.textContent = first.name; const rest = $("result").querySelector("span"); if (rest) rest.textContent = headline }
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
