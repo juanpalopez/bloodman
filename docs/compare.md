@@ -47,7 +47,7 @@ We can't say how fast Bloodman's sandboxes are. They have only run on an emulate
 
 ![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s.](images/compare-many.svg)
 
-Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Part of the gap is work that Bloodman doesn't do: Docker and Podman also handle events, health checks, plugins and names between containers. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
+Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Part of the gap is work that Bloodman doesn't do: Docker and Podman also handle events and plugins. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
 
 ### In the place of runc
 

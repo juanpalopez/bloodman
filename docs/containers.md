@@ -76,12 +76,21 @@ hi
 | `--network bridge` | An address of its own in `10.213.0.0/16` and a way out to the internet. This is the default. |
 | `--network none` | Only its own loopback |
 | `--network host` | Your machine's network, unseparated |
+| `--network NAME` | A network that you made, with names between its containers |
 
-`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge network. A container serves at most 1000 connections to its ports at a time, and more wait.
+`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge or a network of your own. A container serves at most 1000 connections to its ports at a time, and more wait.
 
 Other machines reach only published ports. New connections from them to a container's own address are dropped.
 
-Containers on the bridge can reach each other by address. There is no lookup by container name. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
+In a network of your own, containers find each other by name, and containers outside don't reach them:
+
+```bash
+sudo bloodman network create shop
+sudo bloodman run -d --name db --network shop redis:alpine
+sudo bloodman run --rm --network shop redis:alpine redis-cli -h db ping
+```
+
+Containers on the default bridge can reach each other by address. There is no lookup by name there. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
 
 ## Set limits
 
@@ -130,8 +139,8 @@ A long command is easier to keep as a file, in the words that Compose uses for a
 sudo bloodman run -d --file web.yaml
 ```
 
-[Describe it in a file](files.md) lists what can be in it.
+[Describe it in a file](files.md) lists what can be in it. For several containers that belong together, see [Run a Compose project](compose.md).
 
 ## After a restart
 
-Bloodman has no daemon, so nothing restarts containers when the machine reboots or a program crashes. Use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.
+Bloodman has no daemon, so nothing starts containers again when the machine reboots. When only the program ends, `--restart always` or `--restart on-failure` starts it again. After a reboot, use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.

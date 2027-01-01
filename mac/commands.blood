@@ -25,13 +25,17 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     if args.len() == 2 && args[0] == "join-proxy" { join_proxy(args[1])?; return 0 }
     let top = split_words(args, "help version", "data", "h=help v=version", 1)?
     if top.has("version") { out("bloodman version $VERSION\n"); return 0 }
-    let help = !top.rest.is_empty() && (top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "machine" && top.rest[0] != "mcp"))
+    let help = !top.rest.is_empty() && (top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "machine" && top.rest[0] != "mcp" && top.rest[0] != "compose"))
     if top.has("help") || top.rest.is_empty() || help {
         out("$HELP\n$MACHINE_HELP\n")
         return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
     }
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
     if top.rest[0] == "mcp" && top.rest.contains("--help") { return mcp_help() }
+    if top.rest[0] == "compose" {
+        let call = read_compose(top.rest.slice(1, top.rest.len()))?
+        return if call.done { 0 } else { compose_in_machine(open_home(top.get("data"))?, mut call)? }
+    }
     let e = open_home(top.get("data"))?
     let name = top.rest[0].clone()
     let more = top.rest.slice(1, top.rest.len())
@@ -101,7 +105,7 @@ pub fn run_for_machine(w: Words, shares: Vec<str>) -> Vec<str> needs { System } 
 }
 
 /// A volume whose source is where the machine has it, or words on why it has not.
-priv fn shared_volume(word: str, shares: Vec<str>) -> str needs { System } fails { Trouble } {
+pub fn shared_volume(word: str, shares: Vec<str>) -> str needs { System } fails { Trouble } {
     let v = parse_volume(word)?
     if !v.source.starts_with("/") && !v.source.starts_with(".") { return word.clone() }
     // Links are followed here, because /tmp is one on a Mac.

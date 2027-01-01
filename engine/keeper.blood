@@ -58,7 +58,7 @@ pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 need
     if in_mac_machine() && !c.wishes.publish.is_empty() { close_on_mac(c.id) }
     c.exit = .Some(match code { .Ok(n) => n, .Err(e) => failure_code(e.what) })
     c.finished = now_text()
-    if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
+    if c.wishes.remove { remove_box(e, c.id); remove_own_volumes(e, c) } else { save_container(e, c)? }
     code?
 }
 

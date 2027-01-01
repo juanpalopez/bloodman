@@ -1,0 +1,468 @@
+/// `bloodman compose`: the command line.
+namespace bloodman
+
+priv const COMPOSE_HELP: str = """
+    Runs the services of a Compose file together, each in containers of its own, in a network where they
+    find each other by name.
+
+    usage: bloodman compose [OPTIONS] COMMAND ...
+
+      -f, --file FILE ...      the files, one on top of the other; else compose.yaml here or further up
+      -p, --project-name NAME  else the name: in the file, or that of its directory
+      --profile NAME           also the services with this profile
+      --env-file FILE          variables for the files; else .env beside them
+      --project-directory DIR  where relative paths start
+
+      up [-d] [SERVICE ...]    make and start what is missing or has changed, and show the output
+          --wait, --wait-timeout SECONDS, --scale SERVICE=N, --force-recreate, --no-recreate
+          --no-deps, --no-start, --pull always|missing|never, --remove-orphans, -t SECONDS
+          --abort-on-container-exit, --exit-code-from SERVICE, --no-log-prefix
+      down [-v] [SERVICE ...]  end and remove the containers and networks, with -v the volumes too
+          --remove-orphans, -t SECONDS
+      ps [-a] [-q] [--json|--yaml] [SERVICE ...]
+      logs [-f] [--tail N] [--no-log-prefix] [SERVICE ...]
+      exec [-d] [-T] [-e K=V] [-w DIR] [-u USER] [--index N] SERVICE COMMAND ...
+      run [-d] [--rm] [-T] [-e K=V] [-v HERE:THERE] [-w DIR] [-u USER] [--name NAME]
+          [--entrypoint PROGRAM] [--no-deps] [--service-ports] SERVICE [COMMAND ...]
+      create, start, stop [-t SECONDS], restart [-t SECONDS], kill [-s SIGNAL], pause, unpause [SERVICE ...]
+      rm [-s] [-v] [SERVICE ...]   remove those that have ended, with -s end them first
+      pull [SERVICE ...], top [SERVICE ...], port SERVICE PORT
+      config [--json] [-q] [--services|--volumes|--networks|--images|--profiles]
+                               what the files say together; needs no root
+      ls [-a] [-q]             the projects on this machine
+    """
+
+/// A command line that was read.
+pub struct ComposeCall {
+    pub plan: Plan = Plan {}
+    pub what: str = ""
+    pub words: Words = Words {}
+    /// Whether there is nothing left to do.
+    pub done: bool = false
+    pub from_mac: bool = false
+}
+
+/// The options of a command: those without a value, those with one, and the short ones.
+priv fn options_of(what: str) -> (str, str, str) fails { Trouble } {
+    match what {
+        "up" => ("detach wait force-recreate no-recreate remove-orphans no-deps no-start abort-on-container-exit no-log-prefix build no-build", "timeout wait-timeout scale pull exit-code-from", "d=detach t=timeout"),
+        "create" => ("force-recreate no-recreate remove-orphans no-deps build no-build", "scale pull", ""),
+        "down" => ("volumes remove-orphans", "timeout", "v=volumes t=timeout"),
+        "ps" => ("all quiet json yaml services", "", "a=all q=quiet"),
+        "logs" => ("follow no-log-prefix", "tail", "f=follow n=tail"),
+        "exec" => ("detach no-tty interactive tty", "env workdir user index", "d=detach T=no-tty e=env w=workdir u=user i=interactive t=tty"),
+        "run" => ("detach rm no-tty interactive no-deps service-ports remove-orphans build", "env volume workdir user name entrypoint publish label", "d=detach T=no-tty e=env v=volume w=workdir u=user i=interactive p=publish P=service-ports l=label"),
+        "start" | "pause" | "unpause" | "top" => ("", "", ""),
+        "stop" | "restart" => ("", "timeout", "t=timeout"),
+        "kill" => ("", "signal", "s=signal"),
+        "rm" => ("stop force volumes", "", "s=stop f=force v=volumes"),
+        "pull" => ("quiet", "", "q=quiet"),
+        "port" => ("", "index", ""),
+        "config" => ("json quiet services volumes networks images profiles", "", "q=quiet"),
+        "ls" => ("all quiet json yaml", "", "a=all q=quiet"),
+        "build" | "push" => fail trouble("Bloodman cannot build or push the images of a project yet"),
+        _ => fail trouble("unknown command \"compose $what\"; see bloodman compose help"),
+    }
+}
+
+/// Reads the command line and the files, here where the person is.
+pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trouble } {
+    let top = split_words(args, "help from-mac", COMPOSE_VALUES, "h=help f=file p=project-name", 1)?
+    if top.has("help") || top.rest.is_empty() || top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help") { out("$COMPOSE_HELP\n"); return ComposeCall { done: true } }
+    let what = top.rest[0].clone()
+    let (flags, values, short) = options_of(what)?
+    let w = split_words(top.rest.slice(1, top.rest.len()), flags, values, short, if what == "exec" || what == "run" { 1 } else { 99 })?
+    let call = ComposeCall { what: what.clone(), words: w.clone(), from_mac: top.has("from-mac") }
+    if call.from_mac {
+        call.plan = std.json.decode<Plan>(std.text.join(top.all("plan"), "")) catch { _ => fail trouble("the plan of the project is damaged") }
+        return call
+    }
+    if what == "ls" { return call }
+    if (what == "exec" || what == "run" || what == "port") && w.rest.is_empty() { fail trouble("compose $what: which service?") }
+    let named: Vec<str> = if what == "exec" || what == "run" || what == "port" { [w.rest[0].clone()] } else { w.rest.clone() }
+    let p = load_project(top)?
+    call.plan = make_plan(p, named)?
+    if what == "config" { show_config(p, call.plan, w)?; call.done = true; return call }
+    let makes = "up create run".split(" ").contains(what)
+    if !p.known && (makes || what == "pull") { fail trouble("there is no Compose file here; name one with --file") }
+    if makes || what == "pull" {
+        if !named.is_empty() { call.plan.services = needed_for(call.plan, named, !w.has("no-deps") && what != "pull") }
+    }
+    if makes { make_sources(p, call.plan)? }
+    // What only this shell and this directory know.
+    let given: Vec<(str, str)> = []
+    for (k, v) in w.given {
+        if k != "env" { given.push((k.clone(), if k == "volume" && !on_mac() { full_volume(v)? } else { v.clone() })); continue }
+        let env: Vec<str> = []
+        pass_on(mut env, v)
+        for x in env { given.push(("env", x.clone())) }
+    }
+    call.words.given = given
+    call
+}
+
+/// The services of `named`, and if `deep` also all that they depend on, in their order.
+pub fn needed_for(plan: Plan, named: Vec<str>, deep: bool) -> Vec<PlannedService> {
+    let names = named.clone()
+    if deep {
+        // From the last to the first, so that one that is added is still looked at.
+        for i in 0..plan.services.len() {
+            let s = plan.services[plan.services.len() - 1 - i]
+            if names.contains(s.name) { for b in s.after { names.push(b.service.clone()) } }
+        }
+    }
+    [s.clone() for s in plan.services if names.contains(s.name)]
+}
+
+/// Makes the directories that short volumes name and that are not there, as Docker does.
+priv fn make_sources(p: Project, plan: Plan) needs { System } fails { Trouble } {
+    for s in plan.services {
+        let .List(items) = p.tree.at("services").at(s.name).at("volumes") else { continue }
+        for v in items {
+            let path = if v is .Word(w) { w.split(":")[0].clone() } else if v.at("bind").at("create_host_path").word().lower() == "true" { v.at("source").word() } else { "" }
+            let alone = if v is .Word(w) { !w.contains(":") } else { false }
+            if path.starts_with("/") && !alone && !(std.sys.Fs.exists(path) ?? false) { make_dirs(path)? }
+        }
+    }
+}
+
+priv fn show_config(p: Project, plan: Plan, w: Words) needs { System } fails { Trouble } {
+    if !p.known { fail trouble("there is no Compose file here; name one with --file") }
+    if w.has("quiet") { return }
+    let lines: Vec<str> = []
+    let listed = false
+    if w.has("services") { listed = true; for s in plan.services { lines.push(s.name.clone()) } }
+    if w.has("images") { listed = true; for s in plan.services { lines.push(s.image.clone()) } }
+    if w.has("volumes") { listed = true; for v in plan.volumes { lines.push(v.key.clone()) } }
+    if w.has("networks") { listed = true; for n in plan.networks { lines.push(n.key.clone()) } }
+    let services = p.tree.at("services")
+    if w.has("profiles") {
+        listed = true
+        for (_, s) in services.entries() { if !(s.at("profiles") is .Nothing) { for x in words_of("profiles", s.at("profiles"))? { if !lines.contains(x) { lines.push(x.clone()) } } } }
+    }
+    if listed { for l in lines { out("$l\n") }; return }
+    let some: Vec<(str, Tree)> = []
+    for (name, s) in services.entries() {
+        if !plan.services.any({ x => x.name == name }) { continue }
+        let env = variables_of(p, s)?
+        let t = s.with("env_file", .Nothing)
+        t = t.with("environment", if env.is_empty() { .Nothing } else { .Map([(k.clone(), .Word(v.clone())) for (k, v) in env]) })
+        some.push((name.clone(), t))
+    }
+    let all = p.tree.with("version", .Nothing).with("name", .Word(p.name.clone())).with("services", .Map(some))
+    for (kind, known) in [("networks", plan.networks.clone()), ("volumes", plan.volumes.clone())] {
+        let named: Vec<(str, Tree)> = []
+        for n in known { named.push((n.key.clone(), all.at(kind).at(n.key).with("name", .Word(n.name.clone())))) }
+        if !named.is_empty() { all = all.with(kind, .Map(named)) }
+    }
+    // A dollar is doubled, so that this can be read as a Compose file again.
+    let text = tree_json(all).replace("$$", "$$$$")
+    out(if w.has("json") { "${std.json.format_pretty(text) ?? ""}\n" } else { yaml_of(text)? })
+}
+
+/// Sends the call into the Linux machine of a Mac, with what only the Mac knows filled in.
+pub fn compose_in_machine(e: Engine, mut call: ComposeCall) -> i32 needs { System } fails { Trouble } {
+    let what = call.what
+    let shares = machine_shares(e)
+    if "up create run".split(" ").contains(what) {
+        for i in 0..call.plan.services.len() {
+            let w = split_words(call.plan.services[i].words, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+            call.plan.services[i].words = run_for_machine(w, shares) catch { Trouble { what } => fail trouble("service ${call.plan.services[i].name}: $what") }
+        }
+        call.words.given = [(k.clone(), if k == "volume" { shared_volume(v, shares)? } else { v.clone() }) for (k, v) in call.words.given]
+    }
+    let args: Vec<str> = ["compose", "--from-mac"]
+    // One word of a command line may have 128 KB at most.
+    let plan = std.json.encode(call.plan)
+    let b = std.bytes.of_str(plan)
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.num.min<u64>(at + 100_000, b.len())
+        // Not in the middle of a letter.
+        while end < b.len() && b[end] >= 128 && b[end] < 192 { end += 1 }
+        args.push("--plan=${plan[at..end]}")
+        at = end
+    }
+    args.push(what.clone())
+    let (flags, _, _) = options_of(what)?
+    for a in flat_words(call.words, if flags == "" { "-" } else { flags }) { args.push(a.clone()) }
+    let works = what == "exec" || what == "run"
+    let tty = works && !call.words.has("no-tty") && !call.words.has("detach") && terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
+    let attached = (works || what == "up" || what == "logs") && !call.words.has("detach")
+    let fresh = what == "pull" || call.words.get("pull") == "always" || call.plan.services.any({ s => s.pull == "always" })
+    if fresh { forget_images(e) }
+    defer { if fresh { forget_images(e) } }
+    in_machine(e, args, tty, works && attached, attached)?
+}
+
+/// Does what the call says, where the containers are.
+pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails { Trouble } {
+    let plan = call.plan
+    let w = call.words
+    if call.what == "ls" { list_projects(e, w)?; return 0 }
+    let every = [c.clone() for c in project_containers(e, plan.name)]
+    // In the order in which they start. Those that are not in the file come last.
+    let mine: Vec<Container> = []
+    for s in plan.services { for c in every { if service_of(c) == s.name && !is_one_off(c) { mine.push(c.clone()) } } }
+    for c in every { if !is_one_off(c) && !plan.services.any({ s => s.name == service_of(c) }) { mine.push(c.clone()) } }
+    let orphans = if plan.known { [c.clone() for c in every if !plan.all.contains(service_of(c))] } else { [] }
+    let picked = [c.clone() for c in mine if w.rest.is_empty() || w.rest.contains(service_of(c))]
+    if !plan.known { for n in w.rest { if !"exec port".split(" ").contains(call.what) && !every.any({ c => service_of(c) == n }) { fail trouble("the project ${plan.name} has no service $n") } } }
+    match call.what {
+        "up" | "create" => return up_here(e, plan, w, call.what, orphans)?,
+        "run" => return run_here(e, plan, w)?,
+        "down" => {
+            let some = if !w.rest.is_empty() { picked } else if w.has("remove-orphans") || !plan.known { every } else { [c.clone() for c in every if plan.all.contains(service_of(c))] }
+            bring_down(e, plan, some, w.rest.is_empty(), w.has("volumes"), w.get("timeout"))?
+            if w.rest.is_empty() && !orphans.is_empty() && !w.has("remove-orphans") { tell_orphans(orphans) }
+            if w.has("volumes") && !plan.known { tell("bloodman: without the Compose file, the volumes of ${plan.name} are not known, and stay") }
+        }
+        "ps" => {
+            let some = [c.clone() for c in picked if w.has("all") || is_up(status_word(e, c))]
+            if w.has("services") { let last = ""; for c in some { if service_of(c) != last { last = service_of(c); out("$last\n") } } }
+            else if as_data(w) { print_data(w, rows_for(e, some, true))? }
+            else if w.has("quiet") { for c in some { out("${c.id[..12]}\n") } }
+            else { table_of(e, some) }
+        }
+        "logs" => show_logs(e, plan, picked, w)?,
+        "start" => {
+            for c in picked {
+                if is_up(status_word(e, c)) { continue }
+                clean_up(e, c)
+                let one = c.clone()
+                keep_apart(e, mut one)?
+                tell("${c.name}: started")
+            }
+        }
+        "stop" => stop_together(e, plan, picked, w.get("timeout"))?,
+        "restart" => {
+            stop_together(e, plan, picked, w.get("timeout"))?
+            for c in picked {
+                let .Some(one) = read_container(e, c.id) else { continue }
+                clean_up(e, one)
+                keep_apart(e, mut one)?
+                tell("${c.name}: started")
+            }
+        }
+        "kill" => for c in picked { if runs_now(e, c) { kill_command(e, joined(if w.get("signal") == "" { [] } else { ["--signal", w.get("signal")] }, [c.id.clone()]))? } },
+        "pause" | "unpause" => for c in picked { if status_word(e, c) == (if call.what == "pause" { "running" } else { "paused" }) { pause(e.setup, c.id, call.what == "pause")?; tell("${c.name}: ${call.what}d") } },
+        "rm" => {
+            if w.has("stop") { stop_together(e, plan, picked, "")? }
+            for c in picked {
+                if is_up(status_word(e, c)) { continue }
+                remove_quietly(e, c)
+                if w.has("volumes") { remove_own_volumes(e, c) }
+                tell("${c.name}: removed")
+            }
+        }
+        "pull" => {
+            let done: Vec<str> = []
+            for s in plan.services {
+                if s.built || done.contains(s.image) { continue }
+                done.push(s.image.clone())
+                let _ = pull(e.data, parse_image(s.image)?)?
+                tell("${s.image}: downloaded")
+            }
+        }
+        "top" => for c in picked { if runs_now(e, c) { out("${c.name}\n"); processes(e.setup, [c.id.clone()])?; out("\n") } },
+        "port" => {
+            if w.rest.len() != 2 { fail trouble("compose port: give a service and the port inside") }
+            let c = member(e, plan, w.rest[0], w.get("index"))?
+            for x in c.wishes.publish {
+                let p = parse_port(x)?
+                if "${p.inside}" == w.rest[1] { out("${if x.split(":").len() == 3 { x.split(":")[0].clone() } else { "0.0.0.0" }}:${p.outside}\n"); return 0 }
+            }
+            fail trouble("${c.name} does not publish the port ${w.rest[1]}")
+        }
+        "exec" => {
+            let c = member(e, plan, w.rest[0], w.get("index"))?
+            if !runs_now(e, c) { fail trouble("${c.name} does not run") }
+            if w.rest.len() < 2 { fail trouble("compose exec: which command?") }
+            let words: Vec<str> = if w.has("detach") { ["--detach"] } else { ["--interactive"] }
+            if wants_terminal(w) { words.push("--tty") }
+            for (k, v) in w.given { if k != "index" { words.push("--$k=$v") } }
+            words.push(c.id.clone())
+            return exec_by_name(e, joined(words, w.rest.slice(1, w.rest.len())))?
+        }
+        _ => fail trouble("unknown command \"compose ${call.what}\""),
+    }
+    0
+}
+
+priv fn wants_terminal(w: Words) -> bool needs { System } { !w.has("no-tty") && !w.has("detach") && terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_) }
+
+priv fn tell_orphans(orphans: Vec<Container>) needs { System } {
+    tell("bloodman: these containers belong to services that are not in the file any more: ${std.text.join([c.name.clone() for c in orphans], ", ")}; remove them with --remove-orphans")
+}
+
+/// The container of a service, the first one unless `index` says otherwise.
+priv fn member(e: Engine, plan: Plan, service: str, index: str) -> Container needs { System } fails { Trouble } {
+    let n = if index == "" { 0 } else { number(index, "container")? }
+    for c in project_containers(e, plan.name) { if service_of(c) == service && !is_one_off(c) && (n == 0 || number_of(c) == n) { return c.clone() } }
+    fail trouble("the service $service has no container${if n == 0 { "" } else { " $n" }}; start it with bloodman compose up")
+}
+
+priv fn table_of(e: Engine, some: Vec<Container>) needs { System } {
+    let wide: u64 = 4
+    for c in some { wide = std.num.max<u64>(wide, c.name.len()) }
+    out("${pad("NAME", wide + 2)}${pad("SERVICE", 18)}${pad("IMAGE", 30)}${pad("STATUS", 14)}PORTS\n")
+    for c in some {
+        let status = status_word(e, c)
+        let health = if status == "running" { health_of(e, c) } else { "" }
+        if health != "" { status = health }
+        if status == "exited" { status = "exited (${c.exit ?? 0})" }
+        out("${pad(c.name, wide + 2)}${pad(service_of(c), 18)}${pad(c.image.replace("docker.io/library/", ""), 30)}${pad(status, 14)}${std.text.join(c.wishes.publish, ",")}\n")
+    }
+}
+
+priv fn list_projects(e: Engine, w: Words) needs { System } fails { Trouble } {
+    let rows: Vec<ProjectRow> = []
+    for c in all_containers(e) {
+        let name = label_of(c, "project")
+        if name == "" { continue }
+        let at = rows.len()
+        for i in 0..rows.len() { if rows[i].name == name { at = i } }
+        if at == rows.len() { rows.push(ProjectRow { name }) }
+        rows[at].containers += 1
+        if is_up(status_word(e, c)) { rows[at].running += 1 }
+    }
+    rows = [r.clone() for r in rows if w.has("all") || r.running > 0]
+    if as_data(w) { print_data(w, std.json.encode(rows))?; return }
+    if !w.has("quiet") { out("${pad("PROJECT", 32)}RUNNING\n") }
+    for r in rows { out(if w.has("quiet") { "${r.name}\n" } else { "${pad(r.name, 32)}${r.running} of ${r.containers}\n" }) }
+}
+
+@derive(std.Json)
+priv struct ProjectRow { name: str = "", containers: u64 = 0, running: u64 = 0 }
+
+priv fn up_here(e: Engine, plan: Plan, w: Words, what: str, orphans: Vec<Container>) -> i32 needs { System } fails { Trouble } {
+    let how = UpWishes { pull: w.get("pull"), force: w.has("force-recreate"), keep: w.has("no-recreate"), start: what == "up" && !w.has("no-start"), time: w.get("timeout"), named: w.rest.clone() }
+    if how.force && how.keep { fail trouble("--force-recreate and --no-recreate exclude each other") }
+    if how.pull != "" && !"always missing never".split(" ").contains(how.pull) { fail trouble("--pull is always, missing or never") }
+    if w.has("build") { for s in plan.services { if s.built { fail trouble("the service ${s.name} has to be built, which Bloodman cannot do yet") } } }
+    for x in w.all("scale") {
+        let eq = x.find("=") ?? 0
+        if eq == 0 || !plan.all.contains(x[..eq]) { fail trouble("--scale \"$x\" should look like SERVICE=3") }
+        how.scales.insert(x[..eq].clone(), number(x[eq + 1..], "container")?)
+    }
+    let first = w.get("exit-code-from")
+    if first != "" && !plan.services.any({ s => s.name == first }) { fail trouble("--exit-code-from: there is no service $first") }
+    if !orphans.is_empty() {
+        if w.has("remove-orphans") { bring_down(e, plan, orphans, false, false, how.time)? } else { tell_orphans(orphans) }
+    }
+    // What a container said before is not shown again.
+    let before: Map<str, u64> = Map.new()
+    for c in project_containers(e, plan.name) { if (try std.sys.Fs.stat("${box_of(e, c.id)}/log")).ok() is .Some(s) { before.insert(c.id.clone(), s.len) } }
+    bring_up(e, plan, plan.services, how)?
+    if !how.start { return 0 }
+    let mine = [c.clone() for c in project_containers(e, plan.name) if !is_one_off(c) && plan.services.any({ s => s.name == service_of(c) })]
+    if w.has("wait") {
+        let clock = std.time.Timer.start()
+        let most = if w.get("wait-timeout") == "" { 0 } else { number(w.get("wait-timeout"), "second")? * 1000 }
+        for c in mine {
+            if check_of(c) is .None { if !runs_now(e, c) { fail trouble("${c.name} has ended") }; continue }
+            let left = if most == 0 { 0 } else { std.num.max<i64>(most.to_i64() - clock.elapsed_ms().to_i64(), 1).to_u64() }
+            let bad = wait_healthy(e, c, left)
+            if bad != "" { fail trouble("${c.name} $bad") }
+            tell("${c.name}: healthy")
+        }
+        return 0
+    }
+    if w.has("detach") { return 0 }
+    let labels = short_labels(plan.name, mine)
+    let all = [Follower { label: if w.has("no-log-prefix") { "" } else { labels[i].clone() }, skip: before.lookup(mine[i].id) ?? 0, ..follower(mine[i], "") } for i in 0..mine.len()]
+    stay(e, plan, mut all, w.has("abort-on-container-exit") || first != "", first, how.time)?
+}
+
+/// Shows what the containers say until all have ended. The first Ctrl-C asks them to end, the second makes them.
+/// With `abort`, the first that ends takes the others with it, and the answer is its code or that of `whose`.
+priv fn stay(e: Engine, plan: Plan, mut all: Vec<Follower>, abort: bool, whose: str, time: str) -> i32 needs { System } fails { Trouble } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
+    defer { signals.close() ?? () }
+    let helper: i32 = 0
+    let code: Option<i32> = .None
+    let asked = false
+    let every = [f.c.clone() for f in all]
+    loop {
+        let left: u64 = 0
+        for i in 0..all.len() {
+            if all[i].over { continue }
+            // Looked at first, so that nothing it says at last is missed.
+            let over = !keeper_lives(read_container(e, all[i].c.id) ?? Container {})
+            all[i].read_more(e)?
+            all[i].print(.None, over)
+            if !over { left += 1; continue }
+            all[i].over = true
+            let n = (read_container(e, all[i].c.id) ?? Container {}).exit ?? 0
+            tell("${all[i].c.name}: ended with code $n")
+            if abort {
+                if whose == "" && code is .None { code = .Some(n) }
+                if service_of(all[i].c) == whose { code = .Some(n) }
+                asked = true
+            }
+        }
+        if left == 0 { break }
+        let again = false
+        while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { if asked { again = true } else { asked = true; tell("ending the containers; once more to end them at once") } }
+        if asked && helper == 0 {
+            helper = fork_now()?
+            if helper == 0 { let _ = try stop_together(e, plan, every, time); exit_now(0) }
+        }
+        if again { for c in every { let _ = try stop_container(e, c, 0) } }
+        std.time.sleep(std.time.millis(50))
+    }
+    if helper > 0 { let _ = try wait_for(helper) }
+    code ?? 0
+}
+
+priv fn show_logs(e: Engine, plan: Plan, some: Vec<Container>, w: Words) needs { System } fails { Trouble } {
+    let labels = short_labels(plan.name, some)
+    let all = [follower(some[i], if w.has("no-log-prefix") { "" } else { labels[i] }) for i in 0..some.len()]
+    let tail: Option<u64> = if w.get("tail") == "" || w.get("tail") == "all" { .None } else { .Some(number(w.get("tail"), "line")?) }
+    let first = true
+    loop {
+        let left: u64 = 0
+        for i in 0..all.len() {
+            if all[i].over { continue }
+            let over = !w.has("follow") || !keeper_lives(read_container(e, all[i].c.id) ?? Container {})
+            all[i].read_more(e)?
+            all[i].print(if first { tail } else { .None }, over)
+            all[i].over = over
+            if !over { left += 1 }
+        }
+        first = false
+        if left == 0 { return }
+        std.time.sleep(std.time.millis(100))
+    }
+}
+
+/// Runs one command in a new container of a service, beside those that `up` makes.
+priv fn run_here(e: Engine, plan: Plan, w: Words) -> i32 needs { System } fails { Trouble } {
+    let name = w.rest[0].clone()
+    let .Some(s) = plan.services.find({ x => x.name == name }) else { fail trouble("there is no service $name") }
+    let others = [x.clone() for x in plan.services if x.name != name]
+    // The service itself is there only so that what it waits for is waited for.
+    bring_up(e, plan, others, UpWishes {})?
+    ready_ground(e, plan, [s.clone()])?
+    wait_for_others(e, plan, s)?
+    let _ = image_for(e, s, "")?
+    let base = split_words(s.words, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+    let edit = Words { options: base.options.clone() }
+    for (k, v) in base.given {
+        // One that runs once does not start again, and does not take the ports of the others.
+        if k == "restart" || (k == "publish" && !w.has("service-ports")) || (k == "entrypoint" && w.get("entrypoint") != "") { continue }
+        edit.given.push((k.clone(), v.clone()))
+    }
+    let _ = edit.options.remove("restart")
+    for (k, v) in w.given { if k != "name" { edit.given.push((k.clone(), v.clone())); edit.options.insert(k.clone(), v.clone()) } }
+    edit.options.insert("rm", if w.has("rm") { "true" } else { "false" })
+    edit.options.insert("interactive", if w.has("detach") { "false" } else { "true" })
+    edit.options.insert("tty", if wants_terminal(w) { "true" } else { "false" })
+    // An entrypoint may have words of its own, which a new command does not replace.
+    let given = w.rest.slice(1, w.rest.len())
+    edit.rest = if given.is_empty() && w.get("entrypoint") == "" { base.rest.clone() } else { joined(joined([base.rest[0].clone()], if w.get("entrypoint") == "" { s.after_entrypoint.clone() } else { [] }), given) }
+    let own = if w.get("name") != "" { w.get("name") } else { "${plan.name}-$name-run-${new_id()?[..12]}" }
+    let alone = PlannedService { container_name: "", ..s.clone() }
+    let c = make_member(e, plan, alone, own, ["container-number=1", "oneoff=True"], .None, .Some(edit))?
+    launch(e, mut c, w.has("detach"))?
+}

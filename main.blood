@@ -31,6 +31,9 @@ pub const HELP: str = """
       network ls|create|rm, volume ls|create|rm
       pause NAME ..., unpause NAME ...
 
+    Several containers that belong together, from a Compose file:
+      compose up [-d], down [-v], ps, logs [-f] and more; see bloodman compose help
+
     Sandboxes for AI agents, each in a virtual machine of its own:
       sandbox run [OPTIONS] IMAGE [COMMAND ...], sandbox allow, sandbox log; see bloodman sandbox help
 
@@ -202,11 +205,20 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
     }
     let more = top.rest.slice(1, top.rest.len())
-    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "mcp" {
+    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "mcp" && top.rest[0] != "compose" {
         out("$HELP\n")
         return 0
     }
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
+    if top.rest[0] == "compose" {
+        // This starts the program anew, so it comes before the files are read, which may be the input.
+        run_sealed(all_args(args))?
+        let call = read_compose(more)?
+        if call.done { return 0 }
+        // A plan from a Mac is on the command line, and may hold passwords.
+        show_as("bloodman compose ${call.what}")
+        return compose_here(open_engine(top.get("data"))?, call)?
+    }
     if top.rest[0] == "mcp" && more.contains("--help") { return mcp_help() }
     let e = open_engine(top.get("data"))?
     match top.rest[0] {

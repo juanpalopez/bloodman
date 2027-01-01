@@ -1,0 +1,46 @@
+namespace bloodman
+
+priv fn vars_of(all: Vec<(str, str)>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for (k, v) in all { out.insert(k.clone(), v.clone()) }
+    out
+}
+
+priv fn service_named(name: str, after: Vec<str>) -> PlannedService { PlannedService { name: name.clone(), after: [Before { service: a.clone() } for a in after] } }
+
+test "a file with variables" {
+    let d = "$$"
+    let text = "# first\nA=1\nexport B = two words # said\nC='${d}A \\n'\nD=\"x\\ny ${d}{A}-${d}SHELL \\${d}A\"\nE=a#b\nF=\nG=\"over\ntwo\"\nSHELL\nNONE\nA=${d}{A}2\r\n"
+    let got = read_env(text, "t", vars_of([("SHELL", "sh"), ("E", "other")]))?
+    let want: Vec<(str, str)> = [("A", "12"), ("B", "two words"), ("C", "${d}A \\n"), ("D", "x\ny 1-sh ${d}A"), ("E", "a#b"), ("F", ""), ("G", "over\ntwo"), ("SHELL", "sh")]
+    assert got.len() == want.len()
+    for i in 0..want.len() { assert "${got[i].0}=${got[i].1}" == "${want[i].0}=${want[i].1}" }
+    for bad in ["A B=1", "=1", "A='x", "A=\"x\\\""] { assert (try read_env(bad, "t", vars_of([]))).is_err() }
+}
+
+priv fn both(a: str, b: str) -> str fails { Trouble } { tree_json(merge(same_form(parse_tree(a, "a")?, "/p", "/home/me")?, same_form(parse_tree(b, "b")?, "/p", "/home/me")?, "")) }
+
+test "one file on top of another" {
+    assert both("{image: a, command: [x, y]}", "{command: [z]}")? == "{\"image\":\"a\",\"command\":[\"z\"]}"
+    assert both("{environment: [A=1, B=2, C]}", "{environment: {B: 3, A: , D: 4}}")? == "{\"environment\":{\"A\":null,\"B\":\"3\",\"C\":null,\"D\":\"4\"}}"
+    assert both("{ports: ['1:1'], dns: 1.1.1.1}", "{ports: ['1:1', '2:2'], dns: [2.2.2.2]}")? == "{\"ports\":[\"1:1\",\"2:2\"],\"dns\":[\"1.1.1.1\",\"2.2.2.2\"]}"
+    assert both("{volumes: ['./a:/x', 'v:/y']}", "{volumes: [{type: bind, source: ../b, target: /x}]}")? == "{\"volumes\":[\"v:/y\",{\"type\":\"bind\",\"source\":\"/b\",\"target\":\"/x\"}]}"
+    assert both("{depends_on: [a]}", "{depends_on: {b: {condition: service_healthy}}}")? == "{\"depends_on\":{\"a\":null,\"b\":{\"condition\":\"service_healthy\"}}}"
+    assert both("{ports: ['1:1'], environment: {A: 1}, labels: [a=b]}", "{ports: !reset [], environment: !override {B: 2}, labels: {c: d}}")? == "{\"environment\":{\"B\":\"2\"},\"labels\":{\"a\":\"b\",\"c\":\"d\"}}"
+    assert both("{}", "{ports: !reset [], environment: !override {B: 2}}")? == "{\"environment\":{\"B\":\"2\"}}"
+    assert (try parse_tree("{a: !secret b}", "t")).is_err()
+}
+
+test "services start after those they depend on" {
+    let all: Vec<str> = ["web", "db", "cache", "off"]
+    let got = in_order([service_named("web", ["db", "cache"]), service_named("cache", ["db"]), service_named("db", [])], all)?
+    assert [s.name.clone() for s in got] == ["db", "cache", "web"]
+    assert [s.depth for s in got] == [0, 1, 2]
+    for bad in ["off", "gone"] { assert (try in_order([service_named("web", [bad.clone()])], all)).is_err() }
+    assert (try in_order([service_named("web", ["db"]), service_named("db", ["web"])], all)).is_err()
+}
+
+test "ports of a file" {
+    let s = read_service(parse_tree("{image: a, ports: [80, '8000-8002:80-82', '127.0.0.1::90', '127.0.0.1:70-71:70-71', {target: 5}]}", "t")?, "/", "/")?
+    assert [v.clone() for (_, v) in s.given] == ["80", "8000:80", "8001:81", "8002:82", "127.0.0.1::90", "127.0.0.1:70:70", "127.0.0.1:71:71", "5/tcp"]
+}

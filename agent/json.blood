@@ -78,9 +78,11 @@ pub fn reach_rows(text: str) -> Vec<ReachRow> {
 }
 
 /// What `ps --json` prints.
-pub fn container_rows(e: Engine, all: bool) -> str needs { System } {
+pub fn container_rows(e: Engine, all: bool) -> str needs { System } { rows_for(e, all_containers(e), all) }
+
+pub fn rows_for(e: Engine, some: Vec<Container>, all: bool) -> str needs { System } {
     let rows: Vec<ContainerRow> = []
-    for c in all_containers(e) {
+    for c in some {
         let r = container_row(c, status_word(e, c))
         if r.status == "running" && health_of(e, c) != "" { r.health = .Some(health_of(e, c)) }
         rows.push(r)

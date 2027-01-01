@@ -25,6 +25,16 @@ pub fn parse_tree(text: str, name: str) -> Tree fails { Trouble } {
 }
 
 priv fn grow(doc: yaml.Doc, id: yaml.NodeId, name: str, depth: u64, mut left: u64) -> Tree fails { Trouble } {
+    let tag = tag_of(doc, id)
+    // The marks of YAML itself, such as `!!str`, say what is known anyway.
+    if tag != "" && tag != "!" && !tag.starts_with("tag:yaml.org,2002:") { fail trouble("$name has the mark \"$tag\", which Bloodman does not know here") }
+    grow_bare(doc, id, name, depth, mut left)?
+}
+
+priv fn tag_of(doc: yaml.Doc, id: yaml.NodeId) -> str { if doc.tag(id) is .Some(t) { std.text.from_utf8_lossy(t) } else { "" } }
+
+/// The value without regard to its own mark.
+priv fn grow_bare(doc: yaml.Doc, id: yaml.NodeId, name: str, depth: u64, mut left: u64) -> Tree fails { Trouble } {
     if left == 0 || depth > DEEPEST { fail trouble("$name has too many values, or an alias that contains itself") }
     left -= 1
     match doc.kind(id) {
@@ -48,6 +58,10 @@ priv fn grow(doc: yaml.Doc, id: yaml.NodeId, name: str, depth: u64, mut left: u6
             while at is .Some(k) {
                 let .Some(v) = doc.next_child(id, k) else { break }
                 let .Word(key) = grow(doc, k, name, depth + 1, mut left)? else { fail trouble("$name has a key that is not a word") }
+                // Compose marks what one file takes back from another so. `merge` goes by the key.
+                let tag = tag_of(doc, v)
+                if tag == "!reset" { own.push(("!reset $key", .Nothing)); at = doc.next_child(id, v); continue }
+                if tag == "!override" { own.push(("!override $key", grow_bare(doc, v, name, depth + 1, mut left)?)); at = doc.next_child(id, v); continue }
                 let value = grow(doc, v, name, depth + 1, mut left)?
                 if key == "<<" && doc.scalar_style(k) is .Plain { merge_from(value, name, mut taken)? } else { own.push((key, value)) }
                 at = doc.next_child(id, v)
@@ -72,12 +86,13 @@ priv fn merge_from(value: Tree, name: str, mut taken: Vec<(str, Tree)>) fails { 
 }
 
 /// The same tree with the variables in its words filled in, as Compose does it. Keys stay as they are.
-pub fn fill_in(t: Tree, vars: Map<str, str>) -> Tree fails { Trouble } {
+/// Names that lead nowhere are added to `missing`.
+pub fn fill_in(t: Tree, vars: Map<str, str>, mut missing: Vec<str>) -> Tree fails { Trouble } {
     match t {
         .Nothing => .Nothing,
-        .Word(w) => .Word(expand(w, vars)?),
-        .List(all) => .List([fill_in(x, vars)? for x in all]),
-        .Map(all) => .Map([(k.clone(), fill_in(v, vars)?) for (k, v) in all]),
+        .Word(w) => .Word(expand_at(w, vars, 0, mut missing)?),
+        .List(all) => .List([fill_in(x, vars, mut missing)? for x in all]),
+        .Map(all) => .Map([(k.clone(), fill_in(v, vars, mut missing)?) for (k, v) in all]),
     }
 }
 
@@ -85,9 +100,9 @@ priv fn in_name(c: u8, first: bool) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A
 
 /// `$NAME`, `${NAME}`, and with a word for when it is missing `${NAME:-word}`, `${NAME:?why}` or `${NAME:+word}`.
 /// Without the colon, an empty variable counts as there. `$$` is a dollar.
-pub fn expand(text: str, vars: Map<str, str>) -> str fails { Trouble } { expand_at(text, vars, 0)? }
+pub fn expand(text: str, vars: Map<str, str>) -> str fails { Trouble } { let missing: Vec<str> = []; expand_at(text, vars, 0, mut missing)? }
 
-priv fn expand_at(text: str, vars: Map<str, str>, depth: u64) -> str fails { Trouble } {
+priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<str>) -> str fails { Trouble } {
     if depth > 16 { fail trouble("\"$text\" has too many variables inside each other") }
     let b = std.bytes.of_str(text)
     let out = ""
@@ -106,7 +121,7 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64) -> str fails { Tro
         let name = text[start..i].clone()
         if name == "" { fail trouble("\"$text\" has a $$ that starts no variable; write $$$$ for the sign itself") }
         let value = vars.lookup(name)
-        if !braced { out.push(value ?? ""); continue }
+        if !braced { if value is .None && !missing.contains(name) { missing.push(name.clone()) }; out.push(value ?? ""); continue }
         // Up to the brace that closes this one.
         let rest = i
         let open: u64 = 1
@@ -118,12 +133,12 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64) -> str fails { Tro
         if open != 0 { fail trouble("\"$text\" has a $${ without its }") }
         let more = text[rest..i].clone()
         i += 1
-        if more == "" { out.push(value ?? ""); continue }
+        if more == "" { if value is .None && !missing.contains(name) { missing.push(name.clone()) }; out.push(value ?? ""); continue }
         let strict = more.starts_with(":")
         let op = if strict { more[1..].clone() } else { more.clone() }
         let there = if value is .Some(v) { !strict || v != "" } else { false }
-        if op.starts_with("-") { out.push(if there { value ?? "" } else { expand_at(op[1..].clone(), vars, depth + 1)? }) }
-        else if op.starts_with("+") { out.push(if there { expand_at(op[1..].clone(), vars, depth + 1)? } else { "" }) }
+        if op.starts_with("-") { out.push(if there { value ?? "" } else { expand_at(op[1..].clone(), vars, depth + 1, mut missing)? }) }
+        else if op.starts_with("+") { out.push(if there { expand_at(op[1..].clone(), vars, depth + 1, mut missing)? } else { "" }) }
         else if op.starts_with("?") { if !there { fail trouble("the variable $name is missing${if op.len() > 1 { ": ${op[1..]}" } else { "" }}") }; out.push(value ?? "") }
         else { fail trouble("\"$text\" has a variable that cannot be read") }
     }

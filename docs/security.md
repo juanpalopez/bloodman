@@ -38,8 +38,8 @@ group: Know it
 
 | Area | Not there yet |
 | --- | --- |
-| Commands | `build`, `push`, `load`, `login`, `cp`, compose, restart policies |
-| Network | UDP ports, IPv6, lookup of containers by name, published ports for sandboxes |
+| Commands | `build`, `push`, `load`, `login`, `cp` |
+| Network | UDP ports, IPv6, published ports for sandboxes |
 | Platforms | There is no version for Windows or for Macs with Intel processors. ARM was only tested in the virtual machines on a Mac. |
 | Rights | Running without root |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |

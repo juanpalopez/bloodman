@@ -1,0 +1,4 @@
+services:
+  a: {image: "a:1", environment: [A=1, B=2], ports: ["1:1"], volumes: ["./x:/x", "vol:/y"], command: [one, two], labels: {k: v}}
+  b: {image: b}
+volumes: {vol: }

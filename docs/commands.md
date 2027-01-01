@@ -41,13 +41,14 @@ Each data directory has its own images, containers and volumes.
 | `--rm` | Delete the container when it ends |
 | `--name NAME` | A name to call it by |
 | `-e`, `--env K=V` | Set a variable. `-e K` alone passes on its value from your shell. |
-| `-v`, `--volume HERE:THERE[:ro]` | Share a directory, whose path starts with `/` or `.`, or a named volume |
-| `-p`, `--publish [ADDRESS:]HOST:INSIDE` | Open a TCP port |
+| `-v`, `--volume HERE:THERE[:ro]` | Share a directory, whose path starts with `/` or `.`, or a named volume. A new volume starts with what the image has at that place. `THERE` alone makes a volume without a name. |
+| `-p`, `--publish [ADDRESS:]HOST:INSIDE` | Open a TCP port. With the port inside alone, Bloodman picks a free one out here, and `ps` shows it. |
 | `-w`, `--workdir DIR` | The directory to start in |
 | `-u`, `--user USER[:GROUP]` | The user to run as, by name or number |
 | `--entrypoint PROGRAM` | Replace the image's program. `""` removes it. |
 | `-h`, `--hostname NAME` | The name of the machine inside. By default the start of the ID. |
-| `--network bridge`, `none` or `host` | How it is connected. By default `bridge`. |
+| `--network bridge`, `none`, `host` or `NAME` | How it is connected. By default `bridge`. A network of your own can be given more than once. |
+| `--network-alias NAME` | Another name for it in its networks |
 | `-m`, `--memory SIZE` | The most memory, such as `512m` or `2g` |
 | `--cpus N` | The most processor time, such as `1.5` |
 | `--pids-limit N` | The most processes. By default 2048. |
@@ -61,6 +62,11 @@ Each data directory has its own images, containers and volumes.
 | `--device HERE[:THERE[:rwm]]` | Give it a device, such as `/dev/fuse` |
 | `--privileged` | Give it all capabilities and devices, without the system call filter |
 | `--init` | Put a small first process before the program, which passes on signals and clears up ended processes |
+| `--restart RULE` | When to start it again: `no`, `always`, `unless-stopped`, `on-failure` or `on-failure:N`. Not after the machine was restarted. |
+| `--health-cmd LINE` | A shell command that tells whether the program works, in place of the image's own check |
+| `--health-interval`, `--health-timeout`, `--health-start-period`, `--health-start-interval`, `--health-retries` | When and how often to check, such as `30s` |
+| `--no-healthcheck` | Don't check |
+| `--stop-signal S`, `--stop-timeout SECONDS` | How `stop` asks it to end, and how long it waits |
 | `-l`, `--label K=V` | A note of your own, shown by `inspect` |
 | `--security-opt no-new-privileges` | Keep programs from gaining rights. The only value it takes. |
 | `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md). `-` reads the input. |
@@ -74,7 +80,7 @@ Each data directory has its own images, containers and volumes.
 | `restart [-t SECONDS] NAME ...` | Stop them and start them again |
 | `stop [-t SECONDS] NAME ...` | Ask the program to end, and end it after 10 seconds or `-t` |
 | `kill [-s SIGNAL] NAME ...` | Send a signal, by default `KILL` |
-| `rm [-f] NAME ...` | Delete containers. `-f` stops them first. |
+| `rm [-f] [-v] NAME ...` | Delete containers. `-f` stops them first, `-v` also deletes their volumes without a name. |
 | `logs [-f] NAME` | Print the output so far. `-f` goes on with what follows. |
 | `exec [OPTIONS] NAME COMMAND ...` | Run another command inside |
 | `top NAME` | List the processes inside |
@@ -83,6 +89,42 @@ Each data directory has its own images, containers and volumes.
 | `pause NAME ...`, `unpause NAME ...` | Freeze the processes, and let them go on |
 
 `exec` takes `-i`, `-t`, `-e`, `-w` and `-u` as `run` does. For containers it also takes `-d`; for sandboxes it doesn't.
+
+## Networks and volumes
+
+Containers in a network of your own find each other by name, and containers outside don't reach them.
+
+| Command | What it does |
+| --- | --- |
+| `network ls [-q] [--json or --yaml]` | List your networks |
+| `network create NAME ...`, `network rm NAME ...` | Make them, and delete those that no container uses |
+| `volume ls [-q] [--json or --yaml]` | List the volumes, and who uses them |
+| `volume create NAME ...`, `volume rm NAME ...` | Make them, and delete those that no container uses, with all in them |
+
+## Compose commands
+
+[Run a Compose project](compose.md) explains them. Options of `compose` itself go before its command: `bloodman compose -p shop ps`.
+
+| Option of `compose` | Meaning |
+| --- | --- |
+| `-f`, `--file FILE` | The Compose file. Can be given more than once. |
+| `-p`, `--project-name NAME` | The project's name. By default that in the file, or the directory's. |
+| `--profile NAME` | Take in the services with this profile too |
+| `--env-file FILE`, `--project-directory DIR` | The variables in place of `.env`, and where relative paths start |
+
+| Command | What it does |
+| --- | --- |
+| `up [-d] [SERVICE ...]` | Make and start what is missing or has changed. Also takes `--wait`, `--wait-timeout`, `--scale SERVICE=N`, `--force-recreate`, `--no-recreate`, `--no-deps`, `--no-start`, `--pull always`, `missing` or `never`, `--remove-orphans`, `-t`, `--abort-on-container-exit`, `--exit-code-from SERVICE` and `--no-log-prefix`. |
+| `down [-v] [--remove-orphans] [-t SECONDS] [SERVICE ...]` | End and delete the containers and networks, with `-v` the volumes too |
+| `ps [-a] [-q] [--services] [--json or --yaml]` | List its containers |
+| `logs [-f] [--tail N] [--no-log-prefix] [SERVICE ...]` | Print what they said |
+| `exec [OPTIONS] SERVICE COMMAND ...` | Run another command in a service. `-T` goes without a terminal, `--index N` picks one of several. |
+| `run [--rm] [-d] [OPTIONS] SERVICE [COMMAND ...]` | Run a command in a new container of the service, without its ports unless you give `--service-ports` |
+| `create`, `start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `top` | As for containers, for all services or those you name |
+| `pull [SERVICE ...]` | Download the images |
+| `port SERVICE PORT` | Print where a port of the service is open out here |
+| `config [--json] [-q]` | Print the files put together. `--services`, `--volumes`, `--networks`, `--images` and `--profiles` list names. |
+| `ls [-a] [-q] [--json or --yaml]` | List the projects on this machine |
 
 ## Sandbox commands
 

@@ -85,6 +85,8 @@ pub struct Volume { pub source: str, pub target: str, pub read_only: bool }
 /// Reads `/here:/there`, `name:/there`, either with `:ro`.
 pub fn parse_volume(word: str) -> Volume fails { Trouble } {
     let p = word.split(":")
+    // A place inside alone gets a volume of its own, whose name comes with the container.
+    if p.len() == 1 && word.starts_with("/") && word != "/" { return Volume { source: "", target: word.clone(), read_only: false } }
     let bad = p.len() < 2 || p.len() > 3 || p[0] == "" || !p[1].starts_with("/") || p[1] == "/"
     if bad || (p.len() == 3 && p[2] != "ro" && p[2] != "rw") { fail trouble("\"$word\" should look like /here:/there or name:/there, with :ro to keep it from being changed") }
     if !p[0].starts_with("/") && !p[0].starts_with(".") { check_id(p[0])? }

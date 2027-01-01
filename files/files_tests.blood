@@ -90,7 +90,7 @@ test "the command line goes before the file" {
 
 test "a setting that would be ignored is an error" {
     assert why_not("{image: a, memory: 1g}").contains("does not know")
-    assert why_not("{image: a, restart: always}").contains("cannot do")
+    assert why_not("{image: a, build: .}").contains("cannot do")
     assert why_not("{services: {a: {image: b}}}").contains("Compose file")
     assert why_not("{image: a, x-bloodman: {alow: [dev]}}").contains("alow")
     assert why_not("{image: a, volumes: [{type: bind, source: /a, target: /b, selinux: z}]}").contains("selinux")

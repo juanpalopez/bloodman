@@ -45,12 +45,13 @@ When the file names an image, the words after the options are the command. Other
 | `ports`, `volumes`, `tmpfs`, `devices` | `--publish`, `--volume`, `--tmpfs`, `--device`. The long forms of ports and volumes work too. |
 | `network_mode`, `extra_hosts`, `dns` | `--network`, `--add-host`, `--dns` |
 | `mem_limit`, `cpus`, `pids_limit`, `ulimits` | `--memory`, `--cpus`, `--pids-limit`, `--ulimit`. `deploy.resources.limits` works too. |
+| `restart`, `healthcheck`, `stop_signal`, `stop_grace_period` | `--restart`, the `--health-...` options, `--stop-signal`, `--stop-timeout` |
 | `cap_add`, `cap_drop`, `security_opt`, `privileged`, `read_only`, `init` | The options of the same names |
 | `tty`, `stdin_open` | `--tty`, `--interactive` |
 
 Bloodman refuses a setting it doesn't know or can't do yet, so a misspelled limit doesn't pass unnoticed. Settings that start with `x-` are yours and are left alone, and so is `expose`.
 
-A whole Compose file, with `services:`, can't be started yet.
+A whole Compose file, with `services:`, is for [`bloodman compose`](compose.md).
 
 ## Variables
 
@@ -62,7 +63,7 @@ A whole Compose file, with `services:`, can't be started yet.
 | `${NAME:?why}` | Stop with the message `why` when it is missing or empty |
 | `${NAME:+word}` | `word` when it has a value, and nothing otherwise |
 
-Without the colon, an empty variable counts as one that is there. `sudo` removes most variables, so pass them on with `sudo NAME=value bloodman ...`. A `.env` file is not read.
+Without the colon, an empty variable counts as one that is there. `sudo` removes most variables, so pass them on with `sudo NAME=value bloodman ...`. A `.env` file is read only for [projects](compose.md).
 
 ## Sandboxes
 

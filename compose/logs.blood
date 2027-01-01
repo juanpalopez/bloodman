@@ -1,0 +1,77 @@
+/// Prints what several containers say, each line with the name of who said it.
+namespace bloodman
+
+/// Follows the log of one container.
+pub struct Follower {
+    pub c: Container
+    pub label: str = ""
+    /// How much of the log is from before, and not to be printed.
+    pub skip: u64 = 0
+    log: i32 = -1
+    /// What was read and not yet printed, of the log and of the last line of each stream.
+    left: std.bytes.Bytes = std.bytes.Bytes.new()
+    lines: Vec<Vec<u8>> = []
+    lines_of: Vec<bool> = []
+    out: Vec<u8> = []
+    err: Vec<u8> = []
+    pub over: bool = false
+}
+
+pub fn follower(c: Container, label: str) -> Follower { Follower { c: c.clone(), label: label.clone() } }
+
+/// The name of a container without that of its project, filled up so that all are as wide.
+pub fn short_labels(project: str, all: Vec<Container>) -> Vec<str> {
+    let names = [if c.name.starts_with("$project-") { c.name[project.len() + 1..].clone() } else { c.name.clone() } for c in all]
+    let wide: u64 = 0
+    for n in names { wide = std.num.max<u64>(wide, n.len()) }
+    [pad(n, wide + 1) for n in names]
+}
+
+/// Takes in what is new in the log, as whole lines.
+pub fn Follower.read_more(mut f: Follower, e: Engine) needs { System } fails { Trouble } {
+    if f.log < 0 { f.log = open_fd("${box_of(e, f.c.id)}/log", O_RDONLY) catch { Trouble { .. } => return } }
+    let part = [0u8; 65536]
+    while f.skip > 0 {
+        let n = read_fd(f.log, mut part[..std.num.min<u64>(f.skip, 65536)])
+        if n == 0 { return }
+        f.skip -= n
+    }
+    loop {
+        let n = read_fd(f.log, mut part)
+        if n == 0 { break }
+        f.left.push_bytes(part[..n])
+        let i: u64 = 0
+        while next_entry(f.left.view_of(), i)? is .Some(x) {
+            for at in x.from..x.to {
+                let b = f.left.view_of()[at]
+                if b != '\n' { if x.is_error { f.err.push(b) } else { f.out.push(b) }; continue }
+                f.lines.push(if x.is_error { f.err.clone() } else { f.out.clone() })
+                f.lines_of.push(x.is_error)
+                if x.is_error { f.err.clear() } else { f.out.clear() }
+            }
+            i = x.to + 1
+        }
+        let rest: std.bytes.Bytes = std.bytes.Bytes.new()
+        rest.push_bytes(f.left.view_of()[i..])
+        f.left = rest
+    }
+}
+
+/// Prints the lines that came, or the last `tail` of them. At the end also a line that was never finished.
+pub fn Follower.print(mut f: Follower, tail: Option<u64>, at_end: bool) needs { System } {
+    if at_end {
+        if !f.out.is_empty() { f.lines.push(f.out.clone()); f.lines_of.push(false); f.out.clear() }
+        if !f.err.is_empty() { f.lines.push(f.err.clone()); f.lines_of.push(true); f.err.clear() }
+    }
+    let first = if tail is .Some(n) { f.lines.len() - std.num.min<u64>(n, f.lines.len()) } else { 0 }
+    let text: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in first..f.lines.len() {
+        if f.label != "" { text.push_str(f.label); text.push_str("| ") }
+        text.push_bytes(f.lines[i].view_of())
+        text.push_str("\n")
+        // Each stream goes where it came from, and in order.
+        if i + 1 == f.lines.len() || f.lines_of[i + 1] != f.lines_of[i] { let _ = write_fd(if f.lines_of[i] { 2 } else { 1 }, text.view_of()); text.clear() }
+    }
+    f.lines = []
+    f.lines_of = []
+}

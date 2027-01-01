@@ -147,6 +147,8 @@ pub fn make_container(e: Engine, w: Words) -> Container needs { System } fails {
     for p in wishes.publish { let _ = parse_port(p)? }
     if !wishes.publish.is_empty() && (network == "none" || network == "host") { fail trouble("--publish does not go with --network $network") }
     let image = need_image(e, w.rest[0])?
+    wishes.publish = [choose_port(p)? for p in wishes.publish]
+    wishes.volumes = [if v.contains(":") { v.clone() } else { "${new_id()?}:$v" } for v in wishes.volumes]
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
@@ -182,7 +184,8 @@ pub fn failure_code(what: str) -> i32 {
     if what.contains("not found") || what.contains("no such file") { 127 } else if what.contains("permission denied") { 126 } else { 125 }
 }
 
-priv fn launch(e: Engine, mut c: Container, detach: bool) -> i32 needs { System } fails { Trouble } {
+/// Starts a new container, and stays with it unless it is to run on its own.
+pub fn launch(e: Engine, mut c: Container, detach: bool) -> i32 needs { System } fails { Trouble } {
     if !detach {
         return keep(e, mut c, true, -1) catch {
             Trouble { what } => {
@@ -305,7 +308,7 @@ pub fn kill_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "force", "", "f=force", 99)?
+    let w = split_words(args, "force volumes", "", "f=force v=volumes", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
         tell_warnings(e, c)
@@ -319,6 +322,7 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
         for _ in 0..500 { if !keeper_lives(c) { break }; std.time.sleep(std.time.millis(10)) }
         clean_up(e, c)
         remove_box(e, c.id)
+        if w.has("volumes") { remove_own_volumes(e, c) }
         out("$word\n")
     }
 }

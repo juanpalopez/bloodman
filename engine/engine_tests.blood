@@ -12,12 +12,12 @@ test "sizes and CPUs" {
 test "volumes and ports" {
     assert parse_volume("/a:/b:ro")?.read_only
     assert !parse_volume("box:/b")?.read_only
-    for bad in ["/a", "/a:b", "/a:/", "/a:/b:x", "a/b:/c", ":/b"] { assert (try parse_volume(bad)).is_err() }
+    for bad in ["/", "/a:b", "/a:/", "/a:/b:x", "a/b:/c", ":/b"] { assert (try parse_volume(bad)).is_err() }
     let p = parse_port("127.0.0.1:8080:80")?
     assert p.address == 0x7f000001
     assert p.outside == 8080
     assert p.inside == 80
-    for bad in ["80", "0:80", "80:70000", "a:1:2", "53:53/udp"] { assert (try parse_port(bad)).is_err() }
+    for bad in ["0", "80/udp", "0:80", "80:70000", "a:1:2", "53:53/udp"] { assert (try parse_port(bad)).is_err() }
 }
 
 test "capabilities are added and dropped" {

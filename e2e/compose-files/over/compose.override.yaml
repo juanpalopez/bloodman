@@ -1,0 +1,2 @@
+services:
+  a: {image: "a:2", environment: {B: 3, C: 4}, ports: ["2:2", "1:1"], volumes: ["./z:/x:ro"], command: three, depends_on: [b], labels: [m=n]}

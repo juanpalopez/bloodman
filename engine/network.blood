@@ -122,14 +122,31 @@ pub fn resolver_for(text: str, uplink: str) -> str {
 
 pub struct Port { pub address: u32, pub outside: u16, pub inside: u16 }
 
-/// Reads `8080:80`, or `127.0.0.1:8080:80` for this machine only.
+/// Reads `8080:80`, or `127.0.0.1:8080:80` for this machine only. Without a port out here, as in `80` or
+/// `127.0.0.1::80`, that is zero, and `choose_port` finds one.
 pub fn parse_port(word: str) -> Port fails { Trouble } {
     let w = if word.ends_with("/tcp") { word[..word.len() - 4].clone() } else { word.clone() }
     let p = w.split(":")
-    if w.contains("/") || p.len() < 2 || p.len() > 3 { fail trouble("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80; only TCP can be published") }
+    if p.len() == 1 && !w.contains("/") { return Port { address: 0, outside: 0, inside: port_number(w)? } }
+    if w.contains("/") || p.len() > 3 { fail trouble("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80; only TCP can be published") }
     let address: u32 = 0
     if p.len() == 3 { address = address_bits(p[0])? }
-    Port { address, outside: port_number(p[p.len() - 2])?, inside: port_number(p[p.len() - 1])? }
+    Port { address, outside: if p.len() == 3 && p[1] == "" { 0 } else { port_number(p[p.len() - 2])? }, inside: port_number(p[p.len() - 1])? }
+}
+
+/// The same word with a free port out here where it named none.
+pub fn choose_port(word: str) -> str needs { System } fails { Trouble } {
+    let p = parse_port(word)?
+    if p.outside != 0 { return word.clone() }
+    let start = std.num.parse_u64_radix(new_id()?[..8], 16) ?? 0
+    for i in 0..1000u64 {
+        let n = (32768 + (start + i) % 28000).to_u16()
+        let Ok(fd) = try listen_on(Port { outside: n, ..p }) else { continue }
+        close_fd(fd)
+        let parts = word.split(":")
+        return "${if parts.len() == 3 { "${parts[0]}:" } else { "" }}$n:${p.inside}"
+    }
+    fail trouble("there is no free port for $word")
 }
 
 pub fn port_number(text: str) -> u16 fails { Trouble } {
