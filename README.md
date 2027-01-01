@@ -62,13 +62,14 @@ General:
 - There is no `build`, `load`, `push`, compose, UDP ports, IPv6, or running without root.
 - Layers packed with zstd are refused, and so are file names that are not UTF-8.
 - The runtime has no systemd cgroup driver, SELinux labels for mounts, or ID-mapped mounts. 32-bit system calls are refused.
-- Hooks and user namespaces are written but not tested. Podman has not been tried.
+- It has been tested under Docker, Podman (with cgroup v1) and containerd. Hosts with cgroup v2, ARM and a real Kubernetes cluster have not been tried. `cp` is missing.
 
 Sandboxes:
 
 - Programs inside must use the proxy variables (`HTTPS_PROXY`), as curl, git, pip and npm do. Others have no network.
 - The proxy trusts the host name a program asks for, and does not look inside encrypted traffic. An allowed host that serves many sites, such as a CDN, may be a way to others. Any allowed host can receive what the agent can read.
-- The agent can change everything in the workspace, including `.git/hooks` and scripts that you may run later outside. Look at its changes first, or share the directory with `:ro`.
+- The agent can change the files in the workspace, such as scripts, Makefiles and editor settings that you may run later outside. Look at its changes first, or share the directory with `:ro`.
+- Git data is protected: `.git` and what its settings point to cannot be changed from inside, unless you give `--share-git`. Commits made inside stay there; `bloodman exec NAME git bundle create - main > work.bundle` brings them out. A new repository that the agent makes in the workspace is reported when the sandbox stops, so do not use Git in there before looking at it.
 - Logging in to a service inside the sandbox puts that login inside. Only `--key` keeps it out.
 
 This code is new and has had no security review. Do not rely on it yet to hold hostile programs.
@@ -91,4 +92,8 @@ It has no Blood packages as dependencies. `curl` does the downloads and the requ
     blood test
     sudo bash e2e/docker.sh out/bloodman     # the same containers under real Docker with runc and with Bloodman, compared
     sudo bash e2e/engine.sh out/bloodman
+    sudo bash e2e/podman.sh out/bloodman
+    sudo bash e2e/containerd.sh out/bloodman
+    sudo bash e2e/compare.sh out/bloodman    # the same commands to Bloodman, Docker and Podman
+    sudo bash e2e/bench.sh out/bloodman
     sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
