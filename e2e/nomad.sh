@@ -152,6 +152,16 @@ import json, sys, urllib.request
 get = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 for s in json.load(sys.stdin): print(get("http://%s:%d/" % (s["Address"], s["Port"]), timeout=5).read().decode().strip())'
 }
+# Docker sometimes hears too late that it was the memory that ended a container, with runc as often as with Bloodman.
+# So there are up to four tries.
+greedy() { # RUNTIME
+  local said
+  for try in 1 2 3 4; do
+    batch "$1" "greedy$try" 'tail /dev/zero' "" >"$BOX/$1.g"; go "$BOX/$1.g" >/dev/null
+    said=$(how "greedy$try-$1"); [[ "$said" == *"'true'"* ]] && break
+  done
+  echo "$said"
+}
 run() { # RUNTIME
   local r=$1 a
   web $r one >"$BOX/$r.nomad"; go "$BOX/$r.nomad"
@@ -177,7 +187,7 @@ run() { # RUNTIME
   batch $r sum 'echo $((6 * 7)); echo said >&2' "" >"$BOX/$r.b"; go "$BOX/$r.b"
   say "a batch job" how "sum-$r"; a=$(alloc "sum-$r"); say "its output" sh -c "'$NOMAD' alloc logs $a; '$NOMAD' alloc logs -stderr $a"
   batch $r bad 'exit 7' "" 2 >"$BOX/$r.b"; go "$BOX/$r.b"; say "a job that fails and is tried again" how "bad-$r"
-  batch $r greedy 'tail /dev/zero' "" >"$BOX/$r.b"; go "$BOX/$r.b"; say "too much memory" how "greedy-$r"
+  say "too much memory" greedy $r
   batch $r strict 'id; grep -E CapEff /proc/self/status; touch /x 2>&1; sysctl -n net.core.somaxconn; grep -c . /etc/hosts' 'readonly_rootfs = true
         cap_drop = ["all"]
         sysctl = { "net.core.somaxconn" = "777" }

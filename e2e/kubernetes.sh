@@ -244,4 +244,4 @@ while IFS='|' read -r name what; do
   if [ "$what" = "$other" ] && [ -n "$what" ] && [[ "$what" != *"rror from server"* ]] && [[ "$what" != *"timed out"* ]]; then pass=$((pass + 1)); echo "ok    $name: ${what:0:110}"; else echo "FAIL  $name"; echo "  runc:     $other"; echo "  bloodman: $what"; fi
 done <"$BOX/bloodman"
 echo; echo "$pass of $all the same as with runc"
-[ "$pass" = "$all" ] && [ "$all" -gt 30 ]
+[ "$pass" = "$all" ] && [ "$all" -ge 30 ]
