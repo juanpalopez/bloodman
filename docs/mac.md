@@ -16,7 +16,7 @@ Linux aarch64
 
 Containers need Linux, so they run in a small virtual machine that Bloodman makes at the first command. Each sandbox gets a virtual machine of its own, directly on the Mac.
 
-[Install](install.md) says how to get Bloodman. It uses QEMU from Homebrew, and Apple's hypervisor.
+[Install](install.md) says how to get Bloodman. It uses QEMU from Homebrew, and Apple's hypervisor. Sandboxes need Homebrew in its usual place, `/opt/homebrew`.
 
 ## The machine for containers
 
