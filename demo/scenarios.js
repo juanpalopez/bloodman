@@ -6,7 +6,6 @@
 const kinds = [
  {
   "id": "sandbox",
-  "short": "Sandbox",
   "watch": "Watch a sandbox",
   "name": "Sandbox",
   "line": "A small computer inside yours",
@@ -257,7 +256,6 @@ const kinds = [
  },
  {
   "id": "container",
-  "short": "Container",
   "watch": "Watch a container",
   "name": "Regular container",
   "line": "A program in a box on your Linux",

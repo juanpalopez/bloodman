@@ -64,9 +64,14 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 /* The run: what is typed on the left, and what came of it on the right. */
 #run{margin-top:24px;scroll-margin-top:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:12px 16px;background:var(--slate)}
-#switch{display:flex;padding:3px;background:var(--obsidian);border-radius:12px}
-.top #switch button{min-height:42px;border-radius:9px;color:#c4c4c8}
-.top #switch [aria-pressed=true]{background:var(--surface);color:var(--obsidian)}
+#switch{display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;gap:20px;padding:14px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+#switch button{min-height:48px;padding:6px 10px;background:none;border:0;border-radius:10px;color:var(--muted);font-size:20px;font-weight:600;text-align:left}
+#switch button:first-child{text-align:right}
+#switch button:hover,#switch [aria-pressed=true]{color:var(--surface)}
+#switch i{display:block;height:44px;padding:4px;border:2px solid var(--surface);border-radius:22px;cursor:pointer}
+#switch i::before{content:"";display:block;width:32px;height:32px;border-radius:50%;background:var(--surface);transition:transform .2s}
+#switch.right i::before{transform:translateX(40px)}
+@media(prefers-reduced-motion:reduce){#switch i::before{transition:none}}
 #examples{display:flex;flex-wrap:wrap;gap:6px;margin-right:auto}
 .top button{min-height:44px;padding:8px 16px;background:transparent;border:1px solid transparent;border-radius:10px;font-weight:500}
 .top button:hover{border-color:var(--edge)}
@@ -141,7 +146,7 @@ footer p{max-width:80ch}
   #say{padding-inline:16px}#who span{padding-inline:12px;font-size:13px}
   #say{min-height:92px}
   .top{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:10px 12px}
-  #switch{grid-column:1/3}.top #switch button{flex:1;padding-inline:8px;text-align:center}
+  #switch{grid-template-columns:auto 72px auto;justify-content:center;gap:8px;padding:10px 12px}#switch button{padding-inline:4px;font-size:17px}#switch.right i::before{transform:translateX(28px)}
   #examples{flex-wrap:nowrap;overflow-x:auto}#examples button{flex:none;padding-inline:12px;font-size:15px}
   .top #play{min-width:44px;width:44px;flex:none;padding:0;font-size:0;gap:0}
 }
@@ -159,7 +164,8 @@ footer p{max-width:80ch}
   </div>
   <div class="kinds" id="kinds" role="group" aria-label="Sandbox or regular container"></div>
   <section id="run" aria-label="The demo" hidden>
-    <div class="top"><div id="switch" role="group" aria-label="Sandbox or container"></div><div id="examples" role="group" aria-label="Example"></div><button id="play"></button></div>
+    <div id="switch" role="group" aria-label="Sandbox or container"><button></button><i></i><button></button></div>
+    <div class="top"><div id="examples" role="group" aria-label="Example"></div><button id="play"></button></div>
     <div class="body">
       <div class="term">
         <div id="who"><span>You, on your machine</span><span></span></div>
@@ -342,8 +348,9 @@ function choose(k, e, from = 0) {
   history.replaceState(null, '', `#${k.id}-${e.id}`);
   $('examples').innerHTML = k.examples.map(x => `<button aria-pressed="${x === e}">${x.name}</button>`).join('');
   [...$('examples').children].forEach((b, i) => b.onclick = () => { choose(k, k.examples[i]); $('examples').children[i].focus({preventScroll: true}); });
-  $('switch').innerHTML = kinds.map(x => `<button aria-pressed="${x === k}">${x.short}</button>`).join('');
-  [...$('switch').children].forEach((b, i) => b.onclick = () => { if (kinds[i] === kind) return; flip(kinds[i]); $('switch').children[i].focus({preventScroll: true}); });
+  $('switch').className = k === kinds[1] ? 'right' : '';
+  $('switch').querySelectorAll('button').forEach((b, i) => { b.textContent = kinds[i].name; b.ariaPressed = kinds[i] === k; b.onclick = () => kinds[i] === kind || flip(kinds[i]); });
+  $('switch').querySelector('i').onclick = () => flip(kinds.find(x => x !== kind));
   $('about').textContent = e.about;
   play(from);
 }
