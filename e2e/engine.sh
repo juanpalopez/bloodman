@@ -42,6 +42,17 @@ check "first process passes on signals" 'exited (9)' "$("$V" ps -a | grep -o 'ex
 "$V" run --name bad alpine nothere 2>/dev/null
 check "a container that did not start has ended" 'exited (127)' "$("$V" ps -a | grep -o 'exited (127)')"; "$V" rm bad >/dev/null
 
+# The kernel refuses to follow ".." while something is renamed anywhere, and asks to be asked again.
+mkdir "$BLOODMAN_DATA/busy"; python3 -I -c '
+import os, sys
+os.chdir(sys.argv[1]); os.mkdir("a"); parent = os.getppid()
+while os.getppid() == parent: os.rename("a", "b"); os.rename("b", "a")' "$BLOODMAN_DATA/busy" & BUSY=$!; sleep 0.3
+check "starts while files are renamed" "20" "$(for _ in $(seq 20); do "$V" run --rm --network none -v "$BLOODMAN_DATA/busy:/var/run/a/b" alpine echo ok 2>&1; done | grep -c '^ok')"
+mkdir "$BLOODMAN_DATA/linked"; printf 'FROM alpine\nRUN mkdir /users && mv /etc/passwd /etc/group /users && ln -s ../users/passwd ../users/group /etc\nUSER guest\n' >"$BLOODMAN_DATA/linked/Dockerfile"
+"$V" build -q -t linked "$BLOODMAN_DATA/linked" >/dev/null 2>&1
+check "and with the groups of the image" "20" "$(for _ in $(seq 20); do "$V" run --rm --network none --user 405 linked id -g 2>&1; done | grep -c '^100$')"
+kill $BUSY; wait $BUSY 2>/dev/null
+
 "$V" run -d --name web -p 127.0.0.1:18080:80 alpine sh -c 'echo started; while true; do printf "HTTP/1.0 200 OK\r\n\r\nweb works" | nc -l -p 80; done' >/dev/null
 sleep 0.5
 check "published port" "web works" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18080/)"

@@ -152,7 +152,11 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
             let _ = write_fd(tell, [number])
         }
         if wait_fd([line], [1], 200)[0] == 0 { continue }
-        if !f.fill() { fail trouble("${p.name} ended; see ${p.logs}") }
+        if !f.fill() {
+            // A virtual machine with too many connections hangs up on new ones, until old ones are gone.
+            if !begun && place_lives(e, p) { fail trouble("${p.name} did not take the command, maybe because it has too many connections; try again in a few seconds") }
+            fail trouble("${p.name} ended; see ${p.logs}")
+        }
         if !begun {
             let at = (try std.text.from_utf8_lossy(f.buf).find(nonce)).ok()
             if at == .None { continue }
