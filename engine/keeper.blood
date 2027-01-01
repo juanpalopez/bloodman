@@ -44,7 +44,10 @@ pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 need
     code?
 }
 
-pub fn remove_box(e: Engine, id: str) needs { System } { std.sys.Fs.remove_tree(box_of(e, id)) ?? () }
+pub fn remove_box(e: Engine, id: str) needs { System } {
+    let _ = try drop_name(e, id)
+    std.sys.Fs.remove_tree(box_of(e, id)) ?? ()
+}
 
 /// Readies the files of an ordinary container, and answers its config.
 priv fn build_container(e: Engine, c: Container) -> Spec needs { System } fails { Trouble } {

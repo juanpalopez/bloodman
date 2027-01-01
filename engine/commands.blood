@@ -102,12 +102,8 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
 pub fn save_new(e: Engine, mut c: Container) needs { System } fails { Trouble } {
     let lock = take_lock(e)?
     defer close_fd(lock)
-    let taken: Vec<str> = []
-    for o in all_containers(e) {
-        if c.name != "" && o.name == c.name { fail trouble("there is a container ${c.name} already; remove it with bloodman rm ${c.name}") }
-        taken.push(o.ip.clone())
-    }
-    if c.wishes.network == "bridge" { c.ip = free_address(taken)? }
+    take_name(e, c)?
+    if c.wishes.network == "bridge" { c.ip = free_address([o.ip.clone() for o in all_containers(e)])? }
     make_dirs(box_of(e, c.id))?
     chmod(box_of(e, c.id), 0o710)?
     save_container(e, c)?

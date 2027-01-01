@@ -74,6 +74,9 @@ ip link del bmnear0; ip netns del bmnear; kill $HERE
 check "secrets do not show in the list of processes" 0 "$(ps -eo args | grep -v "sh -c" | grep -c 'TOKEN=hush-hus[h]')"; wait $!
 check "but arrive" "hush-hush hush-hush" "$(cat "$BLOODMAN_DATA/told") $("$V" exec quiet sh -c 'echo $TOKEN')"; "$V" rm -f quiet >/dev/null
 check "exec leaves the person's terminal alone" 0 "$(script -qec "$V exec -u 1234 web true; stat -c %u \$(tty)" /dev/null </dev/null | tr -d '\r' | tail -1)"
+check "a name is free again after rm and --rm" "one two" "$(echo $("$V" run --name again --network none alpine echo one; "$V" rm again >/dev/null; "$V" run --rm --name again --network none alpine echo two; "$V" run --rm --name again --network none alpine true))"
+mv "$BLOODMAN_DATA/names" "$BLOODMAN_DATA/../names-gone-$$" 2>/dev/null
+check "a name from before names were kept" "125 kept" "$("$V" run --name web --network none alpine true >/dev/null 2>&1; echo $?) $("$V" exec web echo kept)"; rm -rf "$BLOODMAN_DATA/../names-gone-$$"
 "$V" exec web touch /mark
 check "stop" "web" "$("$V" stop -t 1 web)"
 check "status after stop" "exited (137)" "$("$V" ps -a | grep -o 'exited ([0-9?]*)')"

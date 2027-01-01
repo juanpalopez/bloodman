@@ -85,8 +85,40 @@ pub fn all_containers(e: Engine) -> Vec<Container> needs { System } {
     out
 }
 
+/// The container with this name. Each name is a file that holds an ID, so nobody has to read
+/// through all containers. A file may be left over from a container that is gone.
+pub fn named_container(e: Engine, name: str) -> Option<Container> needs { System } {
+    if (try check_id(name)).is_err() { return .None }
+    let c = read_container(e, std.sys.Fs.read_text("${e.data}/names/$name") ?? "-") ?? Container {}
+    if c.name == name { .Some(c) } else { .None }
+}
+
+/// Writes down whose name it is. Hold the lock.
+pub fn take_name(e: Engine, c: Container) needs { System } fails { Trouble } {
+    let dir = "${e.data}/names"
+    if !(std.sys.Fs.exists(dir) ?? false) {
+        // Containers from before there were such files.
+        make_dirs("$dir.new")?
+        for o in all_containers(e) { if o.name != "" { save_text("$dir.new/${o.name}", o.id)? } }
+        std.sys.Fs.rename("$dir.new", dir) catch { std.sys.IoError { kind, .. } => fail trouble("make $dir: $kind") }
+    }
+    if c.name == "" { return }
+    if named_container(e, c.name) is .Some(_) { fail trouble("there is a container ${c.name} already; remove it with bloodman rm ${c.name}") }
+    save_text("$dir/${c.name}", c.id)?
+}
+
+pub fn drop_name(e: Engine, id: str) needs { System } fails { Trouble } {
+    let .Some(c) = read_container(e, id) else { return }
+    if c.name == "" { return }
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    let file = "${e.data}/names/${c.name}"
+    if (std.sys.Fs.read_text(file) ?? "") == id { std.sys.Fs.remove(file) ?? () }
+}
+
 /// The container with this name, or the only one whose ID starts so.
 pub fn find_container(e: Engine, word: str) -> Container needs { System } fails { Trouble } {
+    if named_container(e, word) is .Some(c) { return c }
     let close: Vec<Container> = []
     for c in all_containers(e) {
         if c.name == word || c.id == word { return c.clone() }
