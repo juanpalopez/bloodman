@@ -114,7 +114,18 @@ priv fn mac_exec(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trou
         if a == "--interactive" || (short && a.contains("i")) { input = true }
     }
     tty = tty && has_terminal()
-    in_machine(e, joined(["exec"], args), tty, input || tty, false)?
+    // Only the Mac knows the value of a variable that is named alone.
+    let words: Vec<str> = ["exec"]
+    for i in 0..args.len() {
+        let flag = if i < at && args[i].starts_with("--env=") { "--env=" } else { "" }
+        let value = args[i][flag.len()..].clone()
+        if i >= at || (flag == "" && !(i > 0 && (args[i - 1] == "-e" || args[i - 1] == "--env"))) { words.push(args[i].clone()); continue }
+        let env: Vec<str> = []
+        pass_on(mut env, value)
+        // A name without a value here stays as it is, and leads to nothing there either.
+        words.push("$flag${if env.is_empty() { value } else { env[0].clone() }}")
+    }
+    in_machine(e, words, tty, input || tty, false)?
 }
 
 /// Splits the words of a command into those for the sandboxes here and those for the machine.

@@ -144,6 +144,8 @@ pub fn wait_ready(e: Engine, c: Container) needs { System } fails { Trouble } {
 pub fn exec_sandbox(e: Engine, c: Container, s: SandboxWishes, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let w = split_words(args, "interactive tty", "env workdir user", "i=interactive t=tty e=env w=workdir u=user", 1)?
     if w.rest.len() < 2 { fail trouble("exec: which command?") }
-    let r = request_for(c, s, w.rest.slice(1, w.rest.len()), w.all("env"), w.get("workdir"), w.get("user"), w.has("tty"))
+    let env: Vec<str> = []
+    for v in w.all("env") { pass_on(mut env, v) }
+    let r = request_for(c, s, w.rest.slice(1, w.rest.len()), env, w.get("workdir"), w.get("user"), w.has("tty"))
     run_inside(e, c, r, w.has("interactive"))?
 }

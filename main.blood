@@ -382,7 +382,7 @@ pub fn exec_command(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Tr
         own.args = w.rest.slice(1, w.rest.len())
         own.terminal = w.has("tty")
         own.size = .None
-        for e in w.all("env") { own.env.push(e.clone()) }
+        for e in w.all("env") { pass_on(mut own.env, e) }
         if w.get("cwd") != "" { own.cwd = w.get("cwd") }
         if w.get("workdir") != "" { own.cwd = w.get("workdir") }
         if w.get("user") != "" { own.user = find_user(read_record(s, id)?.rootfs, w.get("user"))? }
