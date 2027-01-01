@@ -26,9 +26,11 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
     let once = [layers[i].clone() for i in 0..layers.len() if !layers.slice(i + 1, layers.len()).contains(layers[i])]
     for l in once { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
     if lower == "" { lower = "none"; make_dirs("none")? }
-    // Without root, the marks of overlayfs are in attributes that users may set.
-    let more = if in_user_ns() { ",userxattr" } else { "" }
-    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work,redirect_dir=off,metacopy=off$more")
+    // Each layer has to hold whole files and directories, and no references to those below. Without root, the
+    // marks of overlayfs are in attributes that users may set; that turns both off, and the kernel refuses to
+    // have them named as well.
+    let more = if in_user_ns() { "userxattr" } else { "redirect_dir=off,metacopy=off" }
+    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work,$more")
     chdir(if back == "" { "/" } else { back })?
     done?
 }
