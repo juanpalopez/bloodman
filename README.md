@@ -10,12 +10,14 @@ Bloodman runs containers, and sandboxes for AI agents, on Linux. It is a single 
 
 ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](docs/images/sandbox.svg)
 
-```console
-$ sudo bloodman run --rm alpine echo hello
-hello
+Install it on Linux, then run a container:
+
+```bash
+curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
+sudo bloodman run --rm alpine echo hello
 ```
 
-[Install it](docs/install.md) on Linux on x86-64, as root. Then run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+[Install](docs/install.md) says what the script does and how to build Bloodman yourself. Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
 
 ## What it does
 

@@ -1,36 +1,65 @@
 ---
 title: Install
-description: "What Bloodman needs, and how to build it."
+description: "Install Bloodman with one command, and what it needs."
 order: 10
 group: Start
 ---
 
 # Install
 
-Bloodman runs on Linux on x86-64, as root. You build it from source with the Blood compiler, and the result is one static file.
+On Linux, one command installs Bloodman and the tools it calls:
+
+```bash
+curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
+```
+
+If you want [sandboxes](sandboxes.md) for AI agents, this also installs QEMU and what goes with it:
+
+```bash
+curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes
+```
+
+Then try it:
+
+```console
+$ sudo bloodman run --rm alpine echo hello
+docker.io/library/alpine:latest: getting 1 of 1 layers
+  192ef72f2d77 ready, 4 MB
+hello
+```
+
+To update, run the command again.
+
+## What the script does
+
+It downloads the program for your processor, checks its SHA-256, and puts it in `/usr/local/bin`. It installs missing tools with `apt`, `dnf`, `pacman`, `zypper` or `apk`, and shows their names first. It uses `sudo` for those two steps, unless you are root. It starts no service and changes no settings of its own.
+
+[Read the script](install.sh) before you run it, if you like. These change what it does:
+
+| Setting | Effect |
+| --- | --- |
+| `--sandboxes` | Also installs QEMU and `e2fsprogs` |
+| `--no-packages` | Installs only Bloodman, and names the tools that are missing |
+| `BLOODMAN_VERSION=0.1.0` | Installs that version instead of the latest |
+| `BLOODMAN_INSTALL_DIR=/opt/bin` | Puts the program in another folder |
+
+Settings in capitals go before `sh`, as in `curl … | BLOODMAN_VERSION=0.1.0 sh`.
 
 ## What you need
 
 | For | You need |
 | --- | --- |
-| Everything | Linux 5.12 or newer on x86-64, root, and `curl` |
+| Everything | Linux 5.12 or newer on x86-64 or ARM64, root, and `curl` |
 | Container networks | `ip` and `iptables` |
-| Sandboxes | `qemu-system-x86_64`, `qemu-img`, `mkfs.ext4`, and a kernel with its modules |
+| Sandboxes | QEMU for your processor, `qemu-img`, `mkfs.ext4`, and a kernel with its modules |
 | Fast sandboxes | `/dev/kvm`, which means a real machine or nested virtualization |
 | Building | Blood 0.0.29 and musl |
 
-On a Mac or on Windows, use a Linux virtual machine. ARM is partly prepared in the code, and untested.
+On a Mac or on Windows, use a Linux virtual machine. On ARM64, Bloodman has had far less testing than on x86-64.
 
-On Debian or Ubuntu, this installs all the tools:
+## Build it yourself
 
-```bash
-sudo apt install curl iproute2 iptables musl-dev
-sudo apt install qemu-system-x86 qemu-utils e2fsprogs   # only for sandboxes
-```
-
-## Build it
-
-Install Blood, get the source, and build:
+Install musl (`sudo apt install musl-dev` on Debian or Ubuntu) and Blood, get the source, and build:
 
 ```bash
 curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.29
@@ -43,17 +72,6 @@ sudo install -m 755 out/bloodman /usr/local/bin/bloodman
 ```
 
 Keep the `--target`. Sandboxes need a static build, because the same file is the first program to run inside the virtual machine.
-
-## Check it
-
-```console
-$ bloodman --version
-bloodman version 0.1.0
-$ sudo bloodman run --rm alpine echo hello
-docker.io/library/alpine:latest: getting 1 of 1 layers
-  192ef72f2d77 ready, 4 MB
-hello
-```
 
 ## A kernel for sandboxes
 

@@ -1,0 +1,197 @@
+name: Release
+
+# Builds the files of a release and installs them on several systems. It publishes them only when someone
+# starts it by hand from main with "publish" ticked; every other run is a rehearsal.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the version in package.blood (leave off for a rehearsal)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - CHANGELOG.md
+      - docs/install.sh
+      - package.blood
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      NAME: bloodman-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Read the version
+        run: |
+          version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
+          program=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' main.blood)
+          [ -n "$version" ] && [ "$version" = "$program" ] || { echo "::error::package.blood has '$version', main.blood has '$program'"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install Blood and musl
+        run: |
+          blood=$(sed -nE 's/^ *toolchain: "([0-9.]+)".*/\1/p' package.blood)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install-blood.sh" \
+            "https://raw.githubusercontent.com/anomalyco/blood/v$blood/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-dev
+      - run: blood test
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p "out/$NAME"
+          blood build -o "out/$NAME/bloodman" --target "$TARGET"
+          [ "$("out/$NAME/bloodman" --version)" = "bloodman version $VERSION" ]
+      - name: Pack with the licenses
+        run: |
+          cp LICENSE "out/$NAME/"
+          {
+            echo "bloodman contains parts of the Blood runtime, under these terms."
+            for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
+              printf '\n======== Blood: %s ========\n\n' "$file"
+              cat "$HOME/.blood/default/$file"
+            done
+          } > "out/$NAME/NOTICES.txt"
+          tar -czf "out/$NAME.tar.gz" -C out "$NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.NAME }}
+          path: out/${{ env.NAME }}.tar.gz
+          if-no-files-found: error
+
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: bloodman-*
+          merge-multiple: true
+          path: release
+      - run: |
+          shellcheck docs/install.sh tools/*.sh
+          cp docs/install.sh release/
+          cd release
+          sha256sum bloodman-linux-x86_64.tar.gz bloodman-linux-arm64.tar.gz install.sh | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  install:
+    name: install (${{ matrix.runner }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      BLOODMAN_BASE_URL: file://${{ github.workspace }}/release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Install as a normal user, and run a container
+        run: |
+          sh < release/install.sh
+          [ "$(sudo bloodman run --rm alpine echo hello)" = hello ]
+      - name: Refuse a changed download
+        run: |
+          sudo rm /usr/local/bin/bloodman
+          for file in release/bloodman-*.tar.gz; do echo changed >> "$file"; done
+          if sh < release/install.sh; then echo "::error::A changed download was installed."; exit 1; fi
+          [ ! -e /usr/local/bin/bloodman ]
+
+  # Checks the names of the packages, which differ from system to system.
+  systems:
+    name: install (${{ matrix.image }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'fedora:latest', 'archlinux:latest', 'opensuse/tumbleweed', 'alpine:latest']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Install with the sandbox tools
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/release:/release:ro" -e BLOODMAN_BASE_URL=file:///release "$IMAGE" sh -euc '
+            # What a person needs to have to fetch the script at all.
+            if ! command -v curl; then
+              if command -v apt-get; then apt-get update -qq; apt-get install -y -qq curl; else apk add curl; fi
+            fi
+            if command -v zypper; then zypper --non-interactive install tar gzip gawk; fi
+            sh -s -- --sandboxes < /release/install.sh
+            PATH=$PATH:/usr/sbin:/sbin
+            for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4; do command -v "$tool"; done'
+
+  publish:
+    if: inputs.publish
+    needs: [build, install, systems]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      # Lets anyone check where a file was built: gh attestation verify FILE -R juanpalopez/bloodman
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release/*
+      # gh uploads to a draft and publishes last, so a failed run leaves no half-filled release.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are published from main only."; exit 1; }
+          awk -v heading="## [$VERSION]" '/^## / { inside = (index($0, heading) == 1); next } inside' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "::error::CHANGELOG.md has no notes for $VERSION"; exit 1; }
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Bloodman $VERSION" --notes-file notes.md release/*
