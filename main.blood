@@ -139,7 +139,13 @@ pub fn main() -> u8 {
     provide { System } {
         if std.os.target() is .MacOs { return mac_main(std.os.args()).to_u8() }
         if my_pid() == 1 && std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()) == "/init" { guest_main(); return 1 }
-        let args = std.os.args()
+        // Copied byte by byte: a plain clone still points to where `show_as` writes.
+        let args: Vec<str> = []
+        for a in std.os.args() {
+            let own: std.bytes.Bytes = std.bytes.Bytes.new()
+            own.push_bytes(std.bytes.of_str(a))
+            args.push(std.text.from_utf8_lossy(own.view_of()))
+        }
         if my_pid() == 1 && args.len() > 1 && args[0] == "--" { exit_now(first_process(args.slice(1, args.len()))) }
         let s = Setup {}
         let code = try { command(args, mut s)? } catch {
@@ -196,8 +202,8 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "pull" => { pull_command(e, more)?; 0 }
         "images" => { images_command(e, more)?; 0 }
         "rmi" => { remove_image_command(e, more)?; 0 }
-        "run" => { run_sealed(all_args(args))?; told_as_shell(try run_command(e, more, false)) }
-        "create" => told_as_shell(try run_command(e, more, true)),
+        "run" => { run_sealed(all_args(args))?; show_as("bloodman run"); told_as_shell(try run_command(e, more, false)) }
+        "create" => { show_as("bloodman create"); told_as_shell(try run_command(e, more, true)) }
         "start" => { run_sealed(all_args(args))?; start_command(e, more)? }
         "restart" => { run_sealed(all_args(args))?; restart_command(e, more)?; 0 }
         "wait" => { wait_command(e, more)?; 0 }
@@ -209,6 +215,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "logs" => { logs_command(e, more)?; 0 }
         "exec" => {
             run_sealed(all_args(args))?
+            show_as("bloodman exec")
             exec_by_name(e, more) catch { Trouble { what } => {
                 std.sys.Stdio.eprintln("bloodman: $what")
                 if failure_code(what) == 125 { 1 } else { failure_code(what) }
@@ -218,7 +225,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "kill" => { kill_command(e, more)?; 0 }
         "rm" => { remove_command(e, more)?; 0 }
         "inspect" => { inspect_command(e, more)?; 0 }
-        "sandbox" => { run_sealed(all_args(args))?; sandbox_command(e, more)? }
+        "sandbox" => { run_sealed(all_args(args))?; if !more.is_empty() { show_as("bloodman sandbox ${more[0]}") }; sandbox_command(e, more)? }
         "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)?; out("$word\n") }; 0 }
         "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)?; out("$word\n") }; 0 }
         _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman --help"),

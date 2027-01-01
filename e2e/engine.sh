@@ -70,6 +70,9 @@ ip netns add bmnear; ip link add bmnear0 type veth peer name eth0 netns bmnear; 
 ip -n bmnear addr add 10.214.77.2/24 dev eth0; ip -n bmnear link set eth0 up; ip -n bmnear route add default via 10.214.77.1
 check "a neighbour reaches the machine, but no port that is not published" "open closed" "$(ip netns exec bmnear timeout 2 bash -c "echo >/dev/tcp/10.214.77.1/18778" 2>/dev/null && echo open || echo closed) $(ip netns exec bmnear timeout 2 bash -c "echo >/dev/tcp/$ip/80" 2>/dev/null && echo open || echo closed)"
 ip link del bmnear0; ip netns del bmnear; kill $HERE
+"$V" run -d --name quiet -e TOKEN=hush-hush alpine sleep 60 >/dev/null; "$V" exec -e TOKEN=hush-hush quiet sh -c 'sleep 2; echo $TOKEN' >"$BLOODMAN_DATA/told" & sleep 1
+check "secrets do not show in the list of processes" 0 "$(ps -eo args | grep -v "sh -c" | grep -c 'TOKEN=hush-hus[h]')"; wait $!
+check "but arrive" "hush-hush hush-hush" "$(cat "$BLOODMAN_DATA/told") $("$V" exec quiet sh -c 'echo $TOKEN')"; "$V" rm -f quiet >/dev/null
 check "exec leaves the person's terminal alone" 0 "$(script -qec "$V exec -u 1234 web true; stat -c %u \$(tty)" /dev/null </dev/null | tr -d '\r' | tail -1)"
 "$V" exec web touch /mark
 check "stop" "web" "$("$V" stop -t 1 web)"
