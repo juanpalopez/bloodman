@@ -123,7 +123,7 @@ pub fn keep_sandbox(e: Engine, id: str) needs { System } fails { Trouble } {
     c.vm = 0
     c.exit = .Some(if done is .Ok(_) { 0 } else { 125 })
     c.finished = now_text()
-    if done is .Ok(_) { record(e.data, Event { exit_code: c.exit, ..about_container(c, "die") }) }
+    if done is .Ok(_) { note_event(e.data, Event { exit_code: c.exit, ..about_container(c, "die") }) }
     if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
     done?
 }
@@ -155,7 +155,7 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     c.vm_began = began
     c.started = now_text()
     save_container(e, c)?
-    record(e.data, about_container(c, "start"))
+    note_event(e.data, about_container(c, "start"))
     say(1, "ok")
     let nothing = open_fd("/dev/null", O_RDWR)?
     move_fd(nothing, 1)?

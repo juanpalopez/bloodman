@@ -26,9 +26,9 @@ priv const MOST_BYTES: u64 = 4 << 20
 priv fn nanos_of(t: std.time.Timestamp) -> i64 { t.ns }
 priv fn nanos_now() -> i64 needs { System } { nanos_of(std.sys.Clock.wall()) }
 
-/// Adds an event. A command does not fail because this could not be written.
-pub fn record(data: str, move v: Event) needs { System } {
-    let _ = try write_event(data, move v)
+/// Adds an event. A command does not fail because this could not be written. The steps of a build are none.
+pub fn note_event(data: str, move v: Event) needs { System } {
+    if v.kind != "step" { let _ = try write_event(data, move v) }
 }
 
 priv fn write_event(data: str, move v: Event) needs { System } fails { Trouble } {
@@ -51,7 +51,7 @@ priv fn write_event(data: str, move v: Event) needs { System } fails { Trouble }
 }
 
 pub fn about_container(c: Container, action: str) -> Event {
-    Event { kind: if c.wishes.sandbox is .Some(_) { "sandbox" } else { "container" }, action: action.clone(), id: c.id.clone(), name: c.name.clone(), image: c.image.clone(), labels: c.wishes.labels.clone() }
+    Event { kind: if c.step { "step" } else if c.wishes.sandbox is .Some(_) { "sandbox" } else { "container" }, action: action.clone(), id: c.id.clone(), name: c.name.clone(), image: c.image.clone(), labels: c.wishes.labels.clone() }
 }
 
 pub fn about_thing(kind: str, action: str, name: str) -> Event { Event { kind: kind.clone(), action: action.clone(), name: name.clone() } }

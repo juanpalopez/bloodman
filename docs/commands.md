@@ -27,7 +27,34 @@ Each data directory has its own images, containers and volumes.
 | --- | --- |
 | `pull IMAGE ...` | Download images, or newer versions of them |
 | `images [-q] [--json or --yaml]` | List the images here. `-q` prints only their IDs. |
-| `rmi IMAGE ...` | Delete images. Layers that a container still uses stay. |
+| `rmi [-f] IMAGE ...` | Delete images. Layers that a container or the build cache still uses stay. `-f` with an ID deletes all its names. |
+| `build [OPTIONS] DIR` | Make an image from the `Dockerfile` in a directory. `-` reads the Dockerfile from the input. |
+| `builder prune` | Delete what builds keep to be faster, and layers that nothing uses |
+| `tag IMAGE NAME` | Give an image one more name |
+| `push IMAGE ...` | Send images to their registry |
+| `login [-u USER] [--password-stdin] [REGISTRY]` | Check and keep a login, by default for Docker Hub |
+| `logout [REGISTRY]` | Forget it |
+
+In place of a name, `run`, `create`, `inspect`, `rmi` and `tag` take an image's ID or the start of it.
+
+### build
+
+[Build and push images](build.md) says which parts of Dockerfiles work.
+
+| Option | Meaning |
+| --- | --- |
+| `-t`, `--tag NAME` | A name for the image. Can be given more than once. |
+| `-f`, `--file FILE` | The Dockerfile. By default `Dockerfile` or `Containerfile` in the directory. |
+| `--build-arg K=V` | The value of an `ARG`. `--build-arg K` alone passes on its value from your shell. |
+| `--target STAGE` | Build only up to this stage |
+| `--secret id=NAME,src=FILE` | A secret for `RUN --mount=type=secret`. `id=NAME,env=VARIABLE` takes it from a variable. |
+| `--no-cache` | Do every step again |
+| `--pull` | Look for newer versions of the images in `FROM` |
+| `-q`, `--quiet` | Print only the ID, and the output of a step that fails |
+| `--label K=V` | Add a label to the image |
+| `--network default`, `none` or `host` | How each `RUN` is connected |
+| `--add-host NAME:IP` | A name each `RUN` can look up |
+| `--platform linux/...` | Only your own kind of processor |
 
 ## run and create
 
@@ -229,7 +256,7 @@ Before the command you can give `--root DIR` for its state (by default `/run/blo
 | Variable | Used for |
 | --- | --- |
 | `BLOODMAN_DATA` | The data directory, when there is no `--data` |
-| `DOCKER_CONFIG` | Where to find `config.json` with registry logins. By default `~/.docker`. |
+| `DOCKER_CONFIG` | Where to find `config.json` with the logins of `docker login`. By default `~/.docker`. |
 | `HTTPS_PROXY`, `NO_PROXY` | Your own proxy, if your machine needs one. Used for downloads and for what sandboxes send. |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The keys for `--key anthropic` and `--key openai` |
 

@@ -29,12 +29,12 @@ test "variables are filled in as Compose does" {
     v.insert("A", "one")
     v.insert("E", "")
     let d = "$$"
-    assert expand("${d}A-$d${d}A", v)? == "one-${d}A"
-    assert expand("$d{A}y$d{N}", v)? == "oney"
-    assert expand("$d{N:-d}$d{E:-e}$d{E-f}", v)? == "de"
-    assert expand("$d{N:-$d{A}}!", v)? == "one!"
-    assert expand("$d{A:+yes}$d{E:+no}$d{A:?gone}", v)? == "yesone"
-    for bad in ["$d{N:?say it}", "$d{E:?}", "$d{A", "$d{}", "$d 5", "$d{A!}"] { assert (try expand(bad, v)).is_err() }
+    assert fill_text("${d}A-$d${d}A", v)? == "one-${d}A"
+    assert fill_text("$d{A}y$d{N}", v)? == "oney"
+    assert fill_text("$d{N:-d}$d{E:-e}$d{E-f}", v)? == "de"
+    assert fill_text("$d{N:-$d{A}}!", v)? == "one!"
+    assert fill_text("$d{A:+yes}$d{E:+no}$d{A:?gone}", v)? == "yesone"
+    for bad in ["$d{N:?say it}", "$d{E:?}", "$d{A", "$d{}", "$d 5", "$d{A!}"] { assert (try fill_text(bad, v)).is_err() }
 }
 
 test "commands are split as in a shell" {

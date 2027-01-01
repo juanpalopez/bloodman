@@ -327,7 +327,7 @@ pub fn flat_words(w: Words, flags: str) -> Vec<str> {
 }
 
 /// The words of `run`, `create` or `sandbox run`, with what the file says that `--file` names.
-pub fn run_words(args: Vec<str>, flags: str, values: str, short: str, sandbox: bool) -> Words needs { System } fails { Trouble } {
+pub fn words_of_run(args: Vec<str>, flags: str, values: str, short: str, sandbox: bool) -> Words needs { System } fails { Trouble } {
     let w = split_words(args, flags, values, short, 1)?
     let file = w.get("file")
     if file == "" { return w }

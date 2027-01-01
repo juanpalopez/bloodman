@@ -25,7 +25,7 @@ pub fn project_containers(e: Engine, project: str) -> Vec<Container> needs { Sys
 pub fn tell(text: str) needs { System } { std.sys.Stdio.eprintln(text) }
 
 /// What to do with each container at the same time, and how deep the services are that go first.
-pub fn stop_together(e: Engine, plan: Plan, some: Vec<Container>, time: str) needs { System } fails { Trouble } {
+pub fn stop_together(e: Engine, plan: ProjectPlan, some: Vec<Container>, time: str) needs { System } fails { Trouble } {
     let left = some.clone()
     while !left.is_empty() {
         // Nobody goes before those that depend on them.
@@ -50,7 +50,7 @@ pub fn stop_together(e: Engine, plan: Plan, some: Vec<Container>, time: str) nee
     }
 }
 
-priv fn depth_of(plan: Plan, c: Container) -> u64 { if plan.services.find({ s => s.name == service_of(c) }) is .Some(s) { s.depth } else { 0 } }
+priv fn depth_of(plan: ProjectPlan, c: Container) -> u64 { if plan.services.find({ s => s.name == service_of(c) }) is .Some(s) { s.depth } else { 0 } }
 
 pub fn remove_quietly(e: Engine, c: Container) needs { System } {
     for _ in 0..500 { if !keeper_lives(c) { break }; std.time.sleep(std.time.millis(10)) }
@@ -59,7 +59,7 @@ pub fn remove_quietly(e: Engine, c: Container) needs { System } {
 }
 
 /// Makes what networks and volumes the services need and the project has to make.
-pub fn ready_ground(e: Engine, plan: Plan, some: Vec<PlannedService>) needs { System } fails { Trouble } {
+pub fn ready_ground(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>) needs { System } fails { Trouble } {
     for n in plan.networks {
         if !some.any({ s => s.networks.any({ w => w.starts_with("name=${n.name},") }) }) { continue }
         if has_net(e, n.name) { continue }
@@ -90,7 +90,7 @@ priv fn service_mark(s: PlannedService) -> str {
 }
 
 /// Makes a container for `s`. The words of `more` come after those of the service.
-pub fn make_member(e: Engine, plan: Plan, s: PlannedService, name: str, labels: Vec<str>, old: Option<Container>, edit: Option<Words>) -> Container needs { System } fails { Trouble } {
+pub fn make_member(e: Engine, plan: ProjectPlan, s: PlannedService, name: str, labels: Vec<str>, old: Option<Container>, edit: Option<Words>) -> Container needs { System } fails { Trouble } {
     let w = edit ?? split_words(s.words, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
     w.options.insert("name", name.clone())
     w.given.push(("name", name.clone()))
@@ -119,7 +119,7 @@ pub struct UpWishes {
 }
 
 /// Brings up `some` services of the plan, in their order.
-pub fn bring_up(e: Engine, plan: Plan, some: Vec<PlannedService>, how: UpWishes) needs { System } fails { Trouble } {
+pub fn bring_up(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>, how: UpWishes) needs { System } fails { Trouble } {
     ready_ground(e, plan, some)?
     // All images first, so that nothing stands still half way for a download.
     let images = [image_for(e, s, how.pull)? for s in some]
@@ -160,7 +160,7 @@ pub fn bring_up(e: Engine, plan: Plan, some: Vec<PlannedService>, how: UpWishes)
 }
 
 /// Waits until everyone that `s` depends on is as far as `s` wants it.
-pub fn wait_for_others(e: Engine, plan: Plan, s: PlannedService) needs { System } fails { Trouble } {
+pub fn wait_for_others(e: Engine, plan: ProjectPlan, s: PlannedService) needs { System } fails { Trouble } {
     for b in s.after {
         if b.condition == "service_started" { continue }
         let others = [c.clone() for c in project_containers(e, plan.name) if service_of(c) == b.service && !is_one_off(c)]
@@ -202,7 +202,7 @@ priv fn wait_done(e: Engine, c: Container) -> str needs { System } {
 }
 
 /// Removes the project's containers and networks, and with `volumes` what it has kept.
-pub fn bring_down(e: Engine, plan: Plan, some: Vec<Container>, whole: bool, volumes: bool, time: str) needs { System } fails { Trouble } {
+pub fn bring_down(e: Engine, plan: ProjectPlan, some: Vec<Container>, whole: bool, volumes: bool, time: str) needs { System } fails { Trouble } {
     stop_together(e, plan, some, time)?
     for c in some {
         remove_quietly(e, c)

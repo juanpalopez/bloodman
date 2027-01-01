@@ -63,7 +63,7 @@ pub fn create_net(e: Engine, name: str, labels: Vec<str>) -> Net needs { System 
         let n = Net { name: name.clone(), bridge: "bloodman-$i", gateway: "$RANGE.$i.1", range: "$RANGE.$i", labels: labels.clone(), created: now_text() }
         save_text(net_file(e, name), std.json.encode(n))?
         raise_bridge(e, n)?
-        record(e.data, about_thing("network", "create", name))
+        note_event(e.data, about_thing("network", "create", name))
         return n
     }
     fail trouble("there are 256 networks already; remove some with bloodman network rm")
@@ -77,7 +77,7 @@ pub fn remove_net(e: Engine, name: str) needs { System } fails { Trouble } {
     for c in all_containers(e) { if c.links.any({ l => l.network == name }) { fail trouble("the container ${if c.name == "" { c.id[..12].clone() } else { c.name.clone() }} is in the network $name; remove it first") } }
     remove_bridge(e, n)
     std.sys.Fs.remove(net_file(e, name)) catch { std.sys.IoError { kind, .. } => fail trouble("remove the network $name: $kind") }
-    record(e.data, about_thing("network", "destroy", name))
+    note_event(e.data, about_thing("network", "destroy", name))
 }
 
 /// Reads what `--network` may say more than a name: `name=N,alias=A,alias=B`.
@@ -123,12 +123,12 @@ pub fn hosts_for(e: Engine, c: Container) -> str needs { System } fails { Troubl
     for h in w.hosts { out.push(hosts_line(h)?) }
     if !c.links.is_empty() {
         let all = all_containers(e)
-        for l in c.links { for o in all { for x in o.links { if x.network == l.network { out.push("${x.ip}\t${std.text.join(names_in(o, x), " ")}\n") } } } }
+        for l in c.links { for o in all { for x in o.links { if x.network == l.network { out.push("${x.ip}\t${std.text.join(names_within(o, x), " ")}\n") } } } }
     }
     out
 }
 
-priv fn names_in(c: Container, l: Link) -> Vec<str> {
+priv fn names_within(c: Container, l: Link) -> Vec<str> {
     let names: Vec<str> = []
     if c.name != "" { names.push(c.name.clone()) }
     for a in l.aliases { if !names.contains(a) { names.push(a.clone()) } }

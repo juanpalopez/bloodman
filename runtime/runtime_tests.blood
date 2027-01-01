@@ -60,3 +60,13 @@ test "disk limits are written in the words of both kinds of cgroup" {
     assert cgroup_writes(r, true) == [("io", "io.weight", "10000"), ("io", "io.max", "8:0 rbps=1000")]
     assert cgroup_writes(r, false) == [("blkio", "blkio.weight", "1000"), ("blkio", "blkio.throttle.read_bps_device", "8:0 1000")]
 }
+
+test "mounts stay off the kernel's own files" {
+    let proc: u64 = 0x9fa0
+    let sys: u64 = 0x62656572
+    for path in ["/proc", "/proc/sys/kernel", "/proc/sys", "/data", "/proc/cpuinfo/../kcore", "/proc/1/cpuinfo"] { assert !may_cover(proc, path) }
+    for path in ["/proc/cpuinfo", "/proc/meminfo"] { assert may_cover(proc, path) }
+    assert !may_cover(sys, "/data") && !may_cover(sys, "/sys/../data")
+    assert may_cover(sys, "/sys/fs/cgroup") && may_cover(sys, "/sys")
+    assert may_cover(0xef53, "/data")
+}

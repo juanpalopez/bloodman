@@ -1,0 +1,840 @@
+/// Builds an image from a Dockerfile. Each `RUN` is an ordinary container on top of the layers so far, and
+/// what it leaves in its upper directory is the next layer.
+namespace bloodman
+
+/// The options of `build`, which a Mac reads too before it passes them on.
+pub const BUILD_FLAGS: str = "no-cache pull quiet"
+pub const BUILD_VALUES: str = "tag file build-arg target label secret network platform add-host progress"
+pub const BUILD_SHORT: str = "t=tag f=file q=quiet"
+
+/// Arguments that need no `ARG`, and that say how to reach the network and not what to build. So they are no
+/// reason to do a step again.
+priv const PROXY_ARGS: str = "HTTP_PROXY http_proxy HTTPS_PROXY https_proxy FTP_PROXY ftp_proxy NO_PROXY no_proxy ALL_PROXY all_proxy"
+
+/// A stage on its way, and at its end.
+priv struct Made {
+    config: ImageConfig = ImageConfig {}
+    layers: Vec<str> = []
+    size: u64 = 0
+    /// The values of its `ARG`s.
+    args: Map<str, str> = Map.new()
+    /// CMD was set here, and not only by the image below.
+    own_cmd: bool = false
+    done: bool = false
+}
+
+priv struct Builder {
+    e: Engine
+    plan: Plan
+    given: Map<str, str>
+    facts: Map<str, str>
+    /// The directory of the build.
+    context: Origin
+    /// For unfinished things of this build.
+    box: str
+    secrets: Vec<Secret>
+    network: str
+    hosts: Vec<str>
+    fresh: bool
+    newer: bool
+    quiet: bool
+    stages: Vec<Made>
+    /// Images that COPY --from names, by that name.
+    others: Map<str, Vec<str>> = Map.new()
+    /// Counts the directories in `box`.
+    count: u64 = 0
+}
+
+pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, BUILD_FLAGS, BUILD_VALUES, BUILD_SHORT, 99)?
+    if w.rest.len() != 1 { fail trouble("build takes one directory, often just a dot: bloodman build -t NAME .") }
+    let names = [parse_image(t)? for t in w.all("tag")]
+    for n in names { if is_digest(n.reference) { fail trouble("--tag ${n.full}: a digest cannot be chosen") } }
+    let own = "linux/${machine()}"
+    if w.get("platform") != "" { check_platform(w.get("platform"), own)? }
+    let network = w.get("network", "bridge")
+    if network == "default" { network = "bridge" }
+    check_network(network)?
+    for h in w.all("add-host") { let _ = hosts_line(h)? }
+    let given: Map<str, str> = Map.new()
+    for a in w.all("build-arg") {
+        let at = a.find("=") ?? a.len()
+        if at < a.len() { given.insert(a[..at].clone(), a[at + 1..].clone()) } else if std.sys.Env.var(a) is .Some(here) { given.insert(a.clone(), here) }
+    }
+
+    // The directory, and the Dockerfile, which need not be in it.
+    let place = w.rest[0].clone()
+    if place.contains("://") || place.starts_with("git@") { fail trouble("build takes a directory of this machine; clone or download $place first") }
+    let using = use_layers(e.data)?
+    defer close_fd(using)
+    // What is mounted from here on goes when this process ends, whatever ends it.
+    unshare(CLONE_NEWNS)?
+    mount("", "/", "", MS_REC | MS_SLAVE, "")?
+    let box = work_dir(e.data, "build")?
+    defer { std.sys.Fs.remove_tree(box) ?? () }
+    let file = w.get("file")
+    let text = ""
+    let rules = ""
+    if place == "-" {
+        if file != "" { fail trouble("with - the Dockerfile comes from the input, so leave out --file") }
+        text = read_input("-")?
+        place = "$box/nothing"
+        make_dirs(place)?
+    } else {
+        place = std.sys.Fs.resolve(place) catch { std.sys.IoError { kind, .. } => fail trouble("open the directory $place: $kind") }
+    }
+    let root = open_fd("$place/.", O_RDONLY)?
+    defer close_fd(root)
+    if w.rest[0] != "-" {
+        // A file that the command line does not name may be a link that somebody else made.
+        let own_rules: Option<str> = .None
+        if file == "" {
+            let name = "Dockerfile"
+            let found = read_within(root, name)?
+            if found is .None { name = "Containerfile"; found = read_within(root, name)? }
+            text = found ?? fail trouble("there is no Dockerfile in $place; name one with --file")
+            own_rules = read_within(root, "$name.dockerignore")?
+        } else {
+            text = read_input(file)?
+            own_rules = (try std.sys.Fs.read_text("$file.dockerignore")).ok()
+        }
+        rules = own_rules ?? (read_within(root, ".dockerignore")? ?? "")
+    }
+
+    let d = parse_dockerfile(text)?
+    let facts: Map<str, str> = Map.new()
+    for side in ["TARGET", "BUILD"] {
+        facts.insert("${side}PLATFORM", own.clone())
+        facts.insert("${side}OS", "linux")
+        facts.insert("${side}ARCH", machine())
+        facts.insert("${side}VARIANT", "")
+    }
+    let plan = plan_stages(d, given, facts, own)?
+    let goal = plan.stages.len() - 1
+    if w.get("target") != "" {
+        let .Some(n) = plan.source(w.get("target"), plan.stages.len()) else { fail trouble("there is no stage ${w.get("target")} in the Dockerfile") }
+        goal = n
+    }
+    facts.insert("TARGETSTAGE", if plan.stages[goal].name == "" { "default" } else { plan.stages[goal].name.clone() })
+    warn_unused(d, given)
+
+    // The steps print what they print as errors, so that the output is only the ID.
+    let output = copy_fd(1)?
+    move_fd(2, 1)?
+    let b = Builder {
+        e: e.clone(), given, facts, box: box.clone(), network, hosts: w.all("add-host"), fresh: w.has("no-cache"), newer: w.has("pull"), quiet: w.has("quiet"),
+        context: Origin { root, name: "the build directory", rules: parse_ignored(rules) }, secrets: [parse_secret(s)? for s in w.all("secret")],
+        stages: [Made {} for _ in plan.stages], plan,
+    }
+    for s in b.secrets { check_secret(s)? }
+    let made = try build_stages(mut b, goal)
+    unmount_quiet("$box/secrets")
+    made?
+    let m = b.stages[goal].clone()
+    for l in w.all("label") {
+        let at = l.find("=") ?? l.len()
+        m.config.config.labels.insert(l[..at].clone(), if at < l.len() { l[at + 1..].clone() } else { "" })
+    }
+    let id = save_built(e, m, names)?
+    for n in names { b.say("${n.full} is ready") }
+    move_fd(output, 1)?
+    close_fd(output)
+    out("$id\n")
+}
+
+priv fn check_network(word: str) fails { Trouble } { if word != "bridge" && word != "none" && word != "host" { fail trouble("the network of a build is default, none or host") } }
+
+/// The text of a file in the directory of a build, or none when there is none. A link is not followed out.
+priv fn read_within(root: i32, name: str) -> Option<str> needs { System } fails { Trouble } {
+    let fd = open_inside(root, name, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { code } => {
+        if code == std.os.ENOENT { return .None }
+        fail trouble("open $name in the directory of the build: ${why(code)}")
+    } }
+    defer close_fd(fd)
+    let facts = facts_at(fd, "") catch { std.os.Errno { code } => fail trouble("read $name: ${why(code)}") }
+    if facts.kind() != '0' { fail trouble("$name is not a file") }
+    .Some(std.sys.Fs.read_text("/proc/self/fd/$fd") catch { _ => fail trouble("cannot read $name as text") })
+}
+
+/// The network of one `RUN`. A Dockerfile can take away from what the command line gave, and never add to it.
+pub fn step_network(given: str, asked: str) -> str fails { Trouble } {
+    if asked == "" || asked == "default" { return given.clone() }
+    check_network(asked)?
+    if asked == "host" && given != "host" { fail trouble("the Dockerfile asks for the network of this machine; only bloodman build --network host allows that") }
+    if given == "none" { return "none" }
+    asked.clone()
+}
+
+priv fn Builder.say(b: Builder, text: str) needs { System } { if !b.quiet { std.sys.Stdio.eprintln(text) } }
+
+priv fn warn_unused(d: Dockerfile, given: Map<str, str>) needs { System } {
+    for name in given.keys_view() {
+        let used = PROXY_ARGS.split(" ").contains(name)
+        for s in d.steps { if s.name == "ARG" { for a in cut_words(s.text, d.escape) { if a.split("=")[0] == name { used = true } } } }
+        if !used { std.sys.Stdio.eprintln("bloodman: no ARG in the Dockerfile takes --build-arg $name") }
+    }
+}
+
+priv fn save_built(e: Engine, m: Made, names: Vec<ImageName>) -> str needs { System } fails { Trouble } {
+    let c = m.config.clone()
+    c.rootfs.diff_ids = m.layers.clone()
+    // The same order each time, or the same image would have another ID.
+    c.config.labels = sorted(c.config.labels)
+    let raw = std.bytes.of_str(std.json.encode(c))
+    let i = Image { id: digest_of(raw), size: m.size, pulled: now_text(), layers: m.layers.clone(), defaults: c.config.clone() }
+    keep_config(e.data, i.id, raw)?
+    if names.is_empty() {
+        let has = false
+        for o in all_images(e.data) { if o.id == i.id { has = true } }
+        if !has { save_image(e.data, i)? }
+    }
+    for n in names { tag_image(e.data, i, n)? }
+    i.id.clone()
+}
+
+priv fn sorted(m: Map<str, str>) -> Map<str, str> {
+    let keys = [k.clone() for k in m.keys_view()]
+    keys.sort()
+    let out: Map<str, str> = Map.new()
+    for k in keys { out.insert(k.clone(), m.lookup(k) ?? "") }
+    out
+}
+
+priv fn build_stages(mut b: Builder, goal: u64) needs { System } fails { Trouble } {
+    let needed = b.plan.needed(goal)
+    for i in 0..=goal {
+        if !needed[i] { continue }
+        let s = b.plan.stages[i].clone()
+        let label = if s.name != "" { s.name.clone() } else if goal == 0 { "" } else { "stage-$i" }
+        b.say("[${if label == "" { "" } else { "$label " }}1/${s.steps.len() + 1}] FROM ${s.base}")
+        let (m, triggers) = begin_stage(mut b, s, i) catch { Trouble { what } => fail trouble("line ${s.line}: FROM ${s.base}: $what") }
+        let steps: Vec<Step> = []
+        for t in triggers {
+            let step = parse_step(t, s.line, b.plan.escape)?
+            if "FROM ONBUILD MAINTAINER".split(" ").contains(step.name) { fail trouble("the image ${s.base} has an ONBUILD ${step.name}, which is not allowed") }
+            steps.push(step)
+        }
+        for t in s.steps { steps.push(t.clone()) }
+        for n in 0..steps.len() {
+            b.say("[${if label == "" { "" } else { "$label " }}${n + 2}/${steps.len() + 1}] ${steps[n].shown().replace("\n", " ")}")
+            do_step(mut b, mut m, steps[n], i) catch { Trouble { what } => {
+                fail trouble(if what.starts_with("line ") { what } else { "line ${steps[n].line}: ${steps[n].name}: $what" })
+            } }
+        }
+        m.done = true
+        b.stages[i] = m
+    }
+}
+
+/// The start of a stage, and the instructions that its image left for it.
+priv fn begin_stage(mut b: Builder, s: StageText, i: u64) -> (Made, Vec<str>) needs { System } fails { Trouble } {
+    if b.plan.stage(s.base, i) is .Some(n) {
+        let m = b.stages[n].clone()
+        m.args = Map.new()
+        m.own_cmd = false
+        m.done = false
+        let triggers = m.config.config.triggers.clone()
+        m.config.config.triggers = []
+        return (m, triggers)
+    }
+    let m = Made { config: ImageConfig { architecture: machine() } }
+    if s.base == "scratch" {
+        add_env(mut m.config.config.env, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        return (m, [])
+    }
+    let image = base_image(b, s.base)?
+    let raw = read_config(b.e.data, image)?
+    m.config = from_json<ImageConfig>(raw, "the config of ${s.base}")?
+    let had = false
+    for v in m.config.config.env { if v.starts_with("PATH=") { had = true } }
+    if !had { m.config.config.env.push("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") }
+    m.layers = image.layers.clone()
+    m.size = image.size
+    let triggers = m.config.config.triggers.clone()
+    m.config.config.triggers = []
+    (m, triggers)
+}
+
+priv fn base_image(b: Builder, word: str) -> Image needs { System } fails { Trouble } {
+    if !b.newer { return image_to_run(b.e, word)? }
+    let name = parse_image(word)?
+    // An image that was only built here is nowhere to be had newer.
+    if find_image(b.e.data, name) is .Some(i) { if i.digest == "" { return i } }
+    pull(b.e.data, name)?
+}
+
+/// The variables that an instruction can use. `ENV` goes before `ARG`.
+priv fn Made.vars(m: Made) -> Map<str, str> {
+    let out = m.args.clone()
+    for v in m.config.config.env { let at = v.find("=") ?? v.len(); if at < v.len() { out.insert(v[..at].clone(), v[at + 1..].clone()) } }
+    out
+}
+
+priv fn Made.cwd(m: Made) -> str { if m.config.config.cwd == "" { "/" } else { m.config.config.cwd.clone() } }
+
+priv fn Made.shell(m: Made) -> Vec<str> { if m.config.config.shell.is_empty() { ["/bin/sh", "-c"] } else { m.config.config.shell.clone() } }
+
+/// The path `word` from the working directory on, without what means nothing in it.
+priv fn Made.full(m: Made, word: str) -> str {
+    "/${std.text.join(path_parts(if word.starts_with("/") { word.clone() } else { "${m.cwd()}/$word" }), "/")}"
+}
+
+/// Writes down an instruction that changed no file.
+priv fn Made.note(mut m: Made, words: str) {
+    m.config.history.push(ImageHistory { created: m.config.created.clone(), created_by: words.clone(), empty_layer: .Some(true) })
+}
+
+priv fn do_step(mut b: Builder, mut m: Made, s: Step, stage: u64) needs { System } fails { Trouble } {
+    let esc = b.plan.escape
+    let vars = m.vars()
+    match s.name {
+        "ARG" => {
+            for (name, value) in arg_words(s, vars, esc)? {
+                let v: Option<str> = if b.given.lookup(name) is .Some(g) { .Some(g) } else if value is .Some(own) { .Some(own.clone()) } else if b.plan.args.lookup(name) is .Some(g) { .Some(g) } else { b.facts.lookup(name) }
+                if v is .Some(x) { m.args.insert(name.clone(), x.clone()) }
+            }
+            m.note(s.shown())
+        }
+        "ENV" => { for (k, v) in pairs(s, vars, esc)? { add_env(mut m.config.config.env, "$k=$v") }; m.note(s.shown()) }
+        "LABEL" => { for (k, v) in pairs(s, vars, esc)? { m.config.config.labels.insert(k.clone(), v.clone()) }; m.note(s.shown()) }
+        "CMD" => { m.config.config.cmd = command_words(m, s); m.own_cmd = true; m.note("CMD ${shown_list(m.config.config.cmd)}") }
+        "ENTRYPOINT" => {
+            m.config.config.entrypoint = command_words(m, s)
+            // The command of the image below was meant for the program of the image below.
+            if !m.own_cmd { m.config.config.cmd = [] }
+            m.note("ENTRYPOINT ${shown_list(m.config.config.entrypoint)}")
+        }
+        "SHELL" => {
+            let .Some(l) = s.list else { fail trouble("the shell has to be a list, as in SHELL [\"/bin/bash\", \"-c\"]") }
+            if l.is_empty() { fail trouble("the list is empty") }
+            m.config.config.shell = l.clone()
+            m.note(s.shown())
+        }
+        "USER" => { m.config.config.user = expand(s.text, vars, esc)?; if m.config.config.user == "" { fail trouble("the name is empty") }; m.note(s.shown()) }
+        "STOPSIGNAL" => { let x = expand(s.text, vars, esc)?; let _ = signal_number(x)?; m.config.config.stop_signal = x; m.note(s.shown()) }
+        "EXPOSE" => {
+            for w in cut_words(s.text, esc) { for x in expand(w, vars, esc)?.split(" ") { if x != "" { for p in exposed_ports(x)? { m.config.config.ports.insert(p.clone(), Nothing {}) } } } }
+            m.note(s.shown())
+        }
+        "VOLUME" => {
+            for w in s.list ?? cut_words(s.text, esc) {
+                let at = expand(w, vars, esc)?
+                if at == "" { fail trouble("the path is empty") }
+                m.config.config.volumes.insert(at, Nothing {})
+            }
+            m.note(s.shown())
+        }
+        "MAINTAINER" => { m.config.author = s.text.clone(); m.note(s.shown()) }
+        "ONBUILD" => {
+            let t = parse_step(s.text, s.line, esc)?
+            if "FROM ONBUILD MAINTAINER".split(" ").contains(t.name) { fail trouble("ONBUILD ${t.name} is not allowed") }
+            m.config.config.triggers.push(s.text.clone())
+            m.note(s.shown())
+        }
+        "HEALTHCHECK" => { m.config.config.healthcheck = .Some(parse_health(m, s)?); m.note(s.shown()) }
+        "WORKDIR" => work_step(mut b, mut m, s, expand(s.text, vars, esc)?)?,
+        "RUN" => run_step(mut b, mut m, s, vars, stage)?,
+        "COPY" | "ADD" => copy_step(mut b, mut m, s, vars, stage)?,
+        _ => fail trouble("is not supported"),
+    }
+}
+
+priv fn command_words(m: Made, s: Step) -> Vec<str> { if s.list is .Some(l) { l.clone() } else { joined(m.shell(), [s.text.clone()]) } }
+
+priv fn shown_list(words: Vec<str>) -> str { std.json.encode(words) }
+
+/// `80`, `80/udp` or `8000-8010` as images write them.
+pub fn exposed_ports(word: str) -> Vec<str> fails { Trouble } {
+    let p = word.split("/")
+    let kind = if p.len() == 1 { "tcp" } else { p[1].lower() }
+    if p.len() > 2 || (kind != "tcp" && kind != "udp" && kind != "sctp") { fail trouble("\"$word\" should look like 80 or 53/udp") }
+    let ends = p[0].split("-")
+    let low = port_number(ends[0])?
+    let high = if ends.len() == 2 { port_number(ends[1])? } else { low }
+    if ends.len() > 2 || high < low { fail trouble("\"$word\" should look like 80, 53/udp or 8000-8010") }
+    ["$n/$kind" for n in low.to_u64()..high.to_u64() + 1]
+}
+
+/// `1m30s` or `500ms` in nanoseconds.
+pub fn parse_duration(word: str) -> i64 fails { Trouble } {
+    let b = std.bytes.of_str(word)
+    let total: i64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let from = i
+        while i < b.len() && ((b[i] >= '0' && b[i] <= '9') || b[i] == '.') { i += 1 }
+        let n = std.num.parse_f64(word[from..i]) catch { _ => fail trouble("\"$word\" is not a time such as 30s or 1m30s") }
+        let at = i
+        while i < b.len() && b[i] >= 'a' && b[i] <= 'z' { i += 1 }
+        let unit = match word[at..i].clone() { "ns" => 1.0, "us" => 1e3, "ms" => 1e6, "s" => 1e9, "m" => 6e10, "h" => 3.6e12, _ => fail trouble("\"$word\" is not a time such as 30s or 1m30s") }
+        if n * unit > 1e17 { fail trouble("\"$word\" is too long a time") }
+        total += (n * unit).to_i64()
+    }
+    if word == "" { fail trouble("a time is missing") }
+    total
+}
+
+priv fn parse_health(m: Made, s: Step) -> Healthcheck fails { Trouble } {
+    s.only_flags("interval timeout start-period start-interval retries")?
+    let h = Healthcheck {}
+    for (n, v) in s.flags {
+        match n {
+            "interval" => h.interval = .Some(parse_duration(v)?),
+            "timeout" => h.timeout = .Some(parse_duration(v)?),
+            "start-period" => h.start_period = .Some(parse_duration(v)?),
+            "start-interval" => h.start_interval = .Some(parse_duration(v)?),
+            _ => h.retries = .Some(number(v, "retry")?.to_i64()),
+        }
+    }
+    let first = s.text.split(" ")[0].upper()
+    if first == "NONE" { h.test_words = ["NONE"]; return h }
+    if first != "CMD" { fail trouble("should look like HEALTHCHECK CMD command, or HEALTHCHECK NONE") }
+    let rest = s.text[3..].trim().clone()
+    if rest == "" { fail trouble("CMD needs a command") }
+    h.test_words = if json_words(rest) is .Some(l) { joined(["CMD"], l) } else if m.config.config.shell.is_empty() { ["CMD-SHELL", rest] } else { joined(joined(["CMD"], m.shell()), [rest]) }
+    h
+}
+
+/// A new directory of this build with a mounted view of `layers`.
+priv fn open_layers(mut b: Builder, layers: Vec<str>) -> str needs { System } fails { Trouble } {
+    b.count += 1
+    let box = "${b.box}/${b.count}"
+    for d in ["upper", "work", "merged"] { make_dirs("$box/$d")? }
+    chmod("$box/upper", 0o755)?
+    mount_layers(b.e, layers, box)?
+    box
+}
+
+/// Takes `upper` in as the next layer, and remembers it under `key`.
+priv fn add_layer(b: Builder, mut m: Made, upper: str, key: str, words: str) needs { System } fails { Trouble } {
+    let entry = CacheEntry { created: now_text(), layers: m.layers.clone() }
+    if !names_in(upper, "the changed files")?.is_empty() {
+        let p = pack_layer(upper, -1)?
+        entry.layer = p.diff.clone()
+        entry.size = p.plain
+        entry.layers.push(p.diff.clone())
+        let to = layer_dir(b.e.data, p.diff)
+        if !(std.sys.Fs.exists(to) ?? false) {
+            save_blob(b.e.data, p.diff, Blob { built: true })?
+            // First remembered, then there: so nobody can take it for a layer that nothing needs.
+            save_cache(b.e.data, key, entry)?
+            if (try std.sys.Fs.rename(upper, to)).is_err() && !(std.sys.Fs.exists(to) ?? false) { fail trouble("cannot put the layer in $to") }
+        }
+    }
+    save_cache(b.e.data, key, entry)?
+    use_entry(mut m, entry, words)
+}
+
+priv fn use_entry(mut m: Made, c: CacheEntry, words: str) {
+    m.config.created = c.created.clone()
+    if c.layer == "" { m.note(words); return }
+    m.layers.push(c.layer.clone())
+    m.size += c.size
+    m.config.history.push(ImageHistory { created: c.created.clone(), created_by: words.clone() })
+}
+
+/// True when the step was done before, and its layer is in `m` now.
+priv fn from_cache(b: Builder, mut m: Made, key: str, words: str) -> bool needs { System } {
+    if b.fresh { return false }
+    let .Some(c) = read_cache(b.e.data, key) else { return false }
+    use_entry(mut m, c, words)
+    b.say("  done before")
+    true
+}
+
+priv fn work_step(mut b: Builder, mut m: Made, s: Step, word: str) needs { System } fails { Trouble } {
+    if word == "" { fail trouble("the path is empty") }
+    let to = m.full(word)
+    m.config.config.cwd = to.clone()
+    let key = cache_key(m.layers, ["workdir", to.clone(), m.config.config.user.clone()])
+    if from_cache(b, mut m, key, s.shown()) { return }
+    let box = open_layers(mut b, m.layers)?
+    defer unmount_quiet("$box/merged")
+    let root = open_fd("$box/merged", O_PATH)?
+    defer close_fd(root)
+    let owner = (0u32, 0u32)
+    if m.config.config.user != "" { let u = find_user("$box/merged", m.config.config.user)?; owner = (u.uid, u.gid) }
+    close_fd(make_place(root, to, owner)?)
+    unmount_quiet("$box/merged")
+    add_layer(b, mut m, "$box/upper", key, s.shown())?
+}
+
+/// Where `--from=WORD` copies from, mounted. Close its root and unmount it at the end.
+priv fn open_origin(mut b: Builder, word: str, stage: u64) -> (Origin, str) needs { System } fails { Trouble } {
+    let layers: Vec<str> = []
+    if b.plan.source(word, stage) is .Some(n) { layers = b.stages[n].layers.clone() } else if b.others.lookup(word) is .Some(l) { layers = l.clone() } else {
+        layers = base_image(b, word)?.layers
+        b.others.insert(word.clone(), layers.clone())
+    }
+    let box = open_layers(mut b, layers)?
+    let root = open_fd("$box/merged", O_PATH)?
+    (Origin { root, name: word.clone(), owners: true }, "$box/merged")
+}
+
+/// The owner that `--chown` names. A group that is left out has the number of the user.
+priv fn named_owner(rootfs: str, word: str) -> (u32, u32) needs { System } fails { Trouble } {
+    let u = find_user(rootfs, word)?
+    (u.uid, if word.contains(":") { u.gid } else { u.uid })
+}
+
+priv fn copy_step(mut b: Builder, mut m: Made, s: Step, vars: Map<str, str>, stage: u64) needs { System } fails { Trouble } {
+    let add = s.name == "ADD"
+    s.only_flags(if add { "chown chmod link exclude checksum" } else { "from chown chmod link exclude" })?
+    let esc = b.plan.escape
+    let words = [expand(w, vars, esc)? for w in s.list ?? cut_words(s.text, esc)]
+    let doc_names: Vec<str> = []
+    for d in s.docs { doc_names.push("<<${d.name}") }
+    if words.len() < 2 { fail trouble("needs a source and a destination") }
+    let target = words[words.len() - 1].clone()
+    let sources = words.slice(0, words.len() - 1)
+    let into = target.ends_with("/") || target == "." || target.ends_with("/.")
+    if sources.len() > 1 && !into { fail trouble("with more than one source, the destination has to be a directory and end with a /") }
+    let to = m.full(target)
+    let except: Vec<Ignored> = []
+    for (n, v) in s.flags { if n == "exclude" { except.push(Ignored { parts: path_parts(expand(v, vars, esc)?), keep: false }) } }
+    let chown = expand(s.flag("chown"), vars, esc)?
+    let chmod_word = expand(s.flag("chmod"), vars, esc)?
+    let look = Look { mode: if chmod_word == "" { .None } else { .Some(parse_mode(chmod_word)?) } }
+
+    let origin = Origin { root: b.context.root, name: b.context.name.clone(), rules: b.context.rules.clone() }
+    let mounted = ""
+    if s.flag("from") != "" { let (o, at) = open_origin(mut b, s.flag("from"), stage)?; origin = o; mounted = at }
+    defer { if mounted != "" { close_fd(origin.root); unmount_quiet(mounted) } }
+
+    // Files that are not in the origin as they are to be copied: written out here, downloaded or unpacked.
+    b.count += 1
+    let extra = "${b.box}/${b.count}"
+    make_dirs(extra)?
+    let extras: Vec<i32> = []
+    defer { for n in 0..extras.len() { close_fd(extras[n]) } }
+    let all: Vec<(Origin, Source, bool)> = []
+    let doc: u64 = 0
+    for n in 0..sources.len() {
+        let src = sources[n].clone()
+        let dir = "$extra/$n"
+        if doc < s.docs.len() && src.starts_with("<<") {
+            let d = s.docs[doc].clone()
+            doc += 1
+            if d.name.contains("/") || d.name.contains("..") { fail trouble("<<${d.name}: the name of a file is expected") }
+            make_dirs(dir)?
+            save_text("$dir/${d.name}", if d.expand { expand_body(d.body, vars, esc)? } else { d.body.clone() })?
+            chmod("$dir/${d.name}", 0o644)?
+            all.push(own_source(mut extras, dir, d.name)?)
+            continue
+        }
+        if add && (src.starts_with("http://") || src.starts_with("https://")) {
+            if src.ends_with(".git") { fail trouble("ADD of a Git repository is not supported; clone it in a RUN, or before the build") }
+            // This program fetches it, with the network of this machine.
+            if b.network == "none" { fail trouble("ADD $src: this build has no network (--network none)") }
+            make_dirs(dir)?
+            let name = last_part(src.split("?")[0].split("#")[0].clone())
+            if name == "" || name == "." || name == ".." || name.contains("\0") { if into { fail trouble("$src names no file, so the destination has to") }; name = "download" }
+            download(src, "$dir/$name")?
+            check_sum(s, "$dir/$name")?
+            chmod("$dir/$name", 0o600)?
+            all.push(own_source(mut extras, dir, name)?)
+            continue
+        }
+        if add && (src.starts_with("git@") || src.starts_with("git://")) { fail trouble("ADD of a Git repository is not supported; clone it in a RUN, or before the build") }
+        for found in find_sources(origin, src, except)? {
+            if s.flag("checksum") != "" { fail trouble("--checksum is for a file that is downloaded") }
+            if add && found.items[0].facts.kind() == '0' {
+                let plain = "$extra/a${all.len()}"
+                if unpack_source(origin, found, plain)? {
+                    let fd = open_fd("$plain/.", O_RDONLY)?
+                    extras.push(fd)
+                    let o = Origin { root: fd, name: found.path.clone(), owners: true }
+                    for x in find_sources(o, "", [])? { all.push((Origin { root: fd, name: found.path.clone(), owners: true }, x.clone(), true)) }
+                    continue
+                }
+            }
+            all.push((Origin { root: origin.root, name: origin.name.clone(), owners: origin.owners }, found.clone(), false))
+        }
+    }
+    if all.len() > 1 && !into { fail trouble("${sources[0]} names more than one file, so the destination has to be a directory and end with a /") }
+
+    let parts: Vec<str> = ["copy", to.clone(), "$into", chown.clone(), chmod_word]
+    for (o, x, _) in all { parts.push(digest_of_sources([Source { path: x.path.clone(), items: x.items.clone() }], o.owners)) }
+    let key = cache_key(m.layers, parts)
+    if from_cache(b, mut m, key, s.shown()) { return }
+    let box = open_layers(mut b, m.layers)?
+    defer unmount_quiet("$box/merged")
+    let root = open_fd("$box/merged", O_PATH)?
+    defer close_fd(root)
+    if chown != "" { look.owner = .Some(named_owner("$box/merged", chown)?) }
+    let place = to[1..].clone()
+    for (o, x, _) in all {
+        let rename = !into && (x.items[0].facts.kind() == '5' || !is_folder(root, place))
+        copy_source(o, x, root, place, rename, look)?
+    }
+    unmount_quiet("$box/merged")
+    add_layer(b, mut m, "$box/upper", key, s.shown())?
+}
+
+priv fn is_folder(root: i32, path: str) -> bool needs { System } {
+    if (try open_folder(root, path, O_PATH)).ok() is .Some(fd) { close_fd(fd); return true }
+    false
+}
+
+/// The file `name` in the directory `dir` of this build, as a source.
+priv fn own_source(mut extras: Vec<i32>, dir: str, name: str) -> (Origin, Source, bool) needs { System } fails { Trouble } {
+    let fd = open_fd("$dir/.", O_RDONLY)?
+    extras.push(fd)
+    let o = Origin { root: fd, name: name.clone() }
+    let f = facts_at(fd, name) catch { std.os.Errno { code } => fail trouble("look at $name: ${why(code)}") }
+    (o, Source { path: name.clone(), items: [Item { path: "", facts: f, digest: digest_of_file("$dir/$name")? }] }, false)
+}
+
+priv fn download(url: str, into: str) needs { System } fails { Trouble } {
+    // -R takes over the time that the server has for the file.
+    let t = run_tool(joined(curl_words(), ["-fsSLR", "-g", "--proto", "=http,https", "--proto-redir", "=http,https", "--retry", "3", "--connect-timeout", "20", "-o", into.clone(), "--", url.clone()]))?
+    if t.code != 0 { fail trouble("download $url: ${t.err}") }
+}
+
+priv fn check_sum(s: Step, file: str) needs { System } fails { Trouble } {
+    let want = s.flag("checksum")
+    if want == "" { return }
+    if !is_digest(want) { fail trouble("--checksum should look like sha256:...") }
+    let got = digest_of_file(file)?
+    if got != want { fail trouble("the download has the digest $got, and not $want") }
+}
+
+/// Unpacks a source of `ADD` into the new directory `into` when it is an archive, and answers whether it is.
+priv fn unpack_source(o: Origin, s: Source, into: str) -> bool needs { System } fails { Trouble } {
+    let fd = open_inside(o.root, s.path, O_RDONLY) catch { std.os.Errno { code } => fail trouble("open ${s.path}: ${why(code)}") }
+    defer close_fd(fd)
+    let file = "/proc/self/fd/$fd"
+    let magic = [0u8; 6]
+    let n = read_fd(fd, mut magic)
+    // Other programs take off the kinds of compression that Bloodman does not know.
+    let tool = if n == 6 && magic[0] == 0xfd && magic[1] == '7' && magic[2] == 'z' { "xz" } else if n >= 3 && magic[0] == 'B' && magic[1] == 'Z' && magic[2] == 'h' { "bzip2" }
+        else if n >= 4 && magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd { "zstd" } else { "" }
+    if tool != "" {
+        make_dirs(into)?
+        let plain = "$into.tar"
+        let to = open_fd(plain, O_WRONLY | O_CREAT | O_EXCL)?
+        defer { close_fd(to); std.sys.Fs.remove(plain) ?? () }
+        let from = open_fd(file, O_RDONLY)?
+        defer close_fd(from)
+        let code = pipe_tool([tool.clone(), "-dc"], from, to)?
+        if code != 0 { fail trouble("$tool could not unpack ${s.path}") }
+        if !is_archive(plain)? { return false }
+        let _ = unpack_archive(plain, into)?
+        return true
+    }
+    if !is_archive(file)? { return false }
+    make_dirs(into)?
+    let _ = unpack_archive(file, into)?
+    true
+}
+
+/// Runs a program between two files.
+priv fn pipe_tool(argv: Vec<str>, from: i32, to: i32) -> i32 needs { System } fails { Trouble } {
+    let env = [e.to_str() ?? "" for e in std.os.environ_bytes()]
+    let path = find_program(argv[0], env) catch { Trouble { .. } => fail trouble("the program ${argv[0]} is needed for this archive, and is not installed") }
+    let pid = fork_now()?
+    if pid == 0 {
+        try { move_fd(from, 0)?; move_fd(to, 1)?; exec_now(path, argv, env)? } catch { Trouble { what } => say(2, what) }
+        exit_now(127)
+    }
+    wait_for(pid)?
+}
+
+/// Writes a secret into memory, where no file of this machine ever has it.
+priv fn place_secret(b: Builder, s: Secret, w: RunMount) -> str needs { System } fails { Trouble } {
+    let dir = "${b.box}/secrets"
+    if !(std.sys.Fs.exists(dir) ?? false) {
+        make_dirs(dir)?
+        mount("tmpfs", dir, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=700")?
+    }
+    let at = "$dir/${new_id()?[..16]}"
+    let fd = open_fd(at, O_WRONLY | O_CREAT | O_EXCL)?
+    defer close_fd(fd)
+    chmod(at, 0o600)?
+    if !write_fd(fd, secret_bytes(s)?) { fail trouble("the secret ${s.id} is too large") }
+    lchown(at, w.uid, w.gid)?
+    chmod(at, w.mode ?? 0o400)?
+    at
+}
+
+priv fn secret_bytes(s: Secret) -> Vec<u8> needs { System } fails { Trouble } {
+    if s.file != "" { return std.sys.Fs.read(s.file) catch { std.sys.IoError { kind, .. } => fail trouble("read the secret ${s.id} from ${s.file}: $kind") } }
+    let .Some(v) = std.sys.Env.var(s.env) else { fail trouble("the secret ${s.id} should come from the variable ${s.env}, which is not set") }
+    std.bytes.of_str(v)
+}
+
+priv fn check_secret(s: Secret) needs { System } fails { Trouble } { let _ = secret_bytes(s)? }
+
+/// The command line of a `RUN`. A here-document alone is a script.
+priv fn run_words(m: Made, s: Step) -> (Vec<str>, Option<str>) {
+    if s.list is .Some(l) { return (l.clone(), .None) }
+    if s.docs.is_empty() { return (joined(m.shell(), [s.text.clone()]), .None) }
+    let only = s.docs.len() == 1 && cut_words(s.text, '\\').len() == 1
+    if only {
+        let d = s.docs[0]
+        if d.body.starts_with("#!") { return (["/dev/bloodman-script"], .Some(d.body.clone())) }
+        return (joined(m.shell(), [d.body.clone()]), .None)
+    }
+    let text = "${s.text}\n"
+    for d in s.docs { text.push(d.raw) }
+    (joined(m.shell(), [text]), .None)
+}
+
+priv fn run_step(mut b: Builder, mut m: Made, s: Step, vars: Map<str, str>, stage: u64) needs { System } fails { Trouble } {
+    s.only_flags("mount network")?
+    let network = step_network(b.network, s.flag("network"))?
+    let (argv, script) = run_words(m, s)
+    if argv.is_empty() { fail trouble("the list is empty") }
+    let parts: Vec<str> = ["run", network.clone(), m.config.config.user.clone(), m.cwd(), script.clone() ?? ""]
+    for a in argv { parts.push("word $a") }
+    for h in b.hosts { parts.push("host $h") }
+    let env: Vec<str> = []
+    m.args.for_each { k, v => env.push("$k=$v") }
+    for v in m.config.config.env { add_env(mut env, v) }
+    for v in env { parts.push("env $v") }
+    let ways: Vec<RunMount> = []
+    for (n, v) in s.flags { if n == "mount" { parts.push("mount $v"); ways.push(parse_mount(expand(v, vars, b.plan.escape)?, m.cwd())?) } }
+
+    let wishes = Wishes { command: argv, entrypoint: .Some([]), network: network.clone(), hostname: "build", init: true, hosts: b.hosts.clone() }
+    let targets: Vec<str> = ["etc/hosts", "etc/hostname", "etc/resolv.conf", "proc", "sys", "dev"]
+    let locks: Vec<i32> = []
+    defer { for n in 0..locks.len() { close_fd(locks[n]) } }
+    for w in ways {
+        if w.target != "" { targets.push(w.target[1..].clone()) }
+        // What is bound is copied first: then the rules of .dockerignore hold, and the step cannot change the original.
+        if w.kind == "bind" {
+            let origin = Origin { root: b.context.root, name: b.context.name.clone(), rules: b.context.rules.clone() }
+            let mounted = ""
+            if w.from != "" { let (o, at) = open_origin(mut b, w.from, stage)?; origin = o; mounted = at }
+            defer { if mounted != "" { close_fd(origin.root); unmount_quiet(mounted) } }
+            let found = find_sources(origin, w.source, [])?
+            if found.len() != 1 { fail trouble("--mount: ${w.source} names more than one file") }
+            parts.push("bind ${digest_of_sources(found, origin.owners)}")
+            b.count += 1
+            let dir = "${b.box}/${b.count}"
+            make_dirs(dir)?
+            let root = open_fd(dir, O_PATH)?
+            defer close_fd(root)
+            copy_source(origin, found[0], root, "it", true, Look {})?
+            wishes.volumes.push("$dir/it:${w.target}${if w.read_only { ":ro" } else { "" }}")
+        }
+    }
+    let key = cache_key(m.layers, parts)
+    if from_cache(b, mut m, key, s.shown()) { return }
+
+    // Not a part of the key, and shown to nobody.
+    for p in PROXY_ARGS.split(" ") { if b.given.lookup(p) is .Some(v) { if m.args.lookup(p) is .None { add_env(mut env, "$p=$v") } } }
+    for w in ways {
+        match w.kind {
+            "cache" => {
+                let dir = "${b.e.data}/cache-mounts/${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(w.id)))[..32]}"
+                if !(std.sys.Fs.exists(dir) ?? false) {
+                    make_dirs(dir)?
+                    lchown(dir, w.uid, w.gid)?
+                    chmod(dir, w.mode ?? 0o755)?
+                }
+                let lock = open_fd("$dir.lock", O_RDWR | O_CREAT)?
+                locks.push(lock)
+                if w.alone { lock_fd(lock)? } else { share_lock_fd(lock)? }
+                wishes.volumes.push("$dir:${w.target}${if w.read_only { ":ro" } else { "" }}")
+            }
+            "tmpfs" => wishes.tmpfs.push("${w.target}:exec,mode=1777${if w.size == "" { "" } else { ",size=${w.size}" }}"),
+            "secret" => {
+                let found: Option<Secret> = .None
+                for x in b.secrets { if x.id == w.id { found = .Some(x.clone()) } }
+                let .Some(x) = found else {
+                    if w.required { fail trouble("the secret ${w.id} is missing; give it with --secret id=${w.id},src=FILE") }
+                    continue
+                }
+                if w.target != "" { wishes.volumes.push("${place_secret(b, x, w)?}:${w.target}:ro") }
+                if w.env != "" { add_env(mut env, "${w.env}=${std.text.from_utf8_lossy(secret_bytes(x)?)}") }
+            }
+            _ => {}
+        }
+    }
+    if script is .Some(body) {
+        let at = "${b.box}/script"
+        save_text(at, body)?
+        chmod(at, 0o755)?
+        wishes.volumes.push("$at:/dev/bloodman-script:ro")
+    }
+    wishes.env = env
+    run_container(mut b, mut m, s, move wishes, targets, key)?
+}
+
+priv fn run_container(mut b: Builder, mut m: Made, s: Step, move wishes: Wishes, targets: Vec<str>, key: str) needs { System } fails { Trouble } {
+    // What a container needs and the image lacks is made in its files, and must not stay there.
+    let view = open_layers(mut b, m.layers)?
+    let missing: Vec<str> = []
+    // The directories above those, which were there.
+    let above: Vec<(str, Facts)> = []
+    try {
+        let root = open_fd("$view/merged", O_PATH)?
+        defer close_fd(root)
+        let base = std.sys.Fs.read_link("/proc/self/fd/$root") ?? ""
+        for t in targets {
+            // Where the target really is, when links lead there.
+            let real = ""
+            let gone = false
+            let parts = path_parts(t)
+            for n in 1..=parts.len() {
+                let opened = if gone { -1 } else { open_inside(root, std.text.join(parts.slice(0, n), "/"), O_PATH) catch { std.os.Errno { .. } => -1 } }
+                if opened < 0 {
+                    gone = true
+                    real = if real == "" { parts[n - 1].clone() } else { "$real/${parts[n - 1]}" }
+                    if !missing.contains(real) { missing.push(real.clone()) }
+                    continue
+                }
+                defer close_fd(opened)
+                let whole = std.sys.Fs.read_link("/proc/self/fd/$opened") ?? ""
+                real = std.text.join(path_parts(whole[std.num.min(whole.len(), base.len())..].clone()), "/")
+                let known = real == "" || n == parts.len()
+                for (a, _) in above { if a == real { known = true } }
+                if !known { above.push((real.clone(), facts_at(opened, "") catch { std.os.Errno { code } => fail trouble("look at /$real in the image: ${why(code)}") })) }
+            }
+        }
+    } catch { Trouble { what } => { unmount_quiet("$view/merged"); fail trouble(what) } }
+    unmount_quiet("$view/merged")
+
+    let id = new_id()?
+    let c = Container {
+        id: id.clone(), image: "a build", layers: m.layers.clone(), created: now_text(), wishes, step: true,
+        defaults: ImageDefaults { user: m.config.config.user.clone(), cwd: m.config.config.cwd.clone() },
+    }
+    let files = box_of(b.e, id)
+    make_dirs("$files/upper")?
+    chmod("$files/upper", 0o755)?
+    save_new(b.e, mut c)?
+    defer remove_box(b.e, id)
+    let code = keep(b.e, mut c, !b.quiet, -1)?
+    if code != 0 {
+        if code == 128 + SIGKILL { fail trouble("\"${s.text.split("\n")[0]}\" was stopped (exit code 137)") }
+        if b.quiet { let _ = try print_log("$files/log", 0) }
+        fail trouble("\"${s.text.split("\n")[0]}\" ended with exit code $code")
+    }
+    let upper = open_fd("$files/upper", O_PATH)?
+    defer close_fd(upper)
+    for n in 0..missing.len() { drop_empty(upper, missing[missing.len() - 1 - n]) }
+    for n in 0..above.len() {
+        // Making something in a directory brings it into this layer. It stays if the step changed it too.
+        let (p, was) = above[above.len() - 1 - n].clone()
+        let Ok(dir) = try open_folder(upper, p, O_PATH) else { continue }
+        let at = "/proc/self/fd/$dir/."
+        let now = facts_at(upper, p) catch { std.os.Errno { .. } => { close_fd(dir); continue } }
+        let replaced = false
+        for (k, _) in attributes_of(at)? { if k.ends_with(".overlay.opaque") { replaced = true } }
+        close_fd(dir)
+        if now.mode == was.mode && now.uid == was.uid && now.gid == was.gid && !replaced { drop_empty(upper, p) }
+    }
+    add_layer(b, mut m, "$files/upper", key, s.shown())?
+}
+
+/// Removes the file or directory `path` in `root` if there is nothing in it. Links on the way stay inside.
+priv fn drop_empty(root: i32, path: str) needs { System } {
+    let name = last_part(path)
+    let Ok(dir) = try open_folder(root, path[..path.len() - name.len()].clone(), O_PATH) else { return }
+    defer close_fd(dir)
+    let Ok(f) = try facts_at(dir, name) else { return }
+    let at = "/proc/self/fd/$dir/$name"
+    if f.kind() == '5' { let _ = remove_empty(at) } else if f.kind() == '0' && f.size == 0 { std.sys.Fs.remove(at) ?? () }
+}

@@ -100,7 +100,7 @@ priv fn in_name(c: u8, first: bool) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A
 
 /// `$NAME`, `${NAME}`, and with a word for when it is missing `${NAME:-word}`, `${NAME:?why}` or `${NAME:+word}`.
 /// Without the colon, an empty variable counts as there. `$$` is a dollar.
-pub fn expand(text: str, vars: Map<str, str>) -> str fails { Trouble } { let missing: Vec<str> = []; expand_at(text, vars, 0, mut missing)? }
+pub fn fill_text(text: str, vars: Map<str, str>) -> str fails { Trouble } { let missing: Vec<str> = []; expand_at(text, vars, 0, mut missing)? }
 
 priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<str>) -> str fails { Trouble } {
     if depth > 16 { fail trouble("\"$text\" has too many variables inside each other") }

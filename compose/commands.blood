@@ -34,7 +34,7 @@ priv const COMPOSE_HELP: str = """
 
 /// A command line that was read.
 pub struct ComposeCall {
-    pub plan: Plan = Plan {}
+    pub plan: ProjectPlan = ProjectPlan {}
     pub what: str = ""
     pub words: Words = Words {}
     /// Whether there is nothing left to do.
@@ -83,7 +83,7 @@ pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trou
     let w = split_words(top.rest.slice(1, top.rest.len()), flags, values, short, if what == "exec" || what == "run" { 1 } else { 99 })?
     let call = ComposeCall { what: what.clone(), words: w.clone(), from_mac: top.has("from-mac") }
     if call.from_mac {
-        call.plan = std.json.decode<Plan>(std.text.join(top.all("plan"), "")) catch { _ => fail trouble("the plan of the project is damaged") }
+        call.plan = std.json.decode<ProjectPlan>(std.text.join(top.all("plan"), "")) catch { _ => fail trouble("the plan of the project is damaged") }
         return call
     }
     if what == "ls" { return call }
@@ -111,7 +111,7 @@ pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trou
 }
 
 /// The services of `named`, and if `deep` also all that they depend on, in their order.
-pub fn needed_for(plan: Plan, named: Vec<str>, deep: bool) -> Vec<PlannedService> {
+pub fn needed_for(plan: ProjectPlan, named: Vec<str>, deep: bool) -> Vec<PlannedService> {
     let names = named.clone()
     if deep {
         // From the last to the first, so that one that is added is still looked at.
@@ -124,7 +124,7 @@ pub fn needed_for(plan: Plan, named: Vec<str>, deep: bool) -> Vec<PlannedService
 }
 
 /// Makes the directories that short volumes name and that are not there, as Docker does.
-priv fn make_sources(p: Project, plan: Plan) needs { System } fails { Trouble } {
+priv fn make_sources(p: Project, plan: ProjectPlan) needs { System } fails { Trouble } {
     for s in plan.services {
         let .List(items) = p.tree.at("services").at(s.name).at("volumes") else { continue }
         for v in items {
@@ -135,7 +135,7 @@ priv fn make_sources(p: Project, plan: Plan) needs { System } fails { Trouble } 
     }
 }
 
-priv fn show_config(p: Project, plan: Plan, w: Words) needs { System } fails { Trouble } {
+priv fn show_config(p: Project, plan: ProjectPlan, w: Words) needs { System } fails { Trouble } {
     if !p.known { fail trouble("there is no Compose file here; name one with --file") }
     if w.has("quiet") { return }
     let lines: Vec<str> = []
@@ -305,7 +305,7 @@ priv fn tell_orphans(orphans: Vec<Container>) needs { System } {
 }
 
 /// The container of a service, the first one unless `index` says otherwise.
-priv fn member(e: Engine, plan: Plan, service: str, index: str) -> Container needs { System } fails { Trouble } {
+priv fn member(e: Engine, plan: ProjectPlan, service: str, index: str) -> Container needs { System } fails { Trouble } {
     let n = if index == "" { 0 } else { number(index, "container")? }
     for c in project_containers(e, plan.name) { if service_of(c) == service && !is_one_off(c) && (n == 0 || number_of(c) == n) { return c.clone() } }
     fail trouble("the service $service has no container${if n == 0 { "" } else { " $n" }}; start it with bloodman compose up")
@@ -344,7 +344,7 @@ priv fn list_projects(e: Engine, w: Words) needs { System } fails { Trouble } {
 @derive(std.Json)
 priv struct ProjectRow { name: str = "", containers: u64 = 0, running: u64 = 0 }
 
-priv fn up_here(e: Engine, plan: Plan, w: Words, what: str, orphans: Vec<Container>) -> i32 needs { System } fails { Trouble } {
+priv fn up_here(e: Engine, plan: ProjectPlan, w: Words, what: str, orphans: Vec<Container>) -> i32 needs { System } fails { Trouble } {
     let how = UpWishes { pull: w.get("pull"), force: w.has("force-recreate"), keep: w.has("no-recreate"), start: what == "up" && !w.has("no-start"), time: w.get("timeout"), named: w.rest.clone() }
     if how.force && how.keep { fail trouble("--force-recreate and --no-recreate exclude each other") }
     if how.pull != "" && !"always missing never".split(" ").contains(how.pull) { fail trouble("--pull is always, missing or never") }
@@ -385,7 +385,7 @@ priv fn up_here(e: Engine, plan: Plan, w: Words, what: str, orphans: Vec<Contain
 
 /// Shows what the containers say until all have ended. The first Ctrl-C asks them to end, the second makes them.
 /// With `abort`, the first that ends takes the others with it, and the answer is its code or that of `whose`.
-priv fn stay(e: Engine, plan: Plan, mut all: Vec<Follower>, abort: bool, whose: str, time: str) -> i32 needs { System } fails { Trouble } {
+priv fn stay(e: Engine, plan: ProjectPlan, mut all: Vec<Follower>, abort: bool, whose: str, time: str) -> i32 needs { System } fails { Trouble } {
     let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
     defer { signals.close() ?? () }
     let helper: i32 = 0
@@ -424,7 +424,7 @@ priv fn stay(e: Engine, plan: Plan, mut all: Vec<Follower>, abort: bool, whose: 
     code ?? 0
 }
 
-priv fn show_logs(e: Engine, plan: Plan, some: Vec<Container>, w: Words) needs { System } fails { Trouble } {
+priv fn show_logs(e: Engine, plan: ProjectPlan, some: Vec<Container>, w: Words) needs { System } fails { Trouble } {
     let labels = short_labels(plan.name, some)
     let all = [follower(some[i], if w.has("no-log-prefix") { "" } else { labels[i] }) for i in 0..some.len()]
     let tail: Option<u64> = if w.get("tail") == "" || w.get("tail") == "all" { .None } else { .Some(number(w.get("tail"), "line")?) }
@@ -446,7 +446,7 @@ priv fn show_logs(e: Engine, plan: Plan, some: Vec<Container>, w: Words) needs {
 }
 
 /// Runs one command in a new container of a service, beside those that `up` makes.
-priv fn run_here(e: Engine, plan: Plan, w: Words) -> i32 needs { System } fails { Trouble } {
+priv fn run_here(e: Engine, plan: ProjectPlan, w: Words) -> i32 needs { System } fails { Trouble } {
     let name = w.rest[0].clone()
     let .Some(s) = plan.services.find({ x => x.name == name }) else { fail trouble("there is no service $name") }
     let others = [x.clone() for x in plan.services if x.name != name]

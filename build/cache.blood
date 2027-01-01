@@ -1,0 +1,40 @@
+/// What builds remember of their steps, so that the same step on the same files is not done again.
+namespace bloodman
+
+@derive(std.Json)
+pub struct CacheEntry {
+    /// The layer that the step made, or nothing when it changed no file.
+    pub layer: str = ""
+    pub size: u64 = 0
+    pub created: str = ""
+    /// All layers that the step stands on, lowest first, and its own.
+    pub layers: Vec<str> = []
+}
+
+/// The name of a step: what it stands on, and everything that decides what it does.
+pub fn cache_key(layers: Vec<str>, parts: Vec<str>) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str("${layers.len()}\n"))
+    for p in joined(layers, parts) { h.update(std.bytes.of_str("${p.len()} $p\n")) }
+    std.enc.hex_32(h.finish())
+}
+
+pub fn read_cache(data: str, key: str) -> Option<CacheEntry> needs { System } {
+    let .Some(c) = (try std.json.decode<CacheEntry>(std.sys.Fs.read_text("$data/cache/$key.json") ?? "")).ok() else { return .None }
+    for l in c.layers { if !is_digest(l) || !(std.sys.Fs.exists(layer_dir(data, l)) ?? false) { return .None } }
+    .Some(c)
+}
+
+pub fn save_cache(data: str, key: str, c: CacheEntry) needs { System } fails { Trouble } {
+    make_dirs("$data/cache")?
+    save_text("$data/cache/$key.json", std.json.encode(c))?
+}
+
+/// The layers that builds may want again.
+pub fn cached_layers(data: str) -> Vec<str> needs { System } {
+    let out: Vec<str> = []
+    for f in std.sys.Fs.list("$data/cache") ?? [] {
+        if (try std.json.decode<CacheEntry>(std.sys.Fs.read_text("$data/cache/${f.name}") ?? "")).ok() is .Some(c) { for l in c.layers { if !out.contains(l) { out.push(l.clone()) } } }
+    }
+    out
+}

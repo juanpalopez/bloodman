@@ -123,7 +123,7 @@ Each container already starts with 14 of Linux's capabilities and a filter on sy
 ```console
 $ bloodman pull node:22 ghcr.io/owner/tool:1.2
 $ bloodman images
-IMAGE                                         ID            LAYERS  DOWNLOAD
+IMAGE                                         ID            LAYERS  SIZE
 docker.io/library/alpine:latest               846446f1570e  1       4 MB
 docker.io/library/node:22                     d20e0f18835b  8       390 MB
 $ bloodman rmi node:22
@@ -133,9 +133,9 @@ A name without a registry means Docker Hub, and one without a tag means `latest`
 
 `run` only downloads an image that isn't there yet. Use `pull` to get a newer one.
 
-**Private registries.** Bloodman has no `login` command. It reads logins that `docker login` saved in `~/.docker/config.json`, for the user it runs as. With `sudo` that is usually root, so point it at yours with `sudo DOCKER_CONFIG=$HOME/.docker bloodman pull ...`. Logins kept in a credential helper are not read.
+**Private registries** want a login: `bloodman login ghcr.io`. [Where logins are kept](build.md#where-logins-are-kept) also says how to use those of `docker login`.
 
-Bloodman can't build or push images yet. Build with another tool, push to a registry, and pull from there.
+[Build and push images](build.md) makes your own.
 
 ## Keep the options in a file
 

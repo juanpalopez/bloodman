@@ -32,7 +32,7 @@ pub struct PlannedService {
 pub struct Planned { pub key: str = "", pub name: str = "", pub external: bool = false }
 
 @derive(std.Json)
-pub struct Plan {
+pub struct ProjectPlan {
     pub name: str = ""
     /// Whether there was a file. Without one, only what runs already is known.
     pub known: bool = false
@@ -117,7 +117,7 @@ pub fn load_project(w: Words) -> Project needs { System } fails { Trouble } {
     let trees: Vec<Tree> = [parse_tree(if f == "-" { read_input("-")? } else { text_of(f)? }, short_name(f))? for f in files]
     let missing: Vec<str> = []
     let own = ""
-    for t in trees { if t.at("name").word() != "" { own = expand(t.at("name").word(), p.vars)? } }
+    for t in trees { if t.at("name").word() != "" { own = fill_text(t.at("name").word(), p.vars)? } }
     p.name = if said != "" { project_name(said, true)? } else if own != "" { project_name(own, true)? } else { project_name(last_part(p.dir), false)? }
     p.vars.insert("COMPOSE_PROJECT_NAME", p.name.clone())
     for i in 0..trees.len() {
@@ -196,8 +196,8 @@ priv fn is_active(p: Project, name: str, s: Tree, named: Vec<str>) -> bool fails
 }
 
 /// Makes the plan. `named` are the services that the command line names.
-pub fn make_plan(p: Project, named: Vec<str>) -> Plan needs { System } fails { Trouble } {
-    let plan = Plan { name: p.name.clone(), known: p.known }
+pub fn make_plan(p: Project, named: Vec<str>) -> ProjectPlan needs { System } fails { Trouble } {
+    let plan = ProjectPlan { name: p.name.clone(), known: p.known }
     if !p.known { return plan }
     let services = p.tree.at("services")
     plan.all = [n.clone() for (n, _) in services.entries()]
@@ -262,7 +262,7 @@ pub fn variables_of(p: Project, s: Tree) -> Vec<(str, str)> needs { System } fai
     out
 }
 
-priv fn plan_service(p: Project, plan: Plan, name: str, s: Tree) -> PlannedService needs { System } fails { Trouble } {
+priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> PlannedService needs { System } fails { Trouble } {
     let out = PlannedService { name: name.clone(), container_name: s.at("container_name").word() }
     let rest: Vec<(str, Tree)> = []
     let more: Vec<(str, str)> = []

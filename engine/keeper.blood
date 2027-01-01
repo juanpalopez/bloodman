@@ -21,10 +21,16 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
     let back = where_now()
     chdir("${e.data}/layers")?
     let lower = ""
-    for l in layers { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
-    // Without root, the marks of overlayfs are in attributes that users may set.
-    let more = if in_user_ns() { ",userxattr" } else { "" }
-    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work$more")
+    // A layer can come up twice, as when a file is put back. The kernel wants it once, and the upper one covers
+    // all of the lower one.
+    let once = [layers[i].clone() for i in 0..layers.len() if !layers.slice(i + 1, layers.len()).contains(layers[i])]
+    for l in once { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
+    if lower == "" { lower = "none"; make_dirs("none")? }
+    // Each layer has to hold whole files and directories, and no references to those below. Without root, the
+    // marks of overlayfs are in attributes that users may set; that turns both off, and the kernel refuses to
+    // have them named as well.
+    let more = if in_user_ns() { "userxattr" } else { "redirect_dir=off,metacopy=off" }
+    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work,$more")
     chdir(if back == "" { "/" } else { back })?
     done?
 }
@@ -50,7 +56,7 @@ pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 need
         code = try keep_running(e, mut c, attached, line)
         clean_up(e, c)
         let n = match code { .Ok(n) => n, .Err(_) => 125 }
-        if code is .Ok(_) { record(e.data, Event { exit_code: .Some(n), ..about_container(c, "die") }) }
+        if code is .Ok(_) { note_event(e.data, Event { exit_code: .Some(n), ..about_container(c, "die") }) }
         // One that could not start the first time will not the next time either.
         if (code is .Err(_) && c.restarts == 0) || was_ended(e, c) || !starts_again(c.wishes.restart, n, c.restarts) { break }
         line = -1
@@ -77,7 +83,7 @@ pub fn remove_box(e: Engine, id: str) needs { System } {
     let gone = read_container(e, id) ?? Container {}
     let _ = try drop_name(e, id)
     std.sys.Fs.remove_tree(box_of(e, id)) ?? ()
-    if gone.id != "" { record(e.data, about_container(gone, "destroy")) }
+    if gone.id != "" { note_event(e.data, about_container(gone, "destroy")) }
     tell_peers(e, gone)
     tell_names(e)
 }
@@ -181,7 +187,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     start(e.setup, c.id)?
     c.started = now_text()
     save_container(e, c)?
-    record(e.data, about_container(c, "start"))
+    note_event(e.data, about_container(c, "start"))
     std.sys.Fs.remove("$box/health") ?? ()
     let doctor: i32 = 0
     if check_of(c) is .Some(h) {
@@ -258,7 +264,8 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
         while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(s) {
             let number: i32 = match s { .Int => 2, .Term => 15, .Hup => 1, .Quit => 3, _ => 0 }
             if number == 2 || number == 15 { mark_ended(e, c, true) }
-            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, number, false) }
+            // Who stops a build wants all of it to end, and not to ask the program that runs in it now.
+            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, if c.step { SIGKILL } else { number }, c.step) }
         }
         if over is .Some(code) { if quiet { for fd in [out, err] { if fd >= 0 { close_fd(fd) } }; return code } else { continue } }
         while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } else { visitors = [v for v in visitors if v != who] } }
@@ -334,13 +341,13 @@ pub fn stop_container(e: Engine, c: Container, seconds: u64) needs { System } fa
     let word = if c.wishes.stop_signal != "" { c.wishes.stop_signal.clone() } else if c.defaults.stop_signal == "" { "TERM" } else { c.defaults.stop_signal.clone() }
     if status_word(e, c) == "paused" { pause(e.setup, c.id, false)? }
     if c.wishes.sandbox is .Some(_) && seconds > 0 { let _ = ask_to_end(e, place_of(e, c)) }
-    if std.os.target() is .MacOs { end_keeper(e, c)?; record(e.data, about_container(c, "stop")); return }
+    if std.os.target() is .MacOs { end_keeper(e, c)?; note_event(e.data, about_container(c, "stop")); return }
     let _ = try kill(e.setup, c.id, signal_number(word)?, false)
     if !gone_within(e, c, seconds * 1000) {
         let _ = try kill(e.setup, c.id, SIGKILL, false)
         if !gone_within(e, c, 10_000) { fail trouble("container ${c.id} does not end") }
     }
-    record(e.data, about_container(c, "stop"))
+    note_event(e.data, about_container(c, "stop"))
     // A keeper that was killed cannot clean up after itself.
     if !keeper_lives(c) { clean_up(e, c) }
 }

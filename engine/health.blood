@@ -1,32 +1,21 @@
 /// Looks after a container that runs: whether it is healthy, and whether it starts again when it has ended.
 namespace bloodman
 
-/// How to find out whether a container works, as an image or `--health-cmd` says it. Times are in
-/// nanoseconds, as images have them, and zero means the usual.
-@derive(std.Json)
-pub struct HealthCheck {
-    /// `CMD` and a program with its arguments, `CMD-SHELL` and a line for the shell, or `NONE`.
-    @std.Json(rename: "Test", omit_empty: true) pub probe: Vec<str> = []
-    @std.Json(rename: "Interval") pub interval: i64 = 0
-    @std.Json(rename: "Timeout") pub timeout: i64 = 0
-    /// While a container is this young, a failure does not count.
-    @std.Json(rename: "StartPeriod") pub start_period: i64 = 0
-    @std.Json(rename: "StartInterval") pub start_interval: i64 = 0
-    @std.Json(rename: "Retries") pub retries: i64 = 0
+priv fn first_of(a: Option<i64>, b: Option<i64>) -> Option<i64> { if (a ?? 0) != 0 { a } else { b } }
+priv fn in_ms(span: Option<i64>, usual: i64) -> i64 {
+    let ns = span ?? 0
+    if ns <= 0 { usual } else { std.num.max<i64>(ns / 1_000_000, 1) }
 }
 
-priv fn first_of(a: i64, b: i64) -> i64 { if a != 0 { a } else { b } }
-priv fn in_ms(ns: i64, usual: i64) -> i64 { if ns <= 0 { usual } else { std.num.max<i64>(ns / 1_000_000, 1) } }
-
 /// The check that counts for `c`: what the person said, filled up with what the image says.
-pub fn check_of(c: Container) -> Option<HealthCheck> {
-    let image = c.defaults.health.clone() ?? HealthCheck {}
-    let own = c.wishes.health.clone() ?? HealthCheck {}
-    let h = HealthCheck {
-        probe: if own.probe.is_empty() { image.probe.clone() } else { own.probe.clone() }, interval: first_of(own.interval, image.interval), timeout: first_of(own.timeout, image.timeout),
+pub fn check_of(c: Container) -> Option<Healthcheck> {
+    let image = c.defaults.healthcheck.clone() ?? Healthcheck {}
+    let own = c.wishes.health.clone() ?? Healthcheck {}
+    let h = Healthcheck {
+        test_words: if own.test_words.is_empty() { image.test_words.clone() } else { own.test_words.clone() }, interval: first_of(own.interval, image.interval), timeout: first_of(own.timeout, image.timeout),
         start_period: first_of(own.start_period, image.start_period), start_interval: first_of(own.start_interval, image.start_interval), retries: first_of(own.retries, image.retries),
     }
-    if h.probe.len() < 2 || h.probe[0] == "NONE" { .None } else { .Some(h) }
+    if h.test_words.len() < 2 || h.test_words[0] == "NONE" { .None } else { .Some(h) }
 }
 
 /// Reads `1m30s`, `500ms` or `2h` as nanoseconds. A number alone is refused, because nobody knows of what.
@@ -63,12 +52,12 @@ pub fn health_of(e: Engine, c: Container) -> str needs { System } {
 }
 
 /// Checks the container again and again. Runs in a process of its own, which ends with the keeper.
-pub fn watch_health(e: Engine, c: Container, h: HealthCheck) needs { System } {
+pub fn watch_health(e: Engine, c: Container, h: Healthcheck) needs { System } {
     let every = in_ms(h.interval, 30_000)
     let patience = in_ms(h.timeout, 30_000)
     let young = in_ms(h.start_period, 0)
     let at_first = in_ms(h.start_interval, 5_000)
-    let most = if h.retries <= 0 { 3 } else { h.retries }
+    let most = if (h.retries ?? 0) <= 0 { 3 } else { h.retries ?? 3 }
     let file = "${box_of(e, c.id)}/health"
     let age = std.time.Timer.start()
     let failed: i64 = 0
@@ -85,17 +74,17 @@ pub fn watch_health(e: Engine, c: Container, h: HealthCheck) needs { System } {
         }
         if state != before {
             let _ = try save_text(file, state)
-            record(e.data, Event { health: .Some(state.clone()), ..about_container(c, "health") })
+            note_event(e.data, Event { health: .Some(state.clone()), ..about_container(c, "health") })
         }
     }
 }
 
-priv fn check_once(e: Engine, c: Container, h: HealthCheck, patience: i64) -> bool needs { System } fails { Trouble } {
+priv fn check_once(e: Engine, c: Container, h: Healthcheck, patience: i64) -> bool needs { System } fails { Trouble } {
     if status_word(e, c) == "paused" { return true }
     let p = read_saved_spec(e.setup, c.id)?.process.clone() ?? Process {}
     p.terminal = false
     p.size = .None
-    p.args = if h.probe[0] == "CMD-SHELL" { ["/bin/sh", "-c", h.probe[1].clone()] } else { h.probe.slice(1, h.probe.len()) }
+    p.args = if h.test_words[0] == "CMD-SHELL" { ["/bin/sh", "-c", h.test_words[1].clone()] } else { h.test_words.slice(1, h.test_words.len()) }
     // What the last check printed helps to see why it failed.
     let told = open_fd("${box_of(e, c.id)}/health.out", O_WRONLY | O_CREAT | O_TRUNC)?
     move_fd(told, 1)?

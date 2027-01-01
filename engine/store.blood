@@ -40,7 +40,7 @@ pub struct Wishes {
     pub labels: Vec<str> = []
     /// When to start again after the end, as `--restart` says it. Nothing means never.
     pub restart: str = ""
-    pub health: Option<HealthCheck> = .None
+    pub health: Option<Healthcheck> = .None
     /// How to ask it to end, when not as the image says, and how long to wait then.
     pub stop_signal: str = ""
     pub stop_seconds: Option<u64> = .None
@@ -60,6 +60,8 @@ pub struct Container {
     pub defaults: ImageDefaults = ImageDefaults {}
     pub created: str = ""
     pub wishes: Wishes = Wishes {}
+    /// It is a step of a build.
+    pub step: bool = false
     pub ip: str = ""
     /// Its networks beside the one that all share. The first address is also `ip`.
     pub links: Vec<Link> = []

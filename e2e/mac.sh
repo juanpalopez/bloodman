@@ -2,7 +2,7 @@
 # Bloodman on a Mac, from the outside: bash e2e/mac.sh out/bloodman-macos-arm64
 # It uses a directory and a Linux machine of its own, and deletes both at the end (KEEP=1 keeps them).
 # TEST_DATA=DIR puts them elsewhere; DIR is deleted too.
-# PART=containers, PART=lifecycle or PART=sandbox runs one part.
+# PART=containers, PART=build, PART=lifecycle or PART=sandbox runs one part.
 set -u
 B=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 # Not taken from BLOODMAN_DATA, which may be where somebody has their real data.
@@ -79,6 +79,41 @@ containers() {
   check "start again" "Welcome to nginx" "$("$B" start web >/dev/null; curl -s --noproxy '*' --retry 5 --retry-all-errors --max-time 20 "http://127.0.0.1:$PORT/")"
   is "rm" "web" "$("$B" rm -f web)"
 
+}
+
+build() {
+  local c="$T/context" r="127.0.0.1:$((PORT + 2))"; mkdir -p "$c/sub"; echo one > "$c/sub/one"; echo no > "$c/left.out"; echo "*.out" > "$c/.dockerignore"; ln -s one "$c/sub/link"
+  echo "on the Mac" > "$HOME/.bloodman-test-secret"
+  ready
+  cat > "$c/Dockerfile" <<'D'
+FROM alpine AS first
+ARG FROM_MAC
+RUN echo "$FROM_MAC" > /arg
+RUN --mount=type=secret,id=file --mount=type=secret,id=var,env=WORD cat /run/secrets/file > /file; echo "$WORD" > /word
+FROM alpine
+COPY --from=first /arg /file /word /got/
+COPY . /all
+CMD ["sh", "-c", "cat /got/arg /got/file /got/word /all/sub/link; ls /all"]
+D
+  is "builds a directory of the Mac" 0 "$(cd "$c" && FROM_MAC=arg VAR=var "$B" build -t made --build-arg FROM_MAC --secret "id=file,src=$HOME/.bloodman-test-secret" --secret id=var,env=VAR . > "$T/built" 2>&1; echo $?)"
+  check "the second time nothing is done again" "done before" "$("$B" build --build-arg FROM_MAC=arg "$c" 2>&1)"
+  rm -f "$HOME/.bloodman-test-secret"
+  is "with its variables, secrets and links" "arg on the Mac var one Dockerfile sub" "$("$B" run --rm made 2>&1 | xargs)"
+  is "a Dockerfile from the input" "typed" "$(printf 'FROM alpine\nCMD echo typed\n' | "$B" build -q -t typed - >/dev/null && "$B" run --rm typed)"
+  is "a Dockerfile elsewhere" "elsewhere" "$(printf 'FROM alpine\nCMD echo elsewhere\n' > "$T/other.txt"; cd "$T" && "$B" build -q -t other -f other.txt context >/dev/null && "$B" run --rm other)"
+  check "a directory that is not shared" "cannot see" "$("$B" build /usr 2>&1)"
+  mkdir -p "$T/auth"; echo 'user:$2b$05$nREtmj0/EIZzQ9tdsmnEbuglna.BQE7al2kjWXc28ROTuw8T87q/y' > "$T/auth/htpasswd"
+  "$B" run -d --name registry -p "$r:5000" -v "$T/auth:/auth:ro" -e REGISTRY_AUTH=htpasswd -e REGISTRY_AUTH_HTPASSWD_REALM=x -e REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd registry:2 >/dev/null 2>&1; sleep 1
+  "$B" tag made "$r/made"
+  check "no push without a login" "bloodman login" "$("$B" push "$r/made" 2>&1)"
+  check "a wrong password" "does not take" "$(echo wrong | "$B" login -u user --password-stdin "$r" 2>&1)"
+  check "login" "logged in to $r" "$(echo 'pass word' | "$B" login -u user --password-stdin "$r" 2>&1)"
+  is "the login is for its owner only" 600 "$(stat -f %Lp "$BLOODMAN_DATA/logins.json" 2>&1)"
+  is "push" 0 "$("$B" push "$r/made" > "$T/pushed" 2>&1; echo $?)"
+  is "pull it again" "arg" "$("$B" rmi "$r/made" >/dev/null 2>&1; "$B" run --rm "$r/made" cat /got/arg 2>/dev/null)"
+  check "logout" "logged out" "$("$B" logout "$r" 2>&1)"
+  is "the machine keeps no login" "" "$("$B" machine shell grep -rl 'dXNlcjpwYXNz' /var/lib/bloodman /root 2>/dev/null)"
+  "$B" rm -f registry >/dev/null 2>&1
 }
 
 lifecycle() {
@@ -181,6 +216,7 @@ sandbox() {
 }
 
 [ "${PART:-containers}" = containers ] && containers
+[ "${PART:-build}" = build ] && build
 [ "${PART:-lifecycle}" = lifecycle ] && lifecycle
 [ "${PART:-sandbox}" = sandbox ] && sandbox
 "$B" machine stop

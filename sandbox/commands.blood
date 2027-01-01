@@ -67,7 +67,7 @@ pub fn read_workspace(word: str) -> (str, bool) needs { System } fails { Trouble
 }
 
 priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
-    let w = run_words(
+    let w = words_of_run(
         args, "detach rm interactive tty share-git", "name env workspace allow key workdir user memory cpus kernel label owner file",
         "d=detach i=interactive t=tty e=env w=workdir u=user m=memory l=label", true,
     )?

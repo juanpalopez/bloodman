@@ -50,3 +50,33 @@ test "a header is read only with the right checksum" {
     assert (try parse_header(b)).is_err()
     assert parse_header([0u8; 512])? is .None
 }
+
+test "an upload goes only to a safe address" {
+    assert upload_address("https://r.test", "/v2/x?a=b")? == "https://r.test/v2/x?a=b"
+    assert upload_address("https://r.test", "http://r.test/v2/x")? == "https://r.test/v2/x"
+    assert upload_address("https://r.test", "https://store.test/x")? == "https://store.test/x"
+    assert upload_address("http://localhost:5", "http://localhost:5/x")? == "http://localhost:5/x"
+    for bad in ["", "http://other.test/x", "file:///etc/passwd"] { assert (try upload_address("https://r.test", bad)).is_err() }
+}
+
+test "a password goes only to a safe address" {
+    assert safe_realm("https://r.test", "https://auth.test/t")
+    assert !safe_realm("https://r.test", "http://auth.test/t")
+    assert safe_realm("http://localhost:5", "http://localhost:6/t")
+    assert safe_realm("http://localhost:5", "http://127.0.0.1")
+    for far in ["http://auth.test/t", "http://localhost.test/t", "http://localhost:6@auth.test/t", "http://localhost?@auth.test/", "http://127.0.0.1:80\\.test/"] { assert !safe_realm("http://localhost:5", far) }
+}
+
+test "the registry a person means" {
+    for word in ["", "docker.io", "https://index.docker.io/v1/"] { assert registry_named(word)?.full.starts_with("docker.io/") }
+    assert registry_named("https://ghcr.io/")?.host == "ghcr.io"
+    assert (try registry_named("ghcr")).is_err()
+}
+
+test "extra headers say their own length" {
+    for key in ["a", "path"] { for n in [0u64, 1, 88, 90, 91, 92, 980, 990, 995] {
+        let value = [0x78u8 for _ in 0..n]
+        let r = parse_records(record(key, value).view_of())?
+        assert r.len() == 1 && r[0].0 == key && r[0].1.len() == n
+    } }
+}

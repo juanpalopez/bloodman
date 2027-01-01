@@ -98,13 +98,13 @@ test "a network with other names" {
 test "the health check of an image is filled in by the person's" {
     let c = Container {}
     assert check_of(c) is .None
-    c.defaults.health = .Some(HealthCheck { probe: ["CMD-SHELL", "true"], interval: 5, retries: 7 })
-    c.wishes.health = .Some(HealthCheck { interval: 9 })
-    let h = check_of(c) ?? HealthCheck {}
-    assert h.probe == ["CMD-SHELL", "true"]
-    assert h.interval == 9
-    assert h.retries == 7
-    c.wishes.health = .Some(HealthCheck { probe: ["NONE"] })
+    c.defaults.healthcheck = .Some(Healthcheck { test_words: ["CMD-SHELL", "true"], interval: .Some(5), retries: .Some(7) })
+    c.wishes.health = .Some(Healthcheck { interval: .Some(9) })
+    let h = check_of(c) ?? Healthcheck {}
+    assert h.test_words == ["CMD-SHELL", "true"]
+    assert (h.interval ?? 0) == 9
+    assert (h.retries ?? 0) == 7
+    c.wishes.health = .Some(Healthcheck { test_words: ["NONE"] })
     assert check_of(c) is .None
 }
 
