@@ -27,6 +27,11 @@ pub fn need_image(e: Engine, word: str) -> Image needs { System } fails { Troubl
     if find_image(e.data, name) is .Some(i) { i } else { pull(e.data, name)? }
 }
 
+/// As `need_image`, and also an image of this machine by its ID.
+pub fn image_to_run(e: Engine, word: str) -> Image needs { System } fails { Trouble } {
+    if local_image(e.data, word)? is .Some(i) { i } else { need_image(e, word)? }
+}
+
 pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "", "", "", 99)?
     if w.rest.is_empty() { fail trouble("pull: which image?") }
@@ -38,10 +43,10 @@ pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 
 pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "quiet", "", "q=quiet", 99)?
-    if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}DOWNLOAD\n") }
+    if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}SIZE\n") }
     for i in all_images(e.data) {
         let id = i.id[7..19].clone()
-        if w.has("quiet") { out("$id\n") } else { out("${pad(i.name, 46)}${pad(id, 14)}${pad("${i.layers.len()}", 8)}${(i.size + 524288) / 1048576} MB\n") }
+        if w.has("quiet") { out("$id\n") } else { out("${pad(if i.name == "" { "<none>" } else { i.name.clone() }, 46)}${pad(id, 14)}${pad("${i.layers.len()}", 8)}${(i.size + 524288) / 1048576} MB\n") }
     }
 }
 
@@ -49,7 +54,36 @@ pub fn remove_image_command(e: Engine, args: Vec<str>) needs { System } fails { 
     let w = split_words(args, "", "", "", 99)?
     let used: Vec<str> = []
     for c in all_containers(e) { for l in c.layers { used.push(l.clone()) } }
-    for word in w.rest { remove_image(e.data, parse_image(word)?, used)? }
+    for l in cached_layers(e.data) { used.push(l.clone()) }
+    for word in w.rest { remove_image(e.data, word, used)? }
+}
+
+pub fn tag_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    if w.rest.len() != 2 { fail trouble("tag takes an image and its new name") }
+    tag_image(e.data, known_image(e.data, w.rest[0])?, parse_image(w.rest[1])?)?
+}
+
+pub fn push_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    if w.rest.is_empty() { fail trouble("push: which image?") }
+    for word in w.rest {
+        let name = parse_image(word)?
+        let .Some(i) = find_image(e.data, name) else { fail trouble("there is no image ${name.full} here; bloodman tag gives one a new name") }
+        let digest = push(e.data, name, i)?
+        save_image(e.data, Image { digest: digest.clone(), ..i })?
+        out("${name.full}\n$digest\n")
+    }
+}
+
+/// `builder prune` clears away what builds keep.
+pub fn builder_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "force all", "", "f=force a=all", 99)?
+    if w.rest.len() != 1 || w.rest[0] != "prune" { fail trouble("builder knows one thing: bloodman builder prune") }
+    let used: Vec<str> = []
+    for c in all_containers(e) { for l in c.layers { used.push(l.clone()) } }
+    let n = clear_layers(e.data, used)?
+    out("removed the build cache and $n layers that nothing uses\n")
 }
 
 /// Adds `NAME=value`, or for a name alone the value it has here.
@@ -91,12 +125,12 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
     for a in wishes.dns { let _ = address_bits(a)? }
     for p in wishes.publish { let _ = parse_port(p)? }
     if !wishes.publish.is_empty() && network != "bridge" { fail trouble("--publish needs --network bridge") }
-    let image = need_image(e, w.rest[0])?
+    let image = image_to_run(e, w.rest[0])?
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
     let c = Container {
-        id: id.clone(), name: name.clone(), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(),
+        id: id.clone(), name: name.clone(), image: shown_name(image), image_id: image.id.clone(), layers: image.layers.clone(),
         defaults: image.defaults.clone(), created: now_text(), wishes,
     }
     save_new(e, mut c)?
@@ -255,7 +289,7 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
 pub fn inspect_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "", "", "", 99)?
     for word in w.rest {
-        let text = if (try find_container(e, word)).ok() is .Some(c) { std.json.encode(c) } else if find_image(e.data, parse_image(word)?) is .Some(i) { std.json.encode(i) } else {
+        let text = if (try find_container(e, word)).ok() is .Some(c) { std.json.encode(c) } else if local_image(e.data, word)? is .Some(i) { std.json.encode(i) } else {
             fail trouble("there is no container or image $word")
         }
         out("${std.json.format_pretty(text) ?? ""}\n")

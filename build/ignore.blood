@@ -1,0 +1,120 @@
+/// Names with `*`, `?` and `**`, as `.dockerignore` and `COPY` have them.
+namespace bloodman
+
+/// Whether the one name `name`, without a `/`, fits `pattern`.
+pub fn fits_name(pattern: str, name: str) -> bool {
+    let p = std.bytes.of_str(pattern)
+    let n = std.bytes.of_str(name)
+    let i: u64 = 0
+    let j: u64 = 0
+    // Where to go on when what follows the last star does not fit: the star takes one byte more.
+    let star: Option<(u64, u64)> = .None
+    loop {
+        if i < p.len() && p[i] == '*' { star = .Some((i, j)); i += 1; continue }
+        if j == n.len() && i == p.len() { return true }
+        if j < n.len() && i < p.len() {
+            if fits_one(p, i, n[j]) is .Some(next) { i = next; j += 1; continue }
+        }
+        let .Some((at, from)) = star else { return false }
+        // A star takes nothing in the middle of a character, but then the rest does not fit either.
+        if from >= n.len() { return false }
+        star = .Some((at, from + 1))
+        i = at + 1
+        j = from + 1
+    }
+}
+
+/// Whether the byte `c` fits what is at `i`, and where the pattern goes on then.
+priv fn fits_one(p: [u8], i: u64, c: u8) -> Option<u64> {
+    match p[i] {
+        '?' => .Some(i + 1),
+        '\\' => if i + 1 < p.len() && p[i + 1] == c { .Some(i + 2) } else { .None },
+        '[' => {
+            let at = i + 1
+            let no = at < p.len() && (p[at] == '^' || p[at] == '!')
+            if no { at += 1 }
+            let found = false
+            let first = true
+            while at < p.len() && (p[at] != ']' || first) {
+                first = false
+                if p[at] == '\\' && at + 1 < p.len() { at += 1 }
+                let low = p[at]
+                let high = low
+                if at + 2 < p.len() && p[at + 1] == '-' && p[at + 2] != ']' { high = p[at + 2]; at += 2 }
+                if c >= low && c <= high { found = true }
+                at += 1
+            }
+            if at >= p.len() || found == no { .None } else { .Some(at + 1) }
+        }
+        x => if x == c { .Some(i + 1) } else { .None },
+    }
+}
+
+/// Whether the path `name` fits `pattern`, both as their parts. `**` stands for any number of directories.
+pub fn fits_path(pattern: Vec<str>, name: Vec<str>) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    let star: Option<(u64, u64)> = .None
+    loop {
+        if i < pattern.len() && pattern[i] == "**" {
+            // At the end it stands for what is in a directory, and not for the directory.
+            if i + 1 == pattern.len() { return j < name.len() }
+            star = .Some((i, j))
+            i += 1
+            continue
+        }
+        if j == name.len() && i == pattern.len() { return true }
+        if j < name.len() && i < pattern.len() && fits_name(pattern[i], name[j]) { i += 1; j += 1; continue }
+        let .Some((at, from)) = star else { return false }
+        if from >= name.len() { return false }
+        star = .Some((at, from + 1))
+        i = at + 1
+        j = from + 1
+    }
+}
+
+/// The parts of a path, without what means nothing in it. `..` cannot lead above the start.
+pub fn path_parts(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in path.split("/") {
+        if p == "" || p == "." { continue }
+        if p == ".." { let _ = (try out.pop()).ok(); continue }
+        out.push(p.clone())
+    }
+    out
+}
+
+pub struct Ignored { pub parts: Vec<str>, pub keep: bool }
+
+/// Reads a `.dockerignore`. A line with `!` in front takes things in again.
+pub fn parse_ignored(text: str) -> Vec<Ignored> {
+    let out: Vec<Ignored> = []
+    for l in text.replace("\u{feff}", "").split("\n") {
+        if l.starts_with("#") { continue }
+        let line = l.trim().clone()
+        let keep = line.starts_with("!")
+        if keep { line = line[1..].trim().clone() }
+        let parts = path_parts(line)
+        if !parts.is_empty() { out.push(Ignored { parts, keep }) }
+    }
+    out
+}
+
+/// Whether `path` is left out. The last line that names it or a directory it is in decides.
+pub fn is_ignored(rules: Vec<Ignored>, path: str) -> bool {
+    if rules.is_empty() { return false }
+    let parts = path_parts(path)
+    let out = false
+    for r in rules {
+        // A line cannot change what is so already.
+        if r.keep != out { continue }
+        for n in 1..=parts.len() { if fits_path(r.parts, parts.slice(0, n)) { out = !r.keep; break } }
+    }
+    out
+}
+
+/// Whether something in a directory that is left out may have been taken in again.
+pub fn may_keep(rules: Vec<Ignored>) -> bool {
+    for r in rules { if r.keep { return true } }
+    false
+}

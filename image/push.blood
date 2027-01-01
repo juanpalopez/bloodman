@@ -1,0 +1,203 @@
+/// Sends images to a registry.
+namespace bloodman
+
+priv const OCI_MANIFEST: str = "application/vnd.oci.image.manifest.v1+json"
+priv const OCI_CONFIG: str = "application/vnd.oci.image.config.v1+json"
+priv const OCI_LAYER: str = "application/vnd.oci.image.layer.v1.tar"
+
+@derive(std.Json)
+priv struct SentManifest {
+    @std.Json(rename: "schemaVersion") version: u64 = 2
+    @std.Json(rename: "mediaType") kind: str = OCI_MANIFEST
+    config: Descriptor
+    layers: Vec<Descriptor>
+}
+
+/// The header `key` of the last answer.
+priv fn Registry.header(r: Registry, key: str) -> str needs { System } {
+    let out = ""
+    for l in (std.sys.Fs.read_text("${r.box}/headers") ?? "").split("\n") { if l.lower().starts_with("$key:") { out = l[key.len() + 1..].trim().clone() } }
+    out
+}
+
+/// Sends a request with the file `body`, or with nothing, and answers the status code.
+priv fn Registry.send(r: Registry, method: str, url: str, body: str, kind: str) -> str needs { System } fails { Trouble } {
+    let argv: Vec<str> = ["curl", "-sS", "--connect-timeout", "20", "-D", "${r.box}/headers", "-o", "${r.box}/answer", "-w", "%{http_code}"]
+    if method == "HEAD" { argv.push("--head") } else { argv.push("-X"); argv.push(method.clone()) }
+    if body != "" {
+        for x in ["-T", body.clone(), "-H", "Content-Type: $kind"] { argv.push(x.clone()) }
+    } else if method == "POST" { argv.push("-H"); argv.push("Content-Length: 0") }
+    // The login is for the registry only, and not for another host that it points to.
+    if (url.starts_with("${r.base}/")) && (std.sys.Fs.exists("${r.box}/token") ?? false) { argv.push("-H"); argv.push("@${r.box}/token") }
+    argv.push(url.clone())
+    let t = run_tool(argv)?
+    if t.code != 0 { fail trouble("${r.name.full}: upload: ${t.err}") }
+    std.text.from_utf8_lossy(t.out.view_of())
+}
+
+/// As `send`, with a new token when the registry wants one. They last only for minutes.
+priv fn Registry.ask(r: Registry, method: str, url: str, body: str, kind: str) -> str needs { System } fails { Trouble } {
+    let code = r.send(method, url, body, kind)?
+    if code != "401" { return code }
+    r.log_in()?
+    r.send(method, url, body, kind)?
+}
+
+priv fn Registry.refused(r: Registry, what: str, code: str) -> Trouble needs { System } {
+    let host = r.name.full.split("/")[0].clone()
+    if code == "401" || code == "403" { return trouble("${r.name.full}: $host does not let you push there; see bloodman login $host") }
+    let said = std.text.from_utf8_lossy(std.sys.Fs.read("${r.box}/answer") ?? []).replace("\n", " ")
+    let end = said.floor_char_boundary(std.num.min<u64>(said.len(), 300))
+    trouble("${r.name.full}: the registry answered $what with status $code ${said[..end].trim()}")
+}
+
+/// The address the registry gave for an upload, written out.
+pub fn upload_address(base: str, location: str) -> str fails { Trouble } {
+    if location == "" { fail trouble("the registry did not say where to send the layer") }
+    if location.starts_with("/") { return "$base$location" }
+    // A registry behind a proxy may not know that it is reached by https.
+    let plain = base.replace("https://", "http://")
+    if base.starts_with("https://") && location.starts_with("$plain/") { return "$base${location[plain.len()..]}" }
+    if !location.starts_with("https://") && !location.starts_with("$base/") { fail trouble("the registry wants the layer sent to $location, which is not safe") }
+    location.clone()
+}
+
+priv fn Registry.has(r: Registry, digest: str) -> bool needs { System } fails { Trouble } {
+    r.ask("HEAD", "${r.base}/v2/${r.name.repo}/blobs/$digest", "", "")? == "200"
+}
+
+/// Uploads the file `path`, whose digest is `digest`.
+priv fn Registry.upload(r: Registry, path: str, digest: str) needs { System } fails { Trouble } {
+    let last = ""
+    for turn in 0..3u64 {
+        if turn > 0 { std.time.sleep(std.time.millis(1000)) }
+        let code = r.ask("POST", "${r.base}/v2/${r.name.repo}/blobs/uploads/", "", "")?
+        if code != "202" { fail r.refused("an upload", code) }
+        let url = upload_address(r.base, r.header("location"))?
+        let sent = try r.ask("PUT", "$url${if url.contains("?") { "&" } else { "?" }}digest=$digest", path, "application/octet-stream")
+        match sent {
+            .Ok(c) => {
+                if c == "201" || c == "204" { return }
+                if !c.starts_with("5") { fail r.refused("an upload", c) }
+                last = "status $c"
+            }
+            // The line may have been cut. What was sent cannot be gone on with, so it starts anew.
+            .Err(e) => { last = e.what.clone() }
+        }
+    }
+    fail trouble("${r.name.full}: the upload failed three times: $last")
+}
+
+/// Another image in the same registry, from which the layer can be taken over without sending it.
+priv fn near_source(b: Blob, name: ImageName) -> Option<ImageName> {
+    for f in b.from { if (try parse_image(f)).ok() is .Some(n) { if n.host == name.host && n.repo != name.repo { return .Some(n) } } }
+    .None
+}
+
+/// Makes sure that the registry has the layer `diff`, and answers how the manifest names it.
+priv fn push_layer(data: str, r: Registry, diff: str) -> Descriptor needs { System } fails { Trouble } {
+    let short = diff[7..19].clone()
+    let .Some(b) = read_blob(data, diff) else { fail trouble("the origin of the layer $short is not known; pull the image it came with again, after bloodman rmi") }
+    // The same bytes under the name that the newer standard has for them.
+    let packed = b.built || b.kind.contains("gzip")
+    let kind = if packed { "$OCI_LAYER+gzip" } else { OCI_LAYER.clone() }
+    if b.digest != "" {
+        if r.has(b.digest)? {
+            std.sys.Stdio.eprintln("  $short is there already")
+            return Descriptor { kind, digest: b.digest.clone(), size: b.size }
+        }
+        if near_source(b, r.name) is .Some(n) {
+            if (try r.ask("POST", "${r.base}/v2/${r.name.repo}/blobs/uploads/?mount=${b.digest}&from=${n.repo}", "", "")).ok() == .Some("201") {
+                also_from(data, diff, b.digest, r.name)
+                std.sys.Stdio.eprintln("  $short taken over from ${n.repo}")
+                return Descriptor { kind, digest: b.digest.clone(), size: b.size }
+            }
+        }
+    }
+    let file = "${r.box}/blob"
+    defer { std.sys.Fs.remove(file) ?? () }
+    if b.built {
+        let fd = open_fd(file, O_WRONLY | O_CREAT | O_EXCL)?
+        defer close_fd(fd)
+        let p = pack_layer(layer_dir(data, diff), fd)?
+        if p.diff != diff { fail trouble("the layer $short is not as it was built; build the image again with --no-cache") }
+        b.digest = p.digest.clone()
+        b.size = p.size
+    } else { fetch_again(data, r, b, file)? }
+    r.upload(file, b.digest)?
+    b.from = [n.clone() for n in b.from if n != r.name.full]
+    b.from.push(r.name.full.clone())
+    save_blob(data, diff, b)?
+    std.sys.Stdio.eprintln("  $short sent, ${(b.size + 524288) / 1048576} MB")
+    Descriptor { kind, digest: b.digest.clone(), size: b.size }
+}
+
+/// Only the unpacked files of a pulled layer are kept here, and packing them would make another layer. So its
+/// archive is taken from where it came from.
+priv fn fetch_again(data: str, r: Registry, b: Blob, into: str) needs { System } fails { Trouble } {
+    let why_not = "nobody has it"
+    for from in b.from {
+        let name = parse_image(from) catch { Trouble { .. } => continue }
+        let box = "${r.box}/from"
+        std.sys.Fs.remove_tree(box) ?? ()
+        make_dirs(box)?
+        try { open_registry(data, name, box, "pull").blob(Descriptor { digest: b.digest.clone(), size: b.size }, into)?; return } catch { Trouble { what } => { why_not = what } }
+    }
+    fail trouble("a layer that was pulled has to be fetched once more to be pushed, and that failed: $why_not")
+}
+
+/// Sends the image to the registry in `name`, and answers the digest it has there.
+pub fn push(data: str, name: ImageName, i: Image) -> str needs { System } fails { Trouble } {
+    if is_digest(name.reference) { fail trouble("${name.full}: push takes a name with a tag, and not a digest") }
+    let using = use_layers(data)?
+    defer close_fd(using)
+    let box = work_dir(data, "push")?
+    defer { std.sys.Fs.remove_tree(box) ?? () }
+    let r = open_registry(data, name, box, "pull,push")
+    for l in i.layers { if read_blob(data, l) is .Some(b) { if near_source(b, name) is .Some(n) {
+        let more = "repository:${n.repo}:pull"
+        if !r.scopes.contains(more) { r.scopes.push(more) }
+    } } }
+    let raw = read_config(data, i)?
+    std.sys.Stdio.eprintln("${name.full}: sending ${i.layers.len()} layers")
+    let m = SentManifest { config: Descriptor { kind: OCI_CONFIG.clone(), digest: i.id.clone(), size: raw.len() }, layers: [] }
+    for l in i.layers { m.layers.push(push_layer(data, r, l)?) }
+    if !r.has(i.id)? {
+        private_file("$box/config", std.text.from_utf8_lossy(raw))?
+        r.upload("$box/config", i.id)?
+    }
+    let text = std.json.encode(m)
+    private_file("$box/manifest", text)?
+    let code = r.ask("PUT", "${r.base}/v2/${name.repo}/manifests/${name.reference}", "$box/manifest", OCI_MANIFEST)?
+    if code != "201" && code != "200" { fail r.refused("the image", code) }
+    digest_of(std.bytes.of_str(text))
+}
+
+/// Shows the login `auth` to the registry. False when it lets everybody in, which says nothing about it.
+pub fn Registry.try_login(r: Registry, auth: str) -> bool needs { System } fails { Trouble } {
+    let host = r.name.full.split("/")[0].clone()
+    let code = r.send("GET", "${r.base}/v2/", "", "")?
+    if code == "200" { return false }
+    if code != "401" { fail trouble("$host does not answer as a registry does, but with status $code") }
+    let asked = r.header("www-authenticate")
+    let bad = trouble("$host does not take this user name and password")
+    private_file("${r.box}/token", "Authorization: Basic $auth\n")?
+    if asked.lower().starts_with("basic") {
+        code = r.send("GET", "${r.base}/v2/", "", "")?
+        if code == "200" { return true }
+        if code == "401" || code == "403" { fail bad }
+        fail trouble("$host answered the login with status $code")
+    }
+    let realm = challenge_part(asked, "realm")
+    if !safe_realm(r.base, realm) { fail trouble("$host asks for a login in a way Bloodman does not know") }
+    let argv: Vec<str> = [
+        "curl", "-sS", "--connect-timeout", "20", "-o", "${r.box}/answer", "-w", "%{http_code}", "-G",
+        "--data-urlencode", "service=${challenge_part(asked, "service")}", "-H", "@${r.box}/token", realm.clone(),
+    ]
+    let t = run_tool(argv)?
+    if t.code != 0 { fail trouble("$host: ${t.err}") }
+    code = std.text.from_utf8_lossy(t.out.view_of())
+    if code == "401" || code == "403" || code == "400" { fail bad }
+    if code != "200" { fail trouble("$host answered the login with status $code") }
+    true
+}

@@ -1,4 +1,4 @@
-/// Downloads images from a registry. curl carries the bytes: it knows the machine's proxies and
+/// Talks to registries, and downloads images from them. curl carries the bytes: it knows the machine's proxies and
 /// certificates, and Blood's own TLS is not audited yet. Bloodman checks every digest itself.
 namespace bloodman
 
@@ -8,11 +8,11 @@ priv const KINDS: str = "application/vnd.oci.image.index.v1+json, application/vn
 priv struct Platform { architecture: str = "", os: str = "", @std.Json(omit_empty: true) variant: str = "" }
 
 @derive(std.Json)
-priv struct Descriptor {
+pub struct Descriptor {
     @std.Json(rename: "mediaType") kind: str = ""
     digest: str = ""
     size: u64 = 0
-    platform: Option<Platform> = .None
+    @std.Json(omit_empty: true) platform: Option<Platform> = .None
 }
 
 @derive(std.Json)
@@ -25,20 +25,42 @@ priv struct Manifest {
 @derive(std.Json)
 priv struct TokenAnswer { token: str = "", access_token: str = "" }
 
-@derive(std.Json)
-priv struct Login { @std.Json(omit_empty: true) auth: str = "" }
-@derive(std.Json)
-priv struct Logins { @std.Json(omit_empty: true) auths: Map<str, Login> = Map.new() }
-
 /// What an image says about the containers made from it.
 @derive(std.Json)
 pub struct ImageConfig {
+    @std.Json(omit_empty: true) pub created: str = ""
+    @std.Json(omit_empty: true) pub author: str = ""
     pub architecture: str = ""
+    @std.Json(omit_empty: true) pub variant: str = ""
+    pub os: str = "linux"
     pub config: ImageDefaults = ImageDefaults {}
     pub rootfs: ImageLayers = ImageLayers {}
+    @std.Json(omit_empty: true) pub history: Vec<ImageHistory> = []
 }
 @derive(std.Json)
-pub struct ImageLayers { pub diff_ids: Vec<str> = [] }
+pub struct ImageLayers { @std.Json(rename: "type") pub kind: str = "layers", pub diff_ids: Vec<str> = [] }
+/// What one instruction did to an image.
+@derive(std.Json)
+pub struct ImageHistory {
+    @std.Json(omit_empty: true) pub created: str = ""
+    @std.Json(omit_empty: true) pub created_by: str = ""
+    @std.Json(omit_empty: true) pub comment: str = ""
+    @std.Json(omit_empty: true) pub author: str = ""
+    @std.Json(omit_empty: true) pub empty_layer: Option<bool> = .None
+}
+/// The value of each member of a set, as Go programs write one.
+@derive(std.Json)
+pub struct Nothing {}
+/// How to ask a program whether it is well. Times are in nanoseconds. Bloodman keeps this for others, and does not ask.
+@derive(std.Json)
+pub struct Healthcheck {
+    @std.Json(rename: "Test", omit_empty: true) pub test_words: Vec<str> = []
+    @std.Json(rename: "Interval", omit_empty: true) pub interval: Option<i64> = .None
+    @std.Json(rename: "Timeout", omit_empty: true) pub timeout: Option<i64> = .None
+    @std.Json(rename: "StartPeriod", omit_empty: true) pub start_period: Option<i64> = .None
+    @std.Json(rename: "StartInterval", omit_empty: true) pub start_interval: Option<i64> = .None
+    @std.Json(rename: "Retries", omit_empty: true) pub retries: Option<i64> = .None
+}
 @derive(std.Json)
 pub struct ImageDefaults {
     @std.Json(rename: "Env", omit_empty: true) pub env: Vec<str> = []
@@ -47,11 +69,19 @@ pub struct ImageDefaults {
     @std.Json(rename: "User", omit_empty: true) pub user: str = ""
     @std.Json(rename: "WorkingDir", omit_empty: true) pub cwd: str = ""
     @std.Json(rename: "StopSignal", omit_empty: true) pub stop_signal: str = ""
+    @std.Json(rename: "ExposedPorts", omit_empty: true) pub ports: Map<str, Nothing> = Map.new()
+    @std.Json(rename: "Volumes", omit_empty: true) pub volumes: Map<str, Nothing> = Map.new()
+    @std.Json(rename: "Labels", omit_empty: true) pub labels: Map<str, str> = Map.new()
+    @std.Json(rename: "Healthcheck", omit_empty: true) pub healthcheck: Option<Healthcheck> = .None
+    @std.Json(rename: "Shell", omit_empty: true) pub shell: Vec<str> = []
+    /// Instructions for a build that starts from this image.
+    @std.Json(rename: "OnBuild", omit_empty: true) pub triggers: Vec<str> = []
 }
 
 /// An image on this machine.
 @derive(std.Json)
 pub struct Image {
+    /// Empty for one that was built without a name.
     pub name: str = ""
     /// The digest of its config, which names the image whatever its tag.
     pub id: str = ""
@@ -66,17 +96,28 @@ pub struct Image {
 
 pub fn digest_of(bytes: [u8]) -> str { "sha256:${std.enc.hex_32(std.crypto.sha256(bytes))}" }
 
-priv fn from_json<T: std.Json>(bytes: [u8], what: str) -> T fails { Trouble } {
+pub fn from_json<T: std.Json>(bytes: [u8], what: str) -> T fails { Trouble } {
     let clean = without_nulls(std.text.from_utf8_lossy(bytes)) catch { _ => fail trouble("$what is not valid JSON") }
     std.json.decode<T>(clean) catch { e => fail trouble("$what cannot be read: $e") }
 }
 
 /// A conversation with one registry about one image.
-priv struct Registry {
+pub struct Registry {
     base: str
     name: ImageName
+    /// Where the logins are.
+    data: str
+    /// What a token has to allow, such as `repository:me/tool:pull,push`.
+    scopes: Vec<str>
     /// A private directory for what should not show on a command line, and for unfinished files.
     box: str
+}
+
+/// Starts to talk about the image `name`. `rights` is `pull`, or `pull,push`.
+pub fn open_registry(data: str, name: ImageName, box: str, rights: str) -> Registry {
+    let h = name.host
+    let local = h == "localhost" || h.starts_with("localhost:") || h == "127.0.0.1" || h.starts_with("127.0.0.1:")
+    Registry { base: "${if local { "http" } else { "https" }}://$h", name: name.clone(), data: data.clone(), scopes: ["repository:${name.repo}:$rights"], box: box.clone() }
 }
 
 /// Asks for `path`. The answer goes to `into`, and its status code comes back.
@@ -104,22 +145,25 @@ pub fn challenge_part(header: str, key: str) -> str {
     rest[..rest.find("\"") ?? rest.len()].clone()
 }
 
+/// Whether a login may be sent to `realm`. Only a registry on this machine may ask for it without encryption.
+pub fn safe_realm(base: str, realm: str) -> bool { realm.starts_with("https://") || (base.starts_with("http://") && realm.starts_with("http://")) }
+
 /// Gets a token the way the registry's refusal says to.
-priv fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
+pub fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
     let header = ""
     for line in (std.sys.Fs.read_text("${r.box}/headers") ?? "").split("\n") { if line.lower().starts_with("www-authenticate:") { header = line.clone() } }
-    let login = saved_login(r.name)
+    let login = saved_login(r.data, r.name)
     if header.lower().contains("basic ") {
-        if login == "" { fail trouble("${r.name.full}: the registry wants a login, and ~/.docker/config.json has none for it") }
+        if login == "" { fail trouble("${r.name.full}: the registry wants a login; give it one with bloodman login ${r.name.full.split("/")[0]}") }
         private_file("${r.box}/token", "Authorization: Basic $login\n")?
         return
     }
     let realm = challenge_part(header, "realm")
-    if !realm.starts_with("https://") && !(r.base.starts_with("http://") && realm.starts_with("http://")) { fail trouble("${r.name.full}: the registry asks for a login in a way Bloodman does not know") }
+    if !safe_realm(r.base, realm) { fail trouble("${r.name.full}: the registry asks for a login in a way Bloodman does not know") }
     let argv: Vec<str> = [
         "curl", "-sSf", "--retry", "3", "--connect-timeout", "20", "-G", "--data-urlencode", "service=${challenge_part(header, "service")}",
-        "--data-urlencode", "scope=repository:${r.name.repo}:pull",
     ]
+    for s in r.scopes { argv.push("--data-urlencode"); argv.push("scope=$s") }
     if login != "" {
         private_file("${r.box}/login", "Authorization: Basic $login\n")?
         argv.push("-H")
@@ -130,22 +174,9 @@ priv fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
     private_file("${r.box}/token", "Authorization: Bearer ${if answer.token != "" { answer.token.clone() } else { answer.access_token.clone() }}\n")?
 }
 
-priv fn private_file(path: str, text: str) needs { System } fails { Trouble } {
+pub fn private_file(path: str, text: str) needs { System } fails { Trouble } {
     // The directory is open to its owner only, so nobody else can read what is in it.
     std.sys.write_text(path, text) catch { std.sys.IoError { kind, .. } => fail trouble("write $path: $kind") }
-}
-
-/// The login `docker login` saved for this registry, as it goes into a header, or nothing.
-priv fn saved_login(name: ImageName) -> str needs { System } {
-    let home = std.sys.Env.var("DOCKER_CONFIG") ?? "${std.sys.Env.var("HOME") ?? "/root"}/.docker"
-    let text = std.sys.Fs.read_text("$home/config.json") ?? return ""
-    let saved = from_json<Logins>(std.bytes.of_str(text), "config.json") catch { Trouble { .. } => return "" }
-    let host = name.full.split("/")[0].clone()
-    for key in [host.clone(), "https://$host", "https://index.docker.io/v1/"] {
-        if key.contains("index.docker.io") && host != "docker.io" { continue }
-        if saved.auths.lookup(key) is .Some(l) { return l.auth.clone() }
-    }
-    ""
 }
 
 priv fn Registry.manifest(r: Registry, reference: str) -> Vec<u8> needs { System } fails { Trouble } {
@@ -155,7 +186,7 @@ priv fn Registry.manifest(r: Registry, reference: str) -> Vec<u8> needs { System
         r.log_in()?
         code = r.get("manifests/$reference", KINDS, file)?
     }
-    if code == "401" || code == "403" || code == "404" { fail trouble("${r.name.full}: there is no such image, or it needs a login") }
+    if code == "401" || code == "403" || code == "404" { fail trouble("${r.name.full}: there is no such image, or it needs a login; see bloodman login") }
     if code != "200" { fail trouble("${r.name.full}: the registry answered with status $code") }
     let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { kind, .. } => fail trouble("read $file: $kind") }
     if is_digest(reference) && digest_of(bytes) != reference { fail trouble("${r.name.full}: the registry sent something else than $reference") }
@@ -175,30 +206,29 @@ pub fn digest_of_file(path: str) -> str needs { System } fails { Trouble } {
     }
 }
 
-priv fn Registry.blob(r: Registry, d: Descriptor, into: str) needs { System } fails { Trouble } {
+pub fn Registry.blob(r: Registry, d: Descriptor, into: str) needs { System } fails { Trouble } {
     if !is_digest(d.digest) { fail trouble("${r.name.full}: the image names a part by the digest \"${d.digest}\", which Bloodman does not know") }
-    // Each part has a directory of its own for curl's files, because parts come at the same time.
-    let code = Registry { base: r.base.clone(), name: r.name.clone(), box: r.box.clone() }.get("blobs/${d.digest}", "*/*", into)?
+    let code = r.get("blobs/${d.digest}", "*/*", into)?
+    if code == "401" {
+        r.log_in()?
+        code = r.get("blobs/${d.digest}", "*/*", into)?
+    }
     if code != "200" { fail trouble("${r.name.full}: the registry answered with status $code for ${d.digest}") }
     if digest_of_file(into)? != d.digest { fail trouble("${r.name.full}: ${d.digest} arrived damaged") }
 }
 
 pub fn layer_dir(data: str, diff: str) -> str { "$data/layers/${diff[7..39]}" }
-priv fn image_file(data: str, full: str) -> str { "$data/images/${std.enc.hex_str(std.bytes.of_str(full))}.json" }
+pub fn image_file(data: str, full: str) -> str { "$data/images/${std.enc.hex_str(std.bytes.of_str(full))}.json" }
 
 pub fn machine() -> str needs { System } { if is_arm() { "arm64" } else { "amd64" } }
 
 /// Downloads an image and unpacks the layers this machine does not have yet.
 pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Trouble } {
-    make_dirs("$data/layers")?
-    make_dirs("$data/images")?
-    make_dirs("$data/tmp")?
-    chmod(data, 0o700)?
-    chmod("$data/tmp", 0o700)?
-    let box = std.os.temp_dir("$data/tmp", "pull") catch { std.os.Errno { code } => fail trouble("make a directory in $data/tmp: ${why(code)}") }
+    let using = use_layers(data)?
+    defer close_fd(using)
+    let box = work_dir(data, "pull")?
     defer { std.sys.Fs.remove_tree(box) ?? () }
-    let local = name.host == "localhost" || name.host.starts_with("localhost:") || name.host == "127.0.0.1" || name.host.starts_with("127.0.0.1:")
-    let r = Registry { base: "${if local { "http" } else { "https" }}://${name.host}", name: name.clone(), box: box.clone() }
+    let r = open_registry(data, name, box, "pull")
 
     let bytes = r.manifest(name.reference)?
     let digest = digest_of(bytes)
@@ -215,7 +245,8 @@ pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Troubl
     }
     let .Some(about) = m.config.clone() else { fail trouble("${name.full} is not a container image") }
     r.blob(about, "$box/config")?
-    let config = from_json<ImageConfig>(std.sys.Fs.read("$box/config") catch { std.sys.IoError { kind, .. } => fail trouble("read the image's config: $kind") }, "the config of ${name.full}")?
+    let raw = std.sys.Fs.read("$box/config") catch { std.sys.IoError { kind, .. } => fail trouble("read the image's config: $kind") }
+    let config = from_json<ImageConfig>(raw, "the config of ${name.full}")?
     let diffs = config.rootfs.diff_ids.clone()
     if diffs.len() != m.layers.len() { fail trouble("${name.full}: the config and the manifest disagree on the number of layers") }
     for d in diffs { if !is_digest(d) { fail trouble("${name.full}: a layer has the digest \"$d\", which Bloodman does not know") } }
@@ -224,7 +255,7 @@ pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Troubl
     let waiting: Vec<u64> = []
     for i in 0..diffs.len() {
         size += m.layers[i].size
-        if !(std.sys.Fs.exists(layer_dir(data, diffs[i])) ?? false) { waiting.push(i) }
+        if !(std.sys.Fs.exists(layer_dir(data, diffs[i])) ?? false) { waiting.push(i) } else { also_from(data, diffs[i], m.layers[i].digest, name) }
     }
     if !waiting.is_empty() { std.sys.Stdio.eprintln("${name.full}: getting ${waiting.len()} of ${diffs.len()} layers") }
     // A process for each layer, four at a time: most of the work is unpacking, which one core does alone.
@@ -256,18 +287,21 @@ pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Troubl
         name: name.full.clone(), id: about.digest.clone(), digest: move digest, size, layers: diffs, defaults: config.config.clone(),
         pulled: std.time.format_rfc3339(std.sys.Clock.wall()),
     }
-    save_text(image_file(data, name.full), std.json.encode(image))?
+    keep_config(data, image.id, raw)?
+    save_image(data, image)?
     image
 }
 
 priv fn get_layer(data: str, r: Registry, d: Descriptor, diff: str, i: u64) needs { System } fails { Trouble } {
     let box = "${r.box}/$i"
     make_dirs("$box/fs")?
-    let own = Registry { base: r.base.clone(), name: r.name.clone(), box: box.clone() }
+    // A directory of its own for curl's files, because layers come at the same time.
+    let own = Registry { box: box.clone(), ..r.clone() }
     if (try std.sys.Fs.read_text("${r.box}/token")).ok() is .Some(t) { private_file("$box/token", t)? }
     own.blob(d, "$box/blob")?
     let got = unpack_layer("$box/blob", "$box/fs")?
     if got != diff { fail trouble("${r.name.full}: layer $diff unpacks to something else") }
+    save_blob(data, diff, Blob { kind: d.kind.clone(), digest: d.digest.clone(), size: d.size, from: [r.name.full.clone()] })?
     let to = layer_dir(data, diff)
     if (try std.sys.Fs.rename("$box/fs", to)).is_err() && !(std.sys.Fs.exists(to) ?? false) { fail trouble("cannot put the layer in $to") }
     std.sys.Stdio.eprintln("  ${diff[7..19]} ready, ${(d.size + 524288) / 1048576} MB")
@@ -285,19 +319,4 @@ pub fn all_images(data: str) -> Vec<Image> needs { System } {
         if (try std.json.decode<Image>(std.sys.Fs.read_text("$data/images/${e.name}") ?? "")).ok() is .Some(i) { out.push(i.clone()) }
     }
     out
-}
-
-/// Forgets an image, and deletes the layers that no other image and no container in `used` has.
-pub fn remove_image(data: str, name: ImageName, used: Vec<str>) needs { System } fails { Trouble } {
-    let .Some(gone) = find_image(data, name) else { fail trouble("there is no image ${name.full}") }
-    std.sys.Fs.remove(image_file(data, name.full)) catch { std.sys.IoError { kind, .. } => fail trouble("remove ${name.full}: $kind") }
-    // What was downloaded by its digest goes with the last tag of the same image.
-    let repo = name.full[..name.full.len() - name.reference.len() - 1].clone()
-    let others = [i.name.clone() for i in all_images(data) if i.id == gone.id && i.name.starts_with("$repo:")]
-    if others.is_empty() {
-        for i in all_images(data) { if i.id == gone.id && i.name.starts_with("$repo@") { std.sys.Fs.remove(image_file(data, i.name)) ?? () } }
-    }
-    let keep = used.clone()
-    for i in all_images(data) { for l in i.layers { keep.push(l.clone()) } }
-    for l in gone.layers { if !keep.contains(l) { std.sys.Fs.remove_tree(layer_dir(data, l)) ?? () } }
 }

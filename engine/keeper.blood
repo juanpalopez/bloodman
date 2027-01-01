@@ -21,8 +21,12 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
     let back = where_now()
     chdir("${e.data}/layers")?
     let lower = ""
-    for l in layers { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
-    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work")
+    // A layer can come up twice, as when a file is put back. The kernel wants it once, and the upper one covers
+    // all of the lower one.
+    let once = [layers[i].clone() for i in 0..layers.len() if !layers.slice(i + 1, layers.len()).contains(layers[i])]
+    for l in once { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
+    if lower == "" { lower = "none"; make_dirs("none")? }
+    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work,redirect_dir=off,metacopy=off")
     chdir(if back == "" { "/" } else { back })?
     done?
 }

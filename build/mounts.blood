@@ -1,0 +1,106 @@
+/// What `RUN --mount=...` asks for.
+namespace bloodman
+
+@derive(Eq, Show)
+pub struct RunMount {
+    /// `cache`, `tmpfs`, `secret` or `bind`.
+    pub kind: str = "bind"
+    pub target: str = ""
+    /// The name of a cache or a secret.
+    pub id: str = ""
+    pub source: str = ""
+    pub from: str = ""
+    /// The variable a secret goes into.
+    pub env: str = ""
+    pub uid: u32 = 0
+    pub gid: u32 = 0
+    pub mode: Option<u32> = .None
+    /// Only one step at a time has the cache.
+    pub alone: bool = false
+    pub required: bool = false
+    pub read_only: bool = false
+    pub size: str = ""
+}
+
+/// Reads an octal number such as `0755`.
+pub fn parse_mode(word: str) -> u32 fails { Trouble } {
+    let n = std.num.parse_u64_radix(word, 8) catch { _ => fail trouble("\"$word\" is not a file mode such as 0755") }
+    if n > 0o7777 { fail trouble("\"$word\" is not a file mode such as 0755") }
+    n.to_u32()
+}
+
+priv fn is_true(key: str, value: str) -> bool fails { Trouble } {
+    match value { "" | "true" | "1" => true, "false" | "0" => false, _ => fail trouble("--mount: $key is true or false") }
+}
+
+/// Reads the words of one `--mount`, whose variables are replaced already. `cwd` is where relative targets start.
+pub fn parse_mount(text: str, cwd: str) -> RunMount fails { Trouble } {
+    let m = RunMount {}
+    for w in text.split(",") {
+        let at = w.find("=") ?? w.len()
+        let key = w[..at].trim().lower()
+        let value = if at < w.len() { w[at + 1..].clone() } else { "" }
+        match key {
+            "type" => m.kind = value.clone(),
+            "target" | "dst" | "destination" => m.target = value.clone(),
+            "id" => m.id = value.clone(),
+            "source" | "src" => m.source = value.clone(),
+            "from" => m.from = value.clone(),
+            "env" => m.env = value.clone(),
+            "uid" => m.uid = owner_number(value, "user")?,
+            "gid" => m.gid = owner_number(value, "group")?,
+            "mode" => m.mode = .Some(parse_mode(value)?),
+            "size" => m.size = "${parse_size(value)?}",
+            "required" => m.required = is_true(key, value)?,
+            "ro" | "readonly" => m.read_only = is_true(key, value)?,
+            "rw" | "readwrite" => m.read_only = !is_true(key, value)?,
+            "sharing" => match value {
+                "shared" => {}
+                // A private cache would be a second one. Waiting for the first does for both.
+                "locked" | "private" => m.alone = true,
+                _ => fail trouble("--mount: sharing is shared, private or locked"),
+            },
+            _ => fail trouble("--mount: \"$key\" is not supported"),
+        }
+    }
+    match m.kind {
+        "cache" => {
+            if m.source != "" || m.from != "" { fail trouble("--mount=type=cache: source and from are not supported") }
+            if m.id == "" { m.id = m.target.clone() }
+        }
+        "secret" => {
+            if m.id == "" { m.id = last_part(if m.source != "" { m.source.clone() } else { m.target.clone() }) }
+            if m.id == "" { fail trouble("--mount=type=secret needs an id") }
+            if m.target == "" && m.env == "" { m.target = "/run/secrets/${m.id}" }
+        }
+        "tmpfs" | "bind" => {}
+        _ => fail trouble("--mount: the type ${m.kind} is not supported; cache, secret, tmpfs and bind are"),
+    }
+    if m.target == "" && m.kind != "secret" { fail trouble("--mount=type=${m.kind} needs a target") }
+    if m.target != "" {
+        m.target = "/${std.text.join(path_parts(if m.target.starts_with("/") { m.target.clone() } else { "$cwd/${m.target}" }), "/")}"
+        if m.target == "/" || m.target.contains(":") { fail trouble("--mount: \"${m.target}\" cannot be a target") }
+    }
+    m
+}
+
+/// A secret of `--secret id=NAME[,src=FILE][,env=VARIABLE]`.
+pub struct Secret { pub id: str, pub file: str = "", pub env: str = "" }
+
+pub fn parse_secret(text: str) -> Secret fails { Trouble } {
+    let s = Secret { id: "" }
+    for w in text.split(",") {
+        let at = w.find("=") ?? w.len()
+        let value = if at < w.len() { w[at + 1..].clone() } else { "" }
+        match w[..at].clone() {
+            "id" => s.id = value,
+            "src" | "source" => s.file = value,
+            "env" => s.env = value,
+            "type" => if value == "env" && s.env == "" { s.env = s.id.clone() },
+            _ => fail trouble("--secret $text: should look like id=NAME,src=FILE or id=NAME,env=VARIABLE"),
+        }
+    }
+    if s.id == "" || s.id.contains("/") { fail trouble("--secret $text: should look like id=NAME,src=FILE or id=NAME,env=VARIABLE") }
+    if s.file == "" && s.env == "" { s.env = s.id.clone() }
+    s
+}

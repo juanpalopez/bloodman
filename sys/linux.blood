@@ -70,6 +70,9 @@ pub extern service Linux {
     priv fn s_finit_module(nr: i64, ...fd: i64, options: std.ffi.CStr, flags: i64) -> i64 fails { std.os.Errno } = "syscall";
     priv fn c_link(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 fails { std.os.Errno } = "link";
     priv fn c_lsetxattr(path: std.ffi.CStr, name: std.ffi.CStr, value: [u8], flags: i32) -> i32 fails { std.os.Errno } = "lsetxattr";
+    priv fn s_listxattr(nr: i64, ...path: std.ffi.CStr, @ptr mut names: [u8], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_getxattr(nr: i64, ...path: std.ffi.CStr, name: std.ffi.CStr, @ptr mut value: [u8], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_statx(nr: i64, ...at: i64, path: std.ffi.CStr, flags: i64, mask: i64, @ptr mut into: [u8]) -> i64 fails { std.os.Errno } = "syscall";
     priv fn c_symlink(target: std.ffi.CStr, path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "symlink";
     priv fn c_getcwd(@ptr mut buf: [u8], size: u64) -> u64 = "getcwd";
 
@@ -256,6 +259,8 @@ pub fn raise_loopback() needs { System } fails { Trouble } {
 
 /// Waits for the only lock there is on the open file `fd`. Closing it gives the lock back.
 pub fn lock_fd(fd: i32) needs { System } fails { Trouble } { let _ = told("lock", try Linux.c_flock(fd, 2))? }
+/// Waits like `lock_fd`, but others can hold such a lock at the same time.
+pub fn share_lock_fd(fd: i32) needs { System } fails { Trouble } { let _ = told("lock", try Linux.c_flock(fd, 1))? }
 /// Empties an open file.
 pub fn cut_file(fd: i32) needs { System } { let _ = (try Linux.c_ftruncate(fd, 0)).ok() }
 
@@ -308,6 +313,63 @@ pub fn hard_link(from: str, to: str) needs { System } fails { Trouble } {
 }
 pub fn set_attribute(path: str, name: str, value: [u8]) needs { System } fails { Trouble } {
     provide { std.mem.Arena } { let _ = told("set $name on $path", try Linux.c_lsetxattr(cstr(path), cstr(name), value, 0))? }
+}
+
+/// What the kernel knows of a file.
+@derive(Copy, Eq, Show)
+pub struct Facts {
+    /// The kind and the permissions, as in `st_mode`.
+    pub mode: u32 = 0
+    pub uid: u32 = 0
+    pub gid: u32 = 0
+    pub size: u64 = 0
+    /// In whole seconds.
+    pub mtime: i64 = 0
+    pub links: u32 = 0
+    pub inode: u64 = 0
+    /// Of a device file.
+    pub major: u64 = 0
+    pub minor: u64 = 0
+}
+
+/// One letter for the kind, the same as in an archive: `0` file, `2` link, `3` and `4` devices, `5` directory,
+/// `6` pipe, and `s` for a socket.
+pub fn Facts.kind(f: Facts) -> u8 {
+    match f.mode & 0o170000 { 0o100000 => '0', 0o120000 => '2', 0o020000 => '3', 0o060000 => '4', 0o040000 => '5', 0o010000 => '6', _ => 's' }
+}
+
+/// The facts of `path`, which is not followed when it is a link. An empty path stands for the open `at` itself.
+pub fn facts_at(at: i32, path: str) -> Facts needs { System } fails { std.os.Errno } {
+    let b = [0u8; 256]
+    provide { std.mem.Arena } { let _ = Linux.s_statx(if is_arm() { 291 } else { 332 }, at.to_i64(), cstr(path), if path == "" { 0x1100 } else { 0x100 }, 0x7ff, mut b)? }
+    Facts {
+        mode: std.bytes.load_u32_le(b, 28) & 0xffff, uid: std.bytes.load_u32_le(b, 20), gid: std.bytes.load_u32_le(b, 24),
+        size: std.bytes.load_u64_le(b, 40), mtime: std.bytes.load_u64_le(b, 112).to_i64(), links: std.bytes.load_u32_le(b, 16),
+        inode: std.bytes.load_u64_le(b, 32), major: std.bytes.load_u32_le(b, 128).to_u64(), minor: std.bytes.load_u32_le(b, 132).to_u64(),
+    }
+}
+
+/// The extended attributes of `path`, by name. None where the file system has none.
+pub fn attributes_of(path: str) -> Vec<(str, Vec<u8>)> needs { System } fails { Trouble } {
+    let out: Vec<(str, Vec<u8>)> = []
+    let names = [0u8; 65536]
+    let value = [0u8; 65536]
+    provide { std.mem.Arena } {
+        let size = Linux.s_listxattr(if is_arm() { 12 } else { 195 }, cstr(path), mut names, 65536) catch { std.os.Errno { code } => {
+            if code == std.os.ENOTSUP { return out }
+            fail trouble("read the attributes of $path: ${why(code)}")
+        } }
+        let from: u64 = 0
+        for i in 0..size.to_u64() {
+            if names[i] != 0 { continue }
+            let name = std.text.from_utf8_lossy(names[from..i])
+            from = i + 1
+            let n = told("read $name of $path", try Linux.s_getxattr(if is_arm() { 9 } else { 192 }, cstr(path), cstr(name), mut value, 65536))?
+            out.push((name, value[..n.to_u64()].to_vec()))
+        }
+    }
+    out.sort_by { (a: (str, Vec<u8>), b: (str, Vec<u8>)) -> Ordering => a.0.cmp(b.0) }
+    out
 }
 
 /// Whether this is a Mac. There Bloodman only drives virtual machines, and the rest runs in those.

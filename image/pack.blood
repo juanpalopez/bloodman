@@ -1,0 +1,200 @@
+/// Makes an archive of a layer, the other way round from layer.blood. The same directory always gives the
+/// same archive, so a layer that was built here is packed once to learn its digest, and again when a
+/// registry wants it.
+namespace bloodman
+
+/// The archive is compressed in pieces of this size, each a gzip member of its own.
+priv const PIECE: u64 = 1 << 20
+
+pub struct Packed {
+    /// The digest of the plain archive, and its size.
+    pub diff: str
+    pub plain: u64
+    /// The same of the compressed one, when one was written.
+    pub digest: str
+    pub size: u64
+}
+
+priv struct Packer {
+    /// Where the compressed archive goes, or -1 for nowhere.
+    fd: i32
+    buf: Vec<u8> = []
+    diff: std.crypto.Sha256
+    plain: u64 = 0
+    digest: std.crypto.Sha256
+    size: u64 = 0
+    /// The first name of each file that has several.
+    seen: Map<u64, str> = Map.new()
+}
+
+priv fn Packer.flush(mut p: Packer) needs { System } fails { Trouble } {
+    p.diff.update(p.buf)
+    p.plain += p.buf.len()
+    if p.fd >= 0 {
+        let small: Vec<u8> = []
+        let _ = std.compress.gzip.compress_level_into(p.buf, 6, mut small)
+        p.digest.update(small)
+        p.size += small.len()
+        if !write_fd(p.fd, small) { fail trouble("write the layer: is the disk full?") }
+    }
+    p.buf.truncate(0)
+}
+
+priv fn Packer.put(mut p: Packer, bytes: [u8]) needs { System } fails { Trouble } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let n = std.num.min<u64>(bytes.len() - at, PIECE - p.buf.len())
+        p.buf.push_bytes(bytes[at..at + n])
+        at += n
+        if p.buf.len() == PIECE { p.flush()? }
+    }
+}
+
+priv fn Packer.fill(mut p: Packer, size: u64) needs { System } fails { Trouble } {
+    let zeros = [0u8; 512]
+    p.put(zeros[..(512 - size % 512) % 512])?
+}
+
+priv fn set_text(mut b: [u8], at: u64, most: u64, text: str) {
+    let t = std.bytes.of_str(text)
+    for i in 0..std.num.min<u64>(t.len(), most) { b[at + i] = t[i] }
+}
+
+/// `n` in octal digits, which end before a zero byte.
+priv fn set_octal(mut b: [u8], at: u64, len: u64, n: u64) {
+    let left = n
+    for i in 1..len {
+        b[at + len - 1 - i] = '0' + (left % 8).to_u8()
+        left = left / 8
+    }
+}
+
+/// One record of an extra header. Its length counts its own digits too.
+pub fn record(key: str, value: [u8]) -> Vec<u8> {
+    let rest = key.len() + value.len() + 3
+    let len = rest + 1
+    while "$len".len() + rest != len { len = "$len".len() + rest }
+    let out = std.bytes.of_str("$len $key=")
+    out.push_bytes(value)
+    out.push('\n')
+    out
+}
+
+/// The header of an entry, with an extra one before it for what does not fit.
+pub fn header_of(e: Entry) -> Vec<u8> {
+    let extra: Vec<u8> = []
+    if e.path.len() > 100 { extra.push_bytes(record("path", std.bytes.of_str(e.path))) }
+    if e.link.len() > 100 { extra.push_bytes(record("linkpath", std.bytes.of_str(e.link))) }
+    if e.size >= 1 << 33 { extra.push_bytes(record("size", std.bytes.of_str("${e.size}"))) }
+    if e.uid >= 1 << 21 { extra.push_bytes(record("uid", std.bytes.of_str("${e.uid}"))) }
+    if e.gid >= 1 << 21 { extra.push_bytes(record("gid", std.bytes.of_str("${e.gid}"))) }
+    if e.mtime < 0 || e.mtime >= 1 << 33 { extra.push_bytes(record("mtime", std.bytes.of_str("${e.mtime}"))) }
+    for (key, value) in e.attributes { extra.push_bytes(record("SCHILY.xattr.$key", value)) }
+    let out: Vec<u8> = []
+    if !extra.is_empty() {
+        out.push_bytes(plain_header(Entry { path: "PaxHeaders/entry", kind: 'x', size: extra.len(), mode: 0o644 }))
+        out.push_bytes(extra)
+        while out.len() % 512 != 0 { out.push(0) }
+    }
+    out.push_bytes(plain_header(e))
+    out
+}
+
+priv fn plain_header(e: Entry) -> [u8; 512] {
+    let b = [0u8; 512]
+    set_text(mut b, 0, 100, e.path)
+    set_octal(mut b, 100, 8, e.mode.to_u64() & 0o7777)
+    set_octal(mut b, 108, 8, if e.uid >= 1 << 21 { 0 } else { e.uid.to_u64() })
+    set_octal(mut b, 116, 8, if e.gid >= 1 << 21 { 0 } else { e.gid.to_u64() })
+    set_octal(mut b, 124, 12, if e.size >= 1 << 33 { 0 } else { e.size })
+    set_octal(mut b, 136, 12, if e.mtime < 0 || e.mtime >= 1 << 33 { 0 } else { e.mtime.to_u64() })
+    for i in 148..156 { b[i] = ' ' }
+    b[156] = e.kind
+    set_text(mut b, 157, 100, e.link)
+    set_text(mut b, 257, 6, "ustar")
+    b[263] = '0'
+    b[264] = '0'
+    if e.kind == '3' || e.kind == '4' {
+        set_octal(mut b, 329, 8, e.major)
+        set_octal(mut b, 337, 8, e.minor)
+    }
+    let sum: u64 = 0
+    for c in b { sum += c.to_u64() }
+    set_octal(mut b, 148, 7, sum)
+    b[154] = 0
+    b
+}
+
+/// The names in a directory, in an order that is always the same.
+pub fn names_in(dir: str, shown: str) -> Vec<str> needs { System } fails { Trouble } {
+    let all = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { kind, .. } => fail trouble("look into $shown: $kind") }
+    if !all.invalid.is_empty() { fail trouble("$shown has a file whose name is not UTF-8, which Bloodman cannot put into an image") }
+    let names = [f.name.clone() for f in all.entries]
+    names.sort()
+    names
+}
+
+/// Packs what is in `dir`, the upper directory of an overlay, and what the overlay marked as gone. The
+/// compressed archive goes to `into`, unless that is -1.
+pub fn pack_layer(dir: str, into: i32) -> Packed needs { System } fails { Trouble } {
+    let p = Packer { fd: into, diff: std.crypto.Sha256.new(), digest: std.crypto.Sha256.new() }
+    pack_dir(mut p, dir, "")?
+    let zeros = [0u8; 1024]
+    p.put(zeros)?
+    p.flush()?
+    Packed { diff: "sha256:${std.enc.hex_32(p.diff.finish())}", plain: p.plain, digest: "sha256:${std.enc.hex_32(p.digest.finish())}", size: p.size }
+}
+
+/// Nothing changes the directory any more, and only real directories are entered, so no link leads out.
+priv fn pack_dir(mut p: Packer, root: str, dir: str) needs { System } fails { Trouble } {
+    for name in names_in("$root/$dir", "/$dir")? {
+        let path = if dir == "" { name.clone() } else { "$dir/$name" }
+        let at = "$root/$path"
+        let f = facts_at(-100, at) catch { std.os.Errno { code } => fail trouble("look at /$path: ${why(code)}") }
+        let kind = f.kind()
+        // A socket means nothing once its program has ended.
+        if kind == 's' { continue }
+        if name.starts_with(".wh.") { fail trouble("/$path cannot be in an image: names that start with .wh. mark files that are gone") }
+        if kind == '3' && f.major == 0 && f.minor == 0 {
+            p.put(header_of(Entry { path: if dir == "" { ".wh.$name" } else { "$dir/.wh.$name" }, mtime: f.mtime }))?
+            continue
+        }
+        let e = Entry { path: if kind == '5' { "$path/" } else { path.clone() }, kind, mode: f.mode, uid: f.uid, gid: f.gid, mtime: f.mtime, major: f.major, minor: f.minor }
+        let opaque = false
+        for (key, value) in attributes_of(at)? {
+            if key.ends_with(".overlay.opaque") && value == b"y".to_vec() { opaque = true }
+            // The labels of SELinux belong to this machine.
+            if key.starts_with("trusted.") || key.starts_with("user.overlay.") || key == "security.selinux" { continue }
+            e.attributes.push((key.clone(), value.clone()))
+        }
+        if kind == '2' { e.link = std.sys.Fs.read_link(at) catch { std.sys.IoError { kind, .. } => fail trouble("read the link /$path: $kind") } }
+        if f.links > 1 && kind != '5' {
+            if p.seen.lookup(f.inode) is .Some(first) {
+                p.put(header_of(Entry { kind: '1', link: first, size: 0, attributes: [], ..e }))?
+                continue
+            }
+            p.seen.insert(f.inode, path.clone())
+        }
+        if kind == '0' { e.size = f.size }
+        p.put(header_of(e))?
+        if kind == '0' { pack_file(mut p, at, path, f.size)? }
+        if kind == '5' {
+            if opaque { p.put(header_of(Entry { path: "$path/.wh..wh..opq", mtime: f.mtime }))? }
+            pack_dir(mut p, root, path)?
+        }
+    }
+}
+
+priv fn pack_file(mut p: Packer, at: str, path: str, size: u64) needs { System } fails { Trouble } {
+    let fd = open_fd(at, O_RDONLY)?
+    defer close_fd(fd)
+    let part = [0u8; 65536]
+    let left = size
+    while left > 0 {
+        let n = read_fd(fd, mut part[..std.num.min<u64>(left, 65536)])
+        if n == 0 { fail trouble("/$path became shorter while it was read") }
+        p.put(part[..n])?
+        left -= n
+    }
+    p.fill(size)?
+}
