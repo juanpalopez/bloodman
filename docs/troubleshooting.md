@@ -19,6 +19,24 @@ Bloodman mounts file systems and makes networks, which only root may do.
 
 The option doesn't exist here, or it stands after the image name. Options go before the image. [Commands](commands.md) lists them all.
 
+## On a Mac
+
+### `Bloodman needs QEMU on a Mac`
+
+Install it with `brew install qemu`.
+
+### `the file bloodman-linux-arm64 is missing`
+
+The Mac program needs its Linux half beside it. Install both again, from the same version.
+
+### `containers cannot see ...`
+
+The directory is outside of what the virtual machine sees. [Your files](mac.md#your-files) shows how to share it.
+
+### The machine does not start
+
+`bloodman machine status` shows where its files are. The last lines of `log` in that directory say what went wrong. If the disk is damaged, `bloodman machine rm --force` makes a new one, and deletes its images, containers and volumes.
+
 ## Images
 
 ### `there is no such image, or it needs a login`

@@ -13,7 +13,7 @@ A sandbox is an image in a virtual machine of its own. It is made for programs s
 
 ## Start one
 
-Sandboxes need a few more tools than containers. [Install](install.md) lists them.
+Sandboxes need a few more tools than containers. [Install](install.md) lists them. On a Mac, leave out `sudo` in the commands below.
 
 Go to the project you want to share, and start a shell:
 

@@ -53,15 +53,22 @@ The virtual network card leads to one address, `bloodman.internal`. Behind it is
 
 Requests to `/anthropic/...` and other keys take a second path. The proxy replaces the key header with the real key and sends the request on over HTTPS with `curl`. The key reaches `curl` through a pipe, so it doesn't show in the list of processes.
 
+## On a Mac
+
+The Mac program reads the command and hands it to the same program built for Linux, which is the first process of a small virtual machine. Commands, their input and output, and signals go over serial lines, as in a sandbox. Directories are shared with 9p. When a container publishes a port, the machine asks the Mac side to open it.
+
+A sandbox is a second QEMU beside that machine, started by the Mac program itself, with the proxy next to it. macOS's `sandbox-exec` takes the place of the container around it. [On a Mac](mac.md) says what this means for you.
+
 ## Where things are
 
-| Path in `/var/lib/bloodman` | Holds |
+| Path in `/var/lib/bloodman`, or `~/.bloodman` on a Mac | Holds |
 | --- | --- |
 | `images/` | One file for each image name |
 | `layers/` | Unpacked layers, shared by images |
 | `disks/` | Images turned into disks for sandboxes |
 | `containers/ID/` | The settings, log and changed files of each container. For sandboxes also `allow` and `proxy.log`. |
 | `volumes/` | Named volumes |
+| `machine/` | On a Mac, the virtual machine for containers, its settings and its log. Images, layers and volumes are on its disk. |
 
 ## The source
 
@@ -73,6 +80,7 @@ Requests to `/anthropic/...` and other keys take a second path. The proxy replac
 | `image` | Names, registries and unpacking |
 | `engine` | The commands people use, the keeper and the network |
 | `sandbox` | The virtual machine, its disk, its first process and the proxy |
+| `mac` | The machine for containers on a Mac, and sandboxes there |
 
 ## Work on it
 
@@ -82,6 +90,7 @@ blood test
 sudo bash e2e/engine.sh out/bloodman
 sudo bash e2e/docker.sh out/bloodman   # also podman.sh and containerd.sh
 sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
+bash e2e/mac.sh out/bloodman-macos-arm64   # on a Mac, with bloodman-linux-arm64 beside it
 ```
 
 `blood test` needs nothing but the compiler. The others start real containers and sandboxes, and download images.

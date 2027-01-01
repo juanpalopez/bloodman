@@ -15,7 +15,7 @@ Options go before the image or the container's name. What comes after belongs to
 
 | Option | Meaning |
 | --- | --- |
-| `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman`. |
+| `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman`, and `~/.bloodman` on a Mac. |
 | `--version`, `-v` | Print the version |
 | `--help`, `-h` | Print the list of commands |
 
@@ -116,6 +116,18 @@ deb.debian.org  security.debian.org
 archive.ubuntu.com  security.ubuntu.com  ports.ubuntu.com
 dl-cdn.alpinelinux.org  cdn.alpinelinux.org
 ```
+
+## Machine commands
+
+Only [on a Mac](mac.md#the-machine-for-containers), for the virtual machine that containers run in.
+
+| Command | Does |
+| --- | --- |
+| `bloodman machine status` | Shows its state, size and shared directories |
+| `bloodman machine start [--cpus N] [--memory SIZE] [--share DIR]...` | Starts it, and keeps what you chose for the next time |
+| `bloodman machine stop` | Ends its containers and switches it off |
+| `bloodman machine shell [COMMAND]` | A shell or a command in it |
+| `bloodman machine rm --force` | Deletes it, with its images, containers and volumes |
 
 ## OCI commands
 
