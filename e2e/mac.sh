@@ -1,0 +1,139 @@
+#!/bin/bash
+# Bloodman on a Mac, from the outside: bash e2e/mac.sh out/bloodman-macos-arm64
+# It uses a directory and a Linux machine of its own, and deletes both at the end (KEEP=1 keeps them).
+# PART=containers, PART=lifecycle or PART=sandbox runs one part.
+set -u
+B=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+export BLOODMAN_DATA=${BLOODMAN_DATA:-$HOME/.bloodman-test}
+mkdir -p "$BLOODMAN_DATA"; T=$(cd "$BLOODMAN_DATA" && pwd -P)/work; rm -rf "$T"; mkdir -p "$T"
+PORT=${PORT:-18080}
+# A host to allow, and words of its first page.
+WEB=${WEB:-example.com}; WORDS=${WORDS:-Example Domain}
+good=0; bad=0
+check() { # NAME WANTED GOT
+  if [[ "$3" == *"$2"* ]]; then good=$((good + 1)); echo "ok    $1"; else bad=$((bad + 1)); echo "WRONG $1: wanted '$2', got '${3:0:400}'"; fi
+}
+is() { if [ "$2" = "$3" ]; then good=$((good + 1)); echo "ok    $1"; else bad=$((bad + 1)); echo "WRONG $1: wanted '$2', got '${3:0:400}'"; fi; }
+tty() { # runs a command line in a terminal
+  python3 - "$@" <<'P'
+import os, pty, sys
+out = b''
+def read(fd):
+    global out
+    d = os.read(fd, 4096); out += d; return d
+code = pty.spawn(sys.argv[1:], read, lambda fd: b'')
+sys.exit(os.waitstatus_to_exitcode(code))
+P
+}
+
+ready() { # SETUP is a command for the machine, such as one that adds a certificate
+  "$B" machine start --cpus 4 --memory 2g --share "$T" 2>&1
+  [ -n "${SETUP:-}" ] && "$B" machine shell sh -c "$SETUP" < "${SETUP_INPUT:-/dev/null}"
+  return 0
+}
+
+containers() {
+  check "starts and says so" "running" "$(ready; "$B" machine status)"
+  is "pull" 0 "$("$B" pull alpine nginx:alpine >/dev/null 2>&1; echo $?)"
+  is "runs the image for this processor" "aarch64" "$("$B" run --rm alpine uname -m 2>&1)"
+  is "exit code" 7 "$("$B" run --rm alpine sh -c 'exit 7'; echo $?)"
+  is "a program that is not there" 127 "$("$B" run --rm alpine nothing 2>/dev/null; echo $?)"
+  is "output and errors stay apart" "out" "$("$B" run --rm alpine sh -c 'echo out; echo err >&2' 2>/dev/null)"
+  is "input" "abc" "$(printf abc | "$B" run --rm -i alpine cat)"
+  is "input of 3 MB and back" "$(head -c 3000000 /dev/zero | cksum)" "$(head -c 3000000 /dev/zero | "$B" run --rm -i alpine cat | cksum)"
+  check "a terminal" "/dev/pts/0" "$(tty "$B" run --rm -t alpine tty </dev/null)"
+  is "environment by name, and from a file" "1 2 3" "$(echo 'B=2' > "$T/env"; A=1 "$B" run --rm -e A --env-file "$T/env" -e 'C=3' alpine sh -c 'echo $A $B $C')"
+
+  echo there > "$T/file"; mkdir -p "$T/a dir"; ln -sfn "$T/a dir" "$T/link"
+  is "a file of the Mac" "there" "$("$B" run --rm -v "$T:/w" alpine cat /w/file)"
+  is "a relative path" "there" "$(cd "$T" && "$B" run --rm -v ./file:/f:ro alpine cat /f)"
+  "$B" run --rm -v "$T/link:/w" alpine sh -c 'echo new > /w/made; mkdir /w/d; ln -s made /w/l; chmod 700 /w/made'
+  is "writes reach the Mac, through a link and a space" "new made" "$(cat "$T/a dir/made") $(readlink "$T/a dir/l")"
+  is "and belong to this person" "$(id -u)" "$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_uid)' "$T/a dir/made")"
+  check "read-only" "Read-only" "$("$B" run --rm -v "$T:/w:ro" alpine touch /w/x 2>&1)"
+  check "a directory that is not shared" "cannot see" "$("$B" run --rm -v /usr:/w alpine true 2>&1)"
+  check "a directory that is not there" "does not exist" "$("$B" run --rm -v "$T/none:/w" alpine true 2>&1)"
+  is "a named volume" "kept" "$("$B" run --rm -v vol:/v alpine sh -c 'echo kept > /v/f; chown 7:7 /v/f'; "$B" run --rm -v vol:/v alpine cat /v/f)"
+
+  "$B" run -d --name web -p "$PORT:80" nginx:alpine >/dev/null
+  check "a published port" "Welcome to nginx" "$(curl -s --noproxy '*' --retry 5 --retry-all-errors --max-time 20 "http://127.0.0.1:$PORT/")"
+  check "ps" "web" "$("$B" ps)"
+  check "logs" "GET /" "$(sleep 1; "$B" logs web 2>&1)"
+  check "exec" "nginx" "$("$B" exec web nginx -v 2>&1)"
+  is "input of exec" "xyz" "$(printf xyz | "$B" exec -i web cat)"
+  check "the same port twice" "listen on port" "$("$B" run --rm -p "$PORT:80" nginx:alpine 2>&1)"
+  check "and the first still answers" "Welcome to nginx" "$(curl -s --noproxy '*' --max-time 20 "http://127.0.0.1:$PORT/")"
+  python3 -m http.server --bind 0.0.0.0 $((PORT + 1)) >/dev/null 2>&1 & local other=$!
+  sleep 1
+  check "a port that the Mac uses" "cannot be opened" "$("$B" run --rm -p "$((PORT + 1)):80" alpine true 2>&1)"
+  check "a container reaches the Mac" "Directory listing" "$("$B" run --rm alpine wget -qO- "http://host.docker.internal:$((PORT + 1))/" 2>&1)"
+  kill $other
+  is "stop frees the port" "web 7" "$("$B" stop web) $(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$PORT/"; echo $?)"
+  check "start again" "Welcome to nginx" "$("$B" start web >/dev/null; curl -s --noproxy '*' --retry 5 --retry-all-errors --max-time 20 "http://127.0.0.1:$PORT/")"
+  is "rm" "web" "$("$B" rm -f web)"
+
+}
+
+lifecycle() {
+  ready
+  "$B" run --rm --name int alpine sh -c 'trap "echo caught; exit 3" INT TERM; echo up; while :; do sleep 0.1; done' > "$T/int" 2>&1 & local p=$!
+  for _ in $(seq 100); do grep -q up "$T/int" && break; sleep 0.1; done
+  kill -TERM $p; wait $p
+  is "a signal reaches the container, and its answer comes back" "3 caught" "$? $(tail -1 "$T/int")"
+  "$B" run --rm --name lost alpine sleep 1000 & p=$!
+  for _ in $(seq 100); do "$B" ps | grep -q lost && break; sleep 0.1; done
+  kill -KILL $p; wait $p 2>/dev/null; sleep 1
+  is "a command that is killed leaves no line blocked" "fine" "$("$B" run --rm alpine echo fine)"
+  "$B" rm -f lost >/dev/null 2>&1
+
+  "$B" run -d --name stays alpine sleep 1000 >/dev/null
+  "$B" machine stop
+  check "the machine stops" "stopped" "$("$B" machine status)"
+  check "and comes back by itself, with its containers" "exited" "$("$B" ps -a 2>/dev/null)"
+  "$B" rm stays >/dev/null
+  check "the clock" "ok" "$(a=$("$B" run --rm alpine date +%s); b=$(date +%s); d=$((b - a)); [ ${d#-} -le 3 ] && echo ok || echo "$a $b")"
+}
+
+sandbox() {
+  local w="$T/project"; mkdir -p "$w"; cd "$w"
+  git init -q .; git config user.email t@example.com; git config user.name t; echo one > a; git add a; git commit -qm one
+  ready
+  local small="--memory 1g --cpus 2"
+  check "a sandbox runs" "Linux" "$("$B" sandbox run --rm $small alpine uname -a 2>&1)"
+  is "starts in the background" 0 "$("$B" sandbox run -d --name box $small --allow "$WEB" alpine/git >/dev/null; echo $?)"
+  check "ps shows it" "sandbox" "$("$B" ps)"
+  is "sees the project at its path" "$w one" "$("$B" exec box sh -c 'echo $PWD $(cat a)')"
+  is "writes reach the Mac" "two" "$("$B" exec box sh -c 'echo two > b'; cat b)"
+  is "exit code" 9 "$("$B" exec box sh -c 'exit 9'; echo $?)"
+  is "input" "abc" "$(printf abc | "$B" exec -i box cat)"
+  check "no network but the proxy" "nothing" "$("$B" exec box sh -c 'unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -T 5 -qO- http://1.1.1.1/ || echo nothing' 2>&1)"
+  check "not the Mac either" "nothing" "$("$B" exec box sh -c 'unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -T 5 -qO- http://10.0.2.2:22/ || echo nothing' 2>&1)"
+  check "an allowed host" "$WORDS" "$("$B" exec box wget -T 20 -qO- "http://$WEB/" 2>&1)"
+  check "another host" "403" "$("$B" exec box sh -c 'wget -T 20 -qO- http://example.org/' 2>&1)"
+  check "the log of both" "deny example.org:80" "$("$B" sandbox log box)"
+  check "allow while it runs" "allow example.org:80" "$("$B" sandbox allow box example.org; "$B" exec box wget -T 20 -qO- http://example.org/ >/dev/null 2>&1; "$B" sandbox log box)"
+
+  # What an agent could plant in Git's data to run on the Mac. In the sandbox it goes to a layer of
+  # its own, and the lower layer is attacked right through the shared directory.
+  "$B" exec box sh -c 'git config core.fsmonitor "touch /tmp/owned"; echo bad > .git/hooks/post-commit; git add b; git commit -qm two' 2>&1
+  is "a commit in the sandbox stays there" "one" "$(git log --format=%s)"
+  "$B" exec box sh -c 'mkdir -p /raw && mount -t 9p -o trans=virtio,version=9p2000.L workspace /raw && cd /raw || exit
+    echo bad >> .git/config; echo bad > .git/hooks/x; rm -f .git/HEAD; mv .git gone; chmod 777 .git/config
+    ln .git/config second && echo bad >> second; mkdir .GIT/hooks/y; echo bad > .Git/config.worktree' >/dev/null 2>&1
+  is "Git's data cannot be changed" "clean" "$(grep -rq bad .git && echo config; [ -e .git/hooks/x ] && echo hook; [ -e .git/hooks/y ] && echo dir; [ -e second ] && echo link; [ -e .git/config.worktree ] && echo worktree; [ -f .git/HEAD ] || echo head; git status >/dev/null || echo broken; echo clean)"
+  is "a link does not lead out" "no" "$(echo secret > "$T/secret"; "$B" exec box sh -c "ln -s '$T/secret' out; cat out 2>/dev/null || echo no")"
+
+  is "stop and start keep the disk" "kept" "$("$B" exec box sh -c 'echo kept > /root/f'; "$B" stop box >/dev/null; "$B" start box >/dev/null; "$B" exec box cat /root/f)"
+  check "the machine is not needed" "Linux" "$("$B" machine stop; "$B" exec box uname)"
+  is "rm" "box" "$("$B" rm -f box)"
+  is "nothing is left running" "" "$(pgrep -fl "$T/../containers" | head -3)"
+  cd /
+}
+
+[ "${PART:-containers}" = containers ] && containers
+[ "${PART:-lifecycle}" = lifecycle ] && lifecycle
+[ "${PART:-sandbox}" = sandbox ] && sandbox
+"$B" machine stop
+if [ -z "${KEEP:-}" ]; then "$B" machine rm --force; rm -rf "$BLOODMAN_DATA"; fi
+echo "$good right, $bad wrong"
+[ $bad = 0 ]

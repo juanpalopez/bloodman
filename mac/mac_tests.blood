@@ -1,0 +1,28 @@
+namespace bloodman
+
+test "the name in exec comes after the options" {
+    assert exec_name(["-it", "-e", "A=b", "box", "sh"]) == 3
+    assert exec_name(["--env=A", "box"]) == 1
+    assert exec_name(["-i"]) == 1
+}
+
+test "names go to where they are, and options to both" {
+    assert share_words(["-t", "3", "box", "web"], "-t --time", ["box"]) == (["-t", "3", "box"], ["-t", "3", "web"])
+}
+
+test "a proxy on the Mac has another address in the machine" {
+    assert seen_from_machine("http://127.0.0.1:3128") == "http://$MAC_ADDRESS:3128"
+    assert seen_from_machine("http://me:x@localhost:1/") == "http://me:x@$MAC_ADDRESS:1/"
+    assert seen_from_machine("http://proxy.example:1") == "http://proxy.example:1"
+}
+
+test "the rules protect Git's data in every spelling" {
+    assert any_case("/w/.git") == "/[wW]/[.][gG][iI][tT]"
+    assert any_case("/a b\"ü") == "/[aA][^/][bB][^/][^/]+"
+    let g = GitPlaces {}
+    g.lock("sub/.git")
+    let rules = fence_rules(Fence { qemu: "/q", program: "/p", box: "/b", read: [], workspace: "/w", read_only: false, git: g })
+    let allow = rules.find("(subpath \"/w\")")?
+    for word in ["(deny file-link)", "(deny file-write* (subpath \"/w/sub/.git\"))", "(deny file-write* (literal \"/w/sub\"))", "[sS][uU][bB]/[.][gG][iI][tT](/|$)"] { assert rules.find(word)? > allow }
+    assert !fence_rules(Fence { qemu: "/q", program: "/p", box: "/b", read: [], workspace: "/w", read_only: true, git: GitPlaces {} }).contains("file-write* (subpath \"/w\")")
+}

@@ -1,0 +1,266 @@
+/// The Linux machine behind a Mac's containers. Containers need a Linux kernel, so the Mac runs one
+/// small virtual machine with it, and the same program in there does the work. It starts with the
+/// first command that needs it. Sandboxes do not run in it: each has a virtual machine of its own.
+namespace bloodman
+
+/// How many commands can run in it at the same time. QEMU has 31 lines for one controller.
+pub const MACHINE_LINES: u64 = 28
+
+/// The Linux it runs. The three files below never change, because they belong to one release.
+/// Packages come from the release's branch, which gets security fixes.
+priv const ALPINE: str = "https://dl-cdn.alpinelinux.org/alpine"
+priv const ALPINE_BRANCH: str = "v3.25"
+priv const ALPINE_RELEASE: str = "3.25.1"
+priv const ALPINE_FILES: [(str, str); 3] = [
+    ("vmlinuz-virt", "76c75d9e2f489ff3616ab70108891d4a5966e5dd96065a4bd17f0738c213e85a"),
+    ("initramfs-virt", "bcb5d2b6662334fe1aaa75b1d04e0a7f66215bc8594b6f25e2c112c1b28dc2be"),
+    ("modloop-virt", "6d7a213d43840d95379fc57b8ff9eb23ad054029776cc3f95c9cae10e76aa3e9"),
+]
+
+/// The directories that containers can have with `-v`, as with Docker on a Mac.
+priv const SHARES: str = "/Users /Volumes /private/tmp /private/var/folders"
+
+/// What `bloodman machine start` was asked for. Zero or nothing stands for the usual.
+@derive(std.Json)
+pub struct MachineWishes {
+    pub cpus: u64 = 0
+    pub memory: i64 = 0
+    pub shares: Vec<str> = []
+}
+
+/// The processes of a running machine.
+@derive(std.Json)
+pub struct MachineState {
+    pub keeper: i32 = 0
+    pub keeper_began: u64 = 0
+    pub vm: i32 = 0
+    pub vm_began: u64 = 0
+}
+
+/// Everything of a Mac is in the home of the person, because no command needs root there.
+pub fn open_home(data: str) -> Engine needs { System } fails { Trouble } {
+    let given = if data != "" { data.clone() } else { std.sys.Env.var("BLOODMAN_DATA") ?? "" }
+    if given == "" {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home == "" { fail trouble("HOME is not set, so there is no place for Bloodman's files") }
+        given = "$home/.bloodman"
+    }
+    for d in ["containers", "disks", "machine/run"] { make_dirs("$given/$d")? }
+    let full = std.sys.Fs.resolve(given) catch { std.sys.IoError { kind, .. } => fail trouble("open $given: $kind") }
+    chmod(full, 0o700)?
+    Engine { setup: Setup { root: "$full/none" }, data: full }
+}
+
+pub fn machine_dir(e: Engine) -> str { "${e.data}/machine" }
+
+pub fn machine_place(e: Engine) -> Place {
+    Place { dir: machine_dir(e), name: "Bloodman's Linux machine", lines: MACHINE_LINES, logs: "${machine_dir(e)}/log" }
+}
+
+pub fn machine_state(e: Engine) -> MachineState needs { System } {
+    (try std.json.decode<MachineState>(std.sys.Fs.read_text("${machine_dir(e)}/state.json") ?? "")).ok() ?? MachineState {}
+}
+
+priv fn is_that(pid: i32, began: u64) -> bool needs { System } { if process_facts(pid) is .Some((state, at)) { at == began && state != "Z" } else { false } }
+
+pub fn machine_lives(e: Engine) -> bool needs { System } {
+    let s = machine_state(e)
+    is_that(s.keeper, s.keeper_began) && is_that(s.vm, s.vm_began)
+}
+
+pub fn machine_wishes(e: Engine) -> MachineWishes needs { System } {
+    (try std.json.decode<MachineWishes>(std.sys.Fs.read_text("${machine_dir(e)}/wishes.json") ?? "")).ok() ?? MachineWishes {}
+}
+
+/// A number the Mac knows about itself, such as `hw.memsize`.
+pub fn mac_fact(name: str) -> u64 needs { System } {
+    let Some(t) = (try run_tool(["/usr/sbin/sysctl", "-n", name.clone()])).ok() else { return 0 }
+    std.num.parse_u64(std.text.from_utf8_lossy(t.out.view_of()).trim()) ?? 0
+}
+
+/// Half the memory up to 4 GB, and up to 4 processors.
+pub fn usual_size() -> (i64, u64) needs { System } {
+    (std.num.min<i64>((mac_fact("hw.memsize") / 2).to_i64(), 4 << 30), std.num.max<u64>(1, std.num.min<u64>(mac_fact("hw.ncpu"), 4)))
+}
+
+/// A program that Homebrew may have installed where this shell does not look.
+pub fn mac_tool(name: str) -> str needs { System } fails { Trouble } {
+    find_program(name, ["PATH=${std.sys.Env.var("PATH") ?? ""}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) catch {
+        Trouble { .. } => fail trouble("Bloodman needs QEMU on a Mac, and $name is not there; install it with: brew install qemu"),
+    }
+}
+
+/// This program's other half, which is the same program for Linux. It lies beside it, or in `../libexec/bloodman`.
+pub fn linux_half() -> str needs { System } fails { Trouble } {
+    let own = own_program()?
+    let dir = own[..own.len() - last_part(own).len() - 1].clone()
+    for p in ["$dir/bloodman-linux-arm64", "$dir/../libexec/bloodman/bloodman-linux-arm64"] { if std.sys.Fs.exists(p) ?? false { return p.clone() } }
+    fail trouble("the file bloodman-linux-arm64 is missing; it belongs beside $own")
+}
+
+/// The files of the kernel, downloaded at the first use and checked against the digests above.
+pub fn linux_files(e: Engine) -> Vec<str> needs { System } fails { Trouble } {
+    let dir = "${e.data}/linux-$ALPINE_RELEASE"
+    make_dirs(dir)?
+    let out: Vec<str> = []
+    for (name, digest) in ALPINE_FILES {
+        let path = "$dir/$name"
+        out.push(path.clone())
+        if std.sys.Fs.exists(path) ?? false { continue }
+        if out.len() == 1 { std.sys.Stdio.eprintln("getting Linux $ALPINE_RELEASE from Alpine, which happens once") }
+        let part = "$path.${new_id()?[..8]}.part"
+        defer { std.sys.Fs.remove(part) ?? () }
+        let t = run_tool(["curl", "-fsSL", "--retry", "3", "-o", part.clone(), "$ALPINE/$ALPINE_BRANCH/releases/aarch64/netboot-$ALPINE_RELEASE/$name"])?
+        if t.code != 0 { fail trouble("download Linux: ${t.err}") }
+        let bytes = std.sys.Fs.read(part) catch { std.sys.IoError { kind, .. } => fail trouble("read $part: $kind") }
+        if digest_of(bytes) != "sha256:$digest" { fail trouble("the download of $name is damaged, or not what it should be") }
+        std.sys.Fs.rename(part, path) catch { std.sys.IoError { kind, .. } => fail trouble("write $path: $kind") }
+    }
+    out
+}
+
+/// Writes the first file system: Alpine's own, and after it this program and the facts.
+pub fn write_first(into: str, alpine: str, facts: GuestFacts) needs { System } fails { Trouble } {
+    let all: std.bytes.Bytes = std.bytes.Bytes.new()
+    all.push_bytes(std.sys.Fs.read(alpine) catch { std.sys.IoError { kind, .. } => fail trouble("read $alpine: $kind") })
+    // The kernel looks for the next archive at a multiple of four.
+    while all.len() % 4 != 0 { all.push_byte(0) }
+    let half = linux_half()?
+    let own = std.sys.Fs.read(half) catch { std.sys.IoError { kind, .. } => fail trouble("read $half: $kind") }
+    add_to_archive(mut all, "init", 0o100755, own)
+    for d in ["proc", "sys", "dev", "new"] { add_to_archive(mut all, d, 0o040755, b"") }
+    add_to_archive(mut all, "facts.json", 0o100600, std.bytes.of_str(std.json.encode(facts)))
+    add_to_archive(mut all, "TRAILER!!!", 0, b"")
+    std.sys.Fs.write_atomic(into, all.view_of()) catch { std.sys.IoError { kind, .. } => fail trouble("write $into: $kind") }
+}
+
+/// The proxy settings of this Mac, as they have to be in its virtual machine.
+priv fn proxy_settings() -> Vec<str> needs { System } {
+    let out: Vec<str> = []
+    for n in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"] {
+        let value = std.sys.Env.var(n) ?? ""
+        if value != "" { out.push("$n=${seen_from_machine(value)}") }
+    }
+    out
+}
+
+/// A proxy on the Mac itself has another address in there.
+pub fn seen_from_machine(proxy: str) -> str {
+    let out = proxy.clone()
+    for own in ["127.0.0.1", "localhost"] {
+        for (before, after) in [("://", ":"), ("://", "/"), ("@", ":")] { out = out.replace("$before$own$after", "$before$MAC_ADDRESS$after") }
+    }
+    out
+}
+
+/// The directories that the machine sees: those that were asked for and are there.
+pub fn machine_shares(e: Engine) -> Vec<str> needs { System } {
+    let w = machine_wishes(e).shares
+    [d.clone() for d in if w.is_empty() { SHARES.split(" ") } else { w } if std.sys.Fs.exists(d) ?? false]
+}
+
+priv fn machine_arguments(e: Engine, files: Vec<str>) -> Vec<str> needs { System } {
+    let dir = machine_dir(e)
+    let w = machine_wishes(e)
+    let (memory, cpus) = usual_size()
+    let h = Hardware { arm: true, accel: "hvf", kernel: files[0].clone(), first: "$dir/first", disk: "$dir/disk", run: "run", program: "" }
+    let out = common_arguments(h, if w.cpus == 0 { cpus } else { w.cpus }, if w.memory == 0 { memory } else { w.memory })
+    for x in [
+        "-drive", "file=${in_option(h.disk)},if=virtio,format=raw,discard=unmap,cache=writeback",
+        "-drive", "file=${in_option(files[2])},if=virtio,format=raw,readonly=on",
+        "-netdev", "user,id=n", "-device", "virtio-net-pci,netdev=n,romfile=",
+        "-qmp", "unix:run/qmp,server=on,wait=off",
+        "-device", "virtio-serial-pci,max_ports=31",
+        "-chardev", "socket,id=ports,path=run/ports,server=on,wait=off", "-device", "virtserialport,chardev=ports,name=mac.ports",
+        "-fsdev", "local,id=disks,path=${in_option("${e.data}/disks")},security_model=none", "-device", "virtio-9p-pci,fsdev=disks,mount_tag=disks",
+    ] { out.push(x.clone()) }
+    for i in 0..MACHINE_LINES { for x in ["-chardev", "socket,id=c$i,path=run/line$i,server=on,wait=off", "-device", "virtserialport,chardev=c$i,name=bloodman.$i"] { out.push(x.clone()) } }
+    let shares = machine_shares(e)
+    for i in 0..shares.len() { for x in ["-fsdev", "local,id=s$i,path=${in_option(shares[i])},security_model=none,multidevs=remap", "-device", "virtio-9p-pci,fsdev=s$i,mount_tag=share$i"] { out.push(x.clone()) } }
+    out
+}
+
+/// Starts a part of this program that stays when this command ends, and waits until it says `ok`.
+pub fn start_apart(args: Vec<str>) needs { System } fails { Trouble } {
+    let own = own_program()?
+    let (ours, theirs) = pipe_pair()?
+    if fork_now()? == 0 {
+        try {
+            new_session()
+            let nothing = open_fd("/dev/null", O_RDWR)?
+            move_fd(nothing, 0)?
+            move_fd(nothing, 2)?
+            move_fd(theirs, 1)?
+            exec_now(own, joined([own.clone()], args), [e.to_str() ?? "" for e in std.os.environ_bytes()])?
+        } catch { Trouble { what } => say(theirs, "error $what") }
+        exit_now(1)
+    }
+    close_fd(theirs)
+    let answer = hear(ours)
+    close_fd(ours)
+    if answer != "ok" { fail trouble(if answer == "" { "${args[args.len() - 1]} ended without a word" } else { answer.replace("error ", "") }) }
+}
+
+/// Makes sure that the machine runs.
+pub fn need_machine(e: Engine) needs { System } fails { Trouble } {
+    if machine_lives(e) { return }
+    let dir = machine_dir(e)
+    let lock = open_fd("$dir/lock", O_RDWR | O_CREAT)?
+    defer close_fd(lock)
+    lock_fd(lock)?
+    // Another command may have started it meanwhile.
+    if machine_lives(e) { return }
+    let _ = mac_tool("qemu-system-aarch64")?
+    let old = machine_state(e)
+    // Two virtual machines must never write to the same disk.
+    for (pid, began) in [(old.keeper, old.keeper_began), (old.vm, old.vm_began)] { if is_that(pid, began) { end_process(pid) } }
+    let files = linux_files(e)?
+    let fresh = !(std.sys.Fs.exists("$dir/disk") ?? false)
+    if fresh { make_sparse("$dir/disk", 128 << 30)? }
+    write_first("$dir/first", files[1], GuestFacts {
+        hostname: "bloodman", alpine: true, sessions: MACHINE_LINES,
+        machine: .Some(MachineFacts { shares: machine_shares(e), repository: "$ALPINE/$ALPINE_BRANCH", proxy: proxy_settings() }),
+    })?
+    std.sys.Stdio.eprintln(if fresh { "setting up the Linux machine for containers, which happens once" } else { "starting the Linux machine for containers" })
+    start_apart(["--data", e.data.clone(), "keep-machine"])?
+    if answers_soon(e, machine_place(e)) { return }
+    fail trouble("the Linux machine did not start: ${last_words("$dir/log")}")
+}
+
+/// What a virtual machine said last that tells why it ended.
+pub fn last_words(log: str) -> str needs { System } {
+    let last = ""
+    for l in (std.sys.Fs.read_text(log) ?? "").split("\n") { if l.contains("qemu") || l.contains("sandbox: ") || l.contains("Kernel panic") || l.contains("sandbox-exec") { last = l.trim().clone() } }
+    if last == "" { "see $log" } else { last }
+}
+
+/// Runs this program's Linux half in the machine, as if it had been started here.
+pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bool) -> i32 needs { System } fails { Trouble } {
+    need_machine(e)?
+    let env: Vec<str> = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"]
+    if tty { env.push("TERM=${std.sys.Env.var("TERM") ?? "xterm-256color"}") }
+    // Logins to registries, where this Mac's Docker keeps them in a file.
+    env.push("DOCKER_CONFIG=${std.sys.Env.var("DOCKER_CONFIG") ?? "${std.sys.Env.var("HOME") ?? ""}/.docker"}")
+    for p in proxy_settings() { env.push(p.clone()) }
+    run_at(e, machine_place(e), Request { args: joined(["/usr/local/bin/bloodman"], args), env, cwd: "/", tty, patient }, input)?
+}
+
+/// Ends the containers and then the machine, or the machine at once where it does not answer.
+pub fn stop_machine(e: Engine) needs { System } fails { Trouble } {
+    if !machine_lives(e) { return }
+    let _ = try in_machine(e, ["stop-all"], false, false, false)
+    let _ = ask_to_end(e, machine_place(e))
+    let clock = std.time.Timer.start()
+    while machine_lives(e) && clock.elapsed_ms() < 5000 { std.time.sleep(std.time.millis(20)) }
+    let s = machine_state(e)
+    if is_that(s.vm, s.vm_began) { end_process(s.vm) }
+    if is_that(s.keeper, s.keeper_began) { end_process(s.keeper) }
+}
+
+/// Ends a process of this program, by force when it does not go.
+pub fn end_process(pid: i32) needs { System } {
+    if pid <= 0 { return }
+    let _ = try signal_to(pid, SIGTERM)
+    for _ in 0..100 { if process_facts(pid) is .None { return }; std.time.sleep(std.time.millis(20)) }
+    let _ = try signal_to(pid, SIGKILL)
+}

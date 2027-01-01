@@ -1,0 +1,113 @@
+/// The process that stands beside the Linux machine of a Mac: it opens ports on the Mac for
+/// containers, and keeps the machine's clock right.
+namespace bloodman
+
+/// Connects to a socket that QEMU makes a moment after it starts.
+priv fn connect_soon(dir: str, name: str) -> i32 needs { System } fails { Trouble } {
+    for _ in 0..100 {
+        if (try connect_in(dir, name)).ok() is .Some(fd) { return fd }
+        if reap_one(false) is .Some(_) { fail trouble("the virtual machine ended: ${last_words("$dir/../log")}") }
+        std.time.sleep(std.time.millis(50))
+    }
+    fail trouble("the virtual machine does not answer")
+}
+
+/// Starts a program with its output in the file `log`, from the directory `dir`.
+pub fn start_logged(program: str, argv: Vec<str>, dir: str, log: i32) -> i32 needs { System } fails { Trouble } {
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            chdir(dir)?
+            let nothing = open_fd("/dev/null", O_RDONLY)?
+            move_fd(nothing, 0)?
+            move_fd(log, 1)?
+            move_fd(log, 2)?
+            // Not the whole environment, which may hold keys that are not for a virtual machine.
+            exec_now(program, argv, ["$n=${std.sys.Env.var(n) ?? ""}" for n in ["PATH", "HOME", "TMPDIR", "USER"]])?
+        } catch { Trouble { what } => say(log, "qemu: $what") }
+        exit_now(127)
+    }
+    pid
+}
+
+/// Gives QEMU a command of its monitor. Answers what it says, which is nothing when all went well.
+priv fn tell_qemu(qmp: i32, command: str) -> str needs { System } fails { Trouble } {
+    say(qmp, "{\"execute\":\"human-monitor-command\",\"arguments\":{\"command-line\":\"$command\"}}")
+    loop {
+        let line = hear(qmp)
+        if line == "" { fail trouble("the virtual machine is gone") }
+        // News may come in between.
+        if line.contains("\"error\"") { return line }
+        if line.contains("\"return\"") { return line.replace("{\"return\": \"", "").replace("\\r\\n", "").replace("\"}", "").trim().clone() }
+    }
+}
+
+priv struct OpenPort { owner: str, address: str, port: str }
+
+/// Answers `NUMBER time`, `NUMBER open CONTAINER PORT ADDRESS` and `NUMBER close CONTAINER`.
+priv fn answer_ports(qmp: i32, line: str, mut all: Vec<OpenPort>) -> str needs { System } fails { Trouble } {
+    let w = line.split(" ")
+    if w.len() < 2 { return "" }
+    if w[1] == "time" { return "${w[0]} ok ${std.time.wall_ns() / 1_000_000_000}" }
+    if w.len() < 3 { return "" }
+    let keep: Vec<OpenPort> = []
+    for p in all {
+        // A port that was left open by a container that is gone is free in the machine, and so here.
+        if (w[1] == "close" && p.owner == w[2]) || (w[1] == "open" && w.len() == 5 && p.port == w[3]) {
+            let _ = tell_qemu(qmp, "hostfwd_remove n tcp:${p.address}:${p.port}")?
+        } else { keep.push(OpenPort { owner: p.owner.clone(), address: p.address.clone(), port: p.port.clone() }) }
+    }
+    all = keep
+    if w[1] == "close" { return "${w[0]} ok" }
+    if w[1] != "open" || w.len() != 5 { return "${w[0]} unknown request" }
+    // These words go into a command, so they have to be a port and an address.
+    let fine = (try port_number(w[3])).is_ok() && (w[4] == "" || (try address_bits(w[4])).is_ok())
+    if !fine { return "${w[0]} not a port" }
+    if tell_qemu(qmp, "hostfwd_add n tcp:${w[4]}:${w[3]}-:${w[3]}")? != "" { return "${w[0]} port ${w[3]} of the Mac cannot be opened; maybe something else uses it" }
+    all.push(OpenPort { owner: w[2].clone(), address: w[4].clone(), port: w[3].clone() })
+    "${w[0]} ok"
+}
+
+pub fn began_at(pid: i32) -> u64 needs { System } { if process_facts(pid) is .Some((_, at)) { at } else { 0 } }
+
+/// Starts the virtual machine and stays until it ends.
+pub fn keep_machine(e: Engine) needs { System } fails { Trouble } {
+    let dir = machine_dir(e)
+    for f in std.sys.Fs.list("$dir/run") ?? [] { std.sys.Fs.remove("$dir/run/${f.name}") ?? () }
+    let log = open_fd("$dir/log", O_WRONLY | O_CREAT | O_TRUNC)?
+    let program = mac_tool("qemu-system-aarch64")?
+    let vm = start_logged(program, machine_arguments(e, linux_files(e)?), dir, log)?
+    save_text("$dir/state.json", std.json.encode(MachineState { keeper: my_pid(), keeper_began: began_at(my_pid()), vm, vm_began: began_at(vm) }))?
+    let qmp = connect_soon("$dir/run", "qmp")?
+    let ports = connect_soon("$dir/run", "ports")?
+    let _ = hear(qmp)
+    say(qmp, "{\"execute\":\"qmp_capabilities\"}")
+    let _ = hear(qmp)
+    say(1, "ok")
+    move_fd(log, 1)?
+
+    ignore_signals([13], true)
+    let open: Vec<OpenPort> = []
+    // The machine asks for the time every ten seconds. When it is silent for longer, it may have
+    // missed that somebody is here, as it can while it starts, and hears it from a new connection.
+    let silence = std.time.Timer.start()
+    let patience: u64 = 3000
+    loop {
+        let has = wait_fd([ports], [1], 1000)
+        if has[0] & 1 != 0 {
+            let line = hear(ports)
+            if line != "" {
+                silence = std.time.Timer.start()
+                patience = 30_000
+                let answer = answer_ports(qmp, line, mut open)?
+                if answer != "" { say(ports, answer) }
+            } else { std.time.sleep(std.time.millis(50)) }
+        }
+        while reap_one(false) is .Some((who, _)) { if who == vm { return } }
+        if silence.elapsed_ms() > patience {
+            close_fd(ports)
+            ports = connect_soon("$dir/run", "ports")?
+            silence = std.time.Timer.start()
+        }
+    }
+}

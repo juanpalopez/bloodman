@@ -1,0 +1,173 @@
+/// A sandbox on a Mac. Its virtual machine runs right on the Mac, and not in the Linux machine,
+/// because most Macs cannot run one virtual machine inside another. In place of the container
+/// around QEMU there is macOS's own sandbox, which lets it open only the files it needs.
+namespace bloodman
+
+/// The image by that name, with its disk made in the Linux machine when it is not here yet.
+pub fn image_on_mac(e: Engine, word: str) -> Image needs { System } fails { Trouble } {
+    let name = parse_image(word)?
+    let file = "image-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(name.full)))[..32]}.json"
+    let path = "${e.data}/disks/$file"
+    if !(std.sys.Fs.exists(path) ?? false) || !(std.sys.Fs.exists(disk_on_mac(e, read_image(path)?.id)) ?? false) {
+        if in_machine(e, ["make-disk", word.clone(), file.clone()], false, false, false)? != 0 { fail trouble("make a disk from $word") }
+    }
+    let i = read_image(path)?
+    if !(std.sys.Fs.exists(disk_on_mac(e, i.id)) ?? false) { fail trouble("the disk of $word is missing") }
+    i
+}
+
+priv fn read_image(path: str) -> Image needs { System } fails { Trouble } {
+    let i = std.json.decode<Image>(std.sys.Fs.read_text(path) ?? "") catch { std.json.Bad { .. } => fail trouble("$path is damaged; delete it and try again") }
+    if !is_digest(i.id) { fail trouble("$path names no image; delete it and try again") }
+    i
+}
+
+pub fn disk_on_mac(e: Engine, image_id: str) -> str { "${e.data}/disks/${image_id[7..]}.ext4" }
+
+/// Writes `path` as the sandbox's rules of macOS take it.
+priv fn quoted(path: str) -> str { "\"${path.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// An expression for `path` in capitals, small letters or both. A character that is not plain
+/// stands for any, because there are several ways to write some of them.
+pub fn any_case(path: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(path) {
+        let word = std.text.from_utf8_lossy([b])
+        if b >= 128 { if !out.ends_with("[^/]+") { out = "$out[^/]+" } }
+        else if word.lower() != word.upper() { out = "$out[${word.lower()}${word.upper()}]" }
+        else if word == "/" || word == "-" || word == "_" || (b >= '0' && b <= '9') { out = "$out$word" }
+        else if word == "." { out = "$out[.]" }
+        else { out = "$out[^/]" }
+    }
+    out
+}
+
+pub struct Fence {
+    pub qemu: str
+    pub program: str
+    pub box: str
+    /// The image's disk, the kernel and its modules.
+    pub read: Vec<str>
+    pub workspace: str
+    pub read_only: bool
+    pub git: GitPlaces
+}
+
+/// What QEMU may do, in the language of `sandbox-exec`. A later rule wins over an earlier one.
+pub fn fence_rules(f: Fence) -> str {
+    let r: Vec<str> = [
+        "(version 1)", "(deny default)", "(import \"system.sb\")",
+        "(allow process-fork)", "(allow sysctl-read)", "(allow file-read-metadata)",
+        "(allow process-exec (literal ${quoted(f.qemu)}) (literal ${quoted(f.program)}))",
+        // QEMU and its libraries.
+        "(allow file-read* (subpath \"/opt/homebrew\") (subpath \"/usr/local\") (subpath \"/usr/lib\") (subpath \"/System\") (literal ${quoted(f.program)}))",
+        "(allow file-read* (subpath ${quoted(f.box)}))",
+        "(allow file-write* (subpath ${quoted("${f.box}/run")}) (literal ${quoted("${f.box}/disk")}) (literal ${quoted("${f.box}/log")}))",
+        "(allow network-bind network-inbound network-outbound (subpath ${quoted("${f.box}/run")}))",
+        // QEMU hands a connection to the program that joins it to the proxy over this Mac's loopback.
+        "(allow network-bind (local ip \"localhost:*\"))", "(allow network-inbound (local ip \"localhost:*\"))", "(allow network-outbound (remote ip \"localhost:*\"))",
+    ]
+    for p in f.read { r.push("(allow file-read* (literal ${quoted(p)}))") }
+    if f.workspace != "" {
+        r.push("(allow file-read* ${if f.read_only { "" } else { "file-write* " }}(subpath ${quoted(f.workspace)}))")
+        // A second name for a file would be a way around the rules for the first.
+        r.push("(deny file-link)")
+        // By any spelling, because most disks of a Mac take `.GIT` for `.git`.
+        for p in f.git.pinned { r.push("(deny file-write* (regex #\"^${any_case("${f.workspace}/$p")}$\"))") }
+        for p in f.git.locked { r.push("(deny file-write* (regex #\"^${any_case("${f.workspace}/$p")}(/|$)\"))") }
+        for p in f.git.pinned { r.push("(deny file-write* (literal ${quoted("${f.workspace}/$p")}))") }
+        for p in f.git.locked { r.push("(deny file-write* (subpath ${quoted("${f.workspace}/$p")}))") }
+    }
+    std.text.join(r, "\n")
+}
+
+/// Starts the keeper of a sandbox.
+pub fn keep_apart_on_mac(e: Engine, c: Container) needs { System } fails { Trouble } { start_apart(["--data", e.data.clone(), "keep-sandbox", c.id.clone()])? }
+
+/// Answers one connection from a sandbox, which is descriptor 0. This is a program of its own,
+/// because on a Mac a process that was only forked cannot look up names.
+pub fn serve_from(e: Engine, id: str) needs { System } fails { Trouble } {
+    let c = find_container(e, id)?
+    let .Some(s) = c.wishes.sandbox.clone() else { fail trouble("$id is not a sandbox") }
+    let box = box_of(e, c.id)
+    serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: load_keys(s.keys)? }, 0)
+}
+
+/// Starts a sandbox's virtual machine and stays until it ends, with the proxy.
+pub fn keep_sandbox(e: Engine, id: str) needs { System } fails { Trouble } {
+    let c = find_container(e, id)?
+    let .Some(s) = c.wishes.sandbox.clone() else { fail trouble("$id is not a sandbox") }
+    let box = box_of(e, c.id)
+    c.keeper = my_pid()
+    c.keeper_began = began_at(c.keeper)
+    c.exit = .None
+    c.started = ""
+    save_container(e, c)?
+    let done = try watch_sandbox(e, mut c, s, box)
+    c.exit = .Some(if done is .Ok(_) { 0 } else { 125 })
+    c.finished = now_text()
+    if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
+    done?
+}
+
+priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) needs { System } fails { Trouble } {
+    // Before anything runs, because a missing key should be told at once.
+    let _ = load_keys(s.keys)?
+    make_dirs("$box/run")?
+    chmod("$box/run", 0o700)?
+    for f in std.sys.Fs.list("$box/run") ?? [] { std.sys.Fs.remove("$box/run/${f.name}") ?? () }
+    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace)? }
+    save_text("$box/git", std.text.join(git.locked, "\n"))?
+    let files = linux_files(e)?
+    write_first("$box/first", files[1], GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS, alpine: true })?
+    let base = disk_on_mac(e, c.image_id)
+    if !(std.sys.Fs.exists("$box/disk") ?? false) { let _ = must_run([mac_tool("qemu-img")?, "create", "-q", "-u", "-f", "qcow2", "-F", "raw", "-b", base.clone(), "$box/disk", "64G"])? }
+
+    let found = mac_tool("qemu-system-aarch64")?
+    let qemu = std.sys.Fs.resolve(found) catch { std.sys.IoError { kind, .. } => fail trouble("find QEMU: $kind") }
+    let own = own_program()?
+    save_text("$box/fence", fence_rules(Fence { qemu: qemu.clone(), program: own.clone(), box: box.clone(), read: [base, files[0].clone(), files[2].clone()], workspace: s.workspace.clone(), read_only: s.read_only, git }))?
+    let argv = qemu_arguments(s, Hardware { arm: true, accel: "hvf", kernel: files[0].clone(), first: "$box/first", disk: "$box/disk", modules: files[2].clone(), workspace: s.workspace.clone(), run: "run", program: own.clone() })
+    let door = listen_unix("$box/run/proxy")?
+    let (log_read, log_write) = pipe_pair()?
+    let log = open_fd("$box/log", O_WRONLY | O_CREAT | O_APPEND)?
+    let vm = start_logged("/usr/bin/sandbox-exec", joined(["sandbox-exec", "-f", "$box/fence", qemu], argv.slice(1, argv.len())), box, log_write)?
+    close_fd(log_write)
+    c.vm = vm
+    c.started = now_text()
+    save_container(e, c)?
+    say(1, "ok")
+    let nothing = open_fd("/dev/null", O_RDWR)?
+    move_fd(nothing, 1)?
+
+    let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
+    let part = [0u8; 16384]
+    let logs = true
+    loop {
+        let has = wait_fd([door, if logs { log_read } else { -1 }], [1, 1], 200)
+        if has[1] != 0 {
+            let n = read_fd(log_read, mut part)
+            if n == 0 { logs = false } else { write_log(log, 1, part[..n]) }
+        }
+        if has[0] != 0 {
+            let guest = accept_fd(door)?
+            if fork_now()? == 0 {
+                try {
+                    move_fd(guest, 0)?
+                    exec_now(own, [own.clone(), "--data", e.data.clone(), "serve-proxy", c.id.clone()], env)?
+                } catch { Trouble { .. } => {} }
+                exit_now(1)
+            }
+            close_fd(guest)
+        }
+        while reap_one(false) is .Some((who, _)) { if who == vm { return } }
+    }
+}
+
+/// Ends the keeper of a sandbox and its virtual machine, after the sandbox was asked nicely.
+pub fn end_keeper(e: Engine, c: Container) needs { System } fails { Trouble } {
+    if gone_within(e, c, 1000) { return }
+    let now = find_container(e, c.id)?
+    end_process(now.vm)
+    if !gone_within(e, c, 10_000) { fail trouble("sandbox ${c.id} does not end") }
+}

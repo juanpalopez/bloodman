@@ -68,7 +68,8 @@ pub fn find_git(root: str) -> GitPlaces needs { System } fails { Trouble } {
         let here = if dir == "" { root.clone() } else { "$root/$dir" }
         for f in std.sys.Fs.list(here) ?? [] {
             let path = if dir == "" { f.name.clone() } else { "$dir/${f.name}" }
-            if f.name == ".git" {
+            // The disk of a Mac takes .GIT for the same name.
+            if f.name == ".git" || (on_mac() && f.name.lower() == ".git") {
                 if f.kind is .Symlink { fail trouble("$root/$path is a link, so the sandbox could change Git's data through it; share another directory, or give --share-git to allow that") }
                 g.lock(path)
                 if f.kind is .Dir {
@@ -124,7 +125,7 @@ pub fn warn_of_new_git(e: Engine, c: Container) needs { System } {
     let old = (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
     let now = find_git(s.workspace) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
     for p in now.locked {
-        if last_part(p) == ".git" && !old.contains(p) {
+        if last_part(p).lower() == ".git" && !old.contains(p) {
             std.sys.Stdio.eprintln("bloodman: careful: the sandbox made ${s.workspace}/$p. Its settings and hooks can run commands on this machine when you use Git there, so look at them first")
         }
     }

@@ -56,6 +56,8 @@ pub struct Container {
     /// The process that watches over the container, and when it began.
     pub keeper: i32 = 0
     pub keeper_began: u64 = 0
+    /// On a Mac, the process of a sandbox's virtual machine.
+    pub vm: i32 = 0
     pub started: str = ""
     pub exit: Option<i32> = .None
     pub finished: str = ""
@@ -102,6 +104,7 @@ pub fn keeper_lives(c: Container) -> bool needs { System } {
 
 /// `created`, `running`, `paused` or `exited`.
 pub fn status_word(e: Engine, c: Container) -> str needs { System } {
+    if std.os.target() is .MacOs { return if keeper_lives(c) { if c.started == "" { "created" } else { "running" } } else if c.exit is .None && c.started == "" { "created" } else { "exited" } }
     if (try read_record(e.setup, c.id)).ok() is .Some(r) {
         let s = status_of(e.setup, r)
         return if s == "stopped" { "exited" } else { s }

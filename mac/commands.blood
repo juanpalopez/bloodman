@@ -1,0 +1,203 @@
+/// The command line on a Mac. Containers are in the Linux machine, and sandboxes right here.
+namespace bloodman
+
+priv const MACHINE_HELP: str = """
+    The Linux machine that a Mac's containers run in. It starts with the first command that needs it.
+
+    usage: bloodman machine status
+           bloodman machine start [--cpus N] [--memory 4g] [--share DIR] ...
+                                    the sizes and directories are kept for the next time; without --share
+                                    it sees /Users, /Volumes, /tmp and /var/folders
+           bloodman machine stop    ends its containers and switches it off
+           bloodman machine shell   a shell in it
+           bloodman machine rm --force
+                                    deletes it, with all images, containers and volumes, but not the sandboxes
+    """
+
+pub fn mac_main(args: Vec<str>) -> i32 needs { System } {
+    mac_command(args) catch { Trouble { what } => {
+        std.sys.Stdio.eprintln("bloodman: $what")
+        if !args.is_empty() && args[0] == "run" { failure_code(what) } else { 1 }
+    } }
+}
+
+priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    if args.len() == 2 && args[0] == "join-proxy" { join_proxy(args[1])?; return 0 }
+    let top = split_words(args, "help version", "data", "h=help v=version", 1)?
+    if top.has("version") { out("bloodman version $VERSION\n"); return 0 }
+    let help = !top.rest.is_empty() && (top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "machine"))
+    if top.has("help") || top.rest.is_empty() || help {
+        out("$HELP\n$MACHINE_HELP\n")
+        return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
+    }
+    let e = open_home(top.get("data"))?
+    let name = top.rest[0].clone()
+    let more = top.rest.slice(1, top.rest.len())
+    match name {
+        "keep-machine" => { keep_machine(e) catch { Trouble { what } => say(1, "error $what") }; 0 }
+        "keep-sandbox" => { keep_sandbox(e, more[0]) catch { Trouble { what } => say(1, "error $what") }; 0 }
+        "serve-proxy" => { serve_from(e, more[0])?; 0 }
+        "machine" => machine_command(e, more)?,
+        "sandbox" => sandbox_command(e, more)?,
+        "run" | "create" => {
+            let w = split_words(more, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+            let attached = name == "run" && !w.has("detach")
+            let tty = attached && w.has("tty") && has_terminal()
+            in_machine(e, joined([name.clone()], run_for_machine(w, machine_shares(e))?), tty, attached && (w.has("interactive") || tty), attached)?
+        }
+        "exec" => mac_exec(e, more)?,
+        "ps" => {
+            let code = in_machine(e, top.rest, false, false, false)?
+            let w = split_words(more, "all quiet", "", "a=all q=quiet", 99)?
+            print_rows(e, w.has("all"), w.has("quiet"))
+            code
+        }
+        "pull" | "images" | "rmi" => in_machine(e, top.rest, false, false, false)?,
+        "start" | "stop" | "kill" | "rm" | "restart" | "wait" | "logs" | "inspect" | "top" | "pause" | "unpause" => by_name(e, name, more)?,
+        "oci" => fail trouble("bloodman oci is a part of Linux; it is there in the machine: bloodman machine shell"),
+        _ => fail trouble("unknown command \"$name\"; see bloodman --help"),
+    }
+}
+
+priv fn has_terminal() -> bool needs { System } { terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_) }
+
+/// The command line of `run` with everything in it that only the Mac knows: its variables, its files and full paths.
+pub fn run_for_machine(w: Words, shares: Vec<str>) -> Vec<str> needs { System } fails { Trouble } {
+    let out: Vec<str> = []
+    for f in RUN_FLAGS.split(" ") { if w.options.lookup(f) is .Some(v) { out.push("--$f=$v") } }
+    let env: Vec<str> = []
+    for file in w.all("env-file") {
+        let text = std.sys.Fs.read_text(file) catch { _ => fail trouble("cannot read $file as text") }
+        for l in text.split("\n") { if l.trim() != "" && !l.starts_with("#") { pass_on(mut env, l) } }
+    }
+    for v in w.all("env") { pass_on(mut env, v) }
+    for v in env { out.push("--env=$v") }
+    for (name, value) in w.given {
+        if name == "env" || name == "env-file" { continue }
+        if name == "device" { fail trouble("the devices of a Mac cannot be given to a container") }
+        out.push("--$name=${if name == "volume" { shared_volume(value, shares)? } else { value.clone() }}")
+    }
+    out.push("--")
+    for r in w.rest { out.push(r.clone()) }
+    out
+}
+
+/// A volume whose source is where the machine has it, or words on why it has not.
+priv fn shared_volume(word: str, shares: Vec<str>) -> str needs { System } fails { Trouble } {
+    let v = parse_volume(word)?
+    if !v.source.starts_with("/") && !v.source.starts_with(".") { return word.clone() }
+    // Links are followed here, because /tmp is one on a Mac.
+    let full = std.sys.Fs.resolve(v.source) catch { std.sys.IoError { .. } => fail trouble("${v.source}, which should show as ${v.target}, does not exist") }
+    if full.contains(":") { fail trouble("$full has a colon in its name, which a volume cannot have") }
+    for s in shares { if full == s || full.starts_with("$s/") { return "$full${word[v.source.len()..]}" } }
+    fail trouble("containers cannot see $full, only what is in ${std.text.join(shares, ", ")}; see bloodman machine start --share")
+}
+
+/// Where the name of the container is in the words of `exec`.
+pub fn exec_name(args: Vec<str>) -> u64 {
+    for i in 0..args.len() {
+        let before = i > 0 && "-e -u -w --env --user --workdir".split(" ").contains(args[i - 1])
+        if !args[i].starts_with("-") && !before { return i }
+    }
+    args.len()
+}
+
+priv fn mac_exec(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let at = exec_name(args)
+    if at == args.len() { fail trouble("which container? its name is missing") }
+    if (try find_container(e, args[at])).ok() is .Some(c) { if c.wishes.sandbox is .Some(s) { return exec_sandbox(e, c, s, args)? } }
+    let tty = false
+    let input = false
+    for a in args.slice(0, at) {
+        let short = a.starts_with("-") && !a.starts_with("--")
+        if a == "--tty" || (short && a.contains("t")) { tty = true }
+        if a == "--interactive" || (short && a.contains("i")) { input = true }
+    }
+    tty = tty && has_terminal()
+    in_machine(e, joined(["exec"], args), tty, input || tty, false)?
+}
+
+/// Splits the words of a command into those for the sandboxes here and those for the machine.
+/// Options go to both.
+pub fn share_words(args: Vec<str>, valued: str, is_here: Vec<str>) -> (Vec<str>, Vec<str>) {
+    let here: Vec<str> = []
+    let there: Vec<str> = []
+    for i in 0..args.len() {
+        let option = args[i].starts_with("-") || (i > 0 && valued.split(" ").contains(args[i - 1]))
+        if option || is_here.contains(args[i]) { here.push(args[i].clone()) }
+        if option || !is_here.contains(args[i]) { there.push(args[i].clone()) }
+    }
+    (here, there)
+}
+
+priv fn by_name(e: Engine, name: str, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let valued = if name == "kill" { "-s --signal" } else if name == "stop" || name == "restart" { "-t --time" } else { "" }
+    let known = [a.clone() for a in args if !a.starts_with("-") && (try find_container(e, a)).is_ok()]
+    let (here, there) = share_words(args, valued, known)
+    let code: i32 = 0
+    if !known.is_empty() {
+        match name {
+            "start" => { code = start_command(e, here)? }
+            "stop" => stop_command(e, here)?,
+            "restart" => restart_command(e, here)?,
+            "kill" => for word in known { stop_container(e, find_container(e, word)?, 0)?; out("$word\n") },
+            "rm" => remove_command(e, here)?,
+            "wait" => wait_command(e, here)?,
+            "logs" => logs_command(e, here)?,
+            "inspect" => inspect_command(e, here)?,
+            _ => fail trouble("$name does not work for a sandbox on a Mac"),
+        }
+    }
+    let others = false
+    for i in 0..there.len() { if !there[i].starts_with("-") && !(i > 0 && valued.split(" ").contains(there[i - 1])) { others = true } }
+    if !others && !known.is_empty() { return code }
+    let attached = name == "start" && (args.contains("-a") || args.contains("--attach") || args.contains("-ai"))
+    let tty = attached && has_terminal()
+    in_machine(e, joined([name.clone()], there), tty, tty || (attached && (args.contains("-i") || args.contains("-ai"))), attached)?
+}
+
+priv fn machine_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let what = if args.is_empty() { "help" } else { args[0].clone() }
+    let more = if args.is_empty() { [] } else { args.slice(1, args.len()) }
+    match what {
+        "start" => {
+            let w = split_words(more, "", "cpus memory share", "m=memory", 99)?
+            let wishes = machine_wishes(e)
+            if w.get("cpus") != "" { wishes.cpus = number(w.get("cpus"), "CPU")? }
+            if w.get("memory") != "" {
+                wishes.memory = parse_size(w.get("memory"))?
+                if wishes.memory < 512 << 20 { fail trouble("the machine needs at least 512m of memory") }
+            }
+            if !w.all("share").is_empty() {
+                wishes.shares = [std.sys.Fs.resolve(d) catch { std.sys.IoError { .. } => fail trouble("there is no directory $d to share") } for d in w.all("share")]
+                for d in wishes.shares { if "/ /bin /dev /etc /lib /mac /opt /private /proc /root /run /sbin /sys /tmp /usr /var".split(" ").contains(d) { fail trouble("$d cannot be shared as a whole") } }
+            }
+            save_text("${machine_dir(e)}/wishes.json", std.json.encode(wishes))?
+            if machine_lives(e) && !w.given.is_empty() { std.sys.Stdio.eprintln("bloodman: the machine runs already; the new settings count after bloodman machine stop") }
+            need_machine(e)?
+            0
+        }
+        "stop" => { stop_machine(e)?; 0 }
+        "shell" => {
+            need_machine(e)?
+            let tty = has_terminal()
+            run_at(e, machine_place(e), Request { args: if more.is_empty() { ["/bin/sh", "-l"] } else { more.clone() }, env: ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TERM=${std.sys.Env.var("TERM") ?? "xterm-256color"}"], cwd: "/root", tty }, true)?
+        }
+        "status" => {
+            let w = machine_wishes(e)
+            let (memory, cpus) = usual_size()
+            out("${if machine_lives(e) { "running" } else if std.sys.Fs.exists("${machine_dir(e)}/disk") ?? false { "stopped" } else { "not made yet" }}\n")
+            out("cpus:    ${if w.cpus == 0 { cpus } else { w.cpus }}\nmemory:  ${(if w.memory == 0 { memory } else { w.memory }) >> 20} MB\n")
+            out("shares:  ${std.text.join(machine_shares(e), ", ")}\nfiles:   ${machine_dir(e)}\n")
+            0
+        }
+        "rm" => {
+            if !split_words(more, "force", "", "f=force", 99)?.has("force") { fail trouble("this deletes all images, containers and volumes of the machine; give --force to do it") }
+            let _ = try stop_machine(e)
+            for f in ["disk", "first", "state.json", "log"] { std.sys.Fs.remove("${machine_dir(e)}/$f") ?? () }
+            0
+        }
+        "help" | "--help" | "-h" => { out("$MACHINE_HELP\n"); 0 }
+        _ => fail trouble("unknown command \"machine $what\"; see bloodman machine help"),
+    }
+}
