@@ -67,6 +67,11 @@ in_box sh -c 'mkdir -p /b/rootfs/bin && cp /bin/busybox /b/rootfs/bin/ && cp -r 
   sed -i "s/\"terminal\": true/\"terminal\": false/; s#\"sh\"#\"/bin/busybox\", \"sh\", \"-c\", \"echo \$\$; busybox cat /sys/fs/cgroup/pids.max; busybox mknod /dev/shm/k c 1 11 2>/dev/null; busybox head -c1 /dev/shm/k 2>\&1 | busybox tail -c 24\"#; s#\"pids\": {[^}]*}#\"pids\": {\"limit\": 77}#" config.json'
 check "a container in the sandbox" "1" "$(in_box bloodman oci run -b /b inner 2>&1 | head -1)"
 
+# After this machine slept, the sandbox's clock is behind in the same way.
+in_box date -s @1700000000 >/dev/null; sleep 7
+apart=$(($(in_box date +%s) - $(date +%s)))
+check "the clock is put right" "yes" "$([ "${apart#-}" -le 2 ] && echo yes || echo "$apart seconds apart")"
+
 in_box sh -c 'echo kept >/root/file'
 check "stop" "box" "$("$V" stop box)"
 check "start needs the key again" "1" "$("$V" start box >/dev/null 2>&1; echo $?)"

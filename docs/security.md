@@ -36,7 +36,7 @@ group: Know it
 
 On Linux, [it](operate.md) usually runs as root, and takes requests from an agent. The agent chooses an image, a name, and commands that run inside a sandbox. The directory, the hosts, the keys and the number of sandboxes come only from the command line that you wrote, and sandboxes made under other limits are refused.
 
-- **Any image of Docker Hub**, unless you name some with `--image`. Your machine downloads and unpacks it as root.
+- **Any public image of Docker Hub**, unless you name some with `--image`. Your logins are used only for images you name, and only then can the agent read what you built here. Your machine downloads and unpacks it as root.
 - **Disk space.** A new sandbox needs 5 GB free, but those that run can fill the disk, up to 64 GB each. Images stay when a sandbox is removed, until you delete them with `bloodman rmi`.
 - **The directory** is opened with your rights and has to belong to you, at every start.
 
@@ -46,7 +46,7 @@ On Linux, [it](operate.md) usually runs as root, and takes requests from an agen
 | --- | --- |
 | Commands | `save`, `load`, `cp` |
 | Network | IPv6, published ports for sandboxes |
-| Platforms | There is no version for Windows or for Macs with Intel processors. ARM was only tested in the virtual machines on a Mac. |
+| Platforms | There is no version for Windows or for Macs with Intel processors. Sandboxes on ARM were only tested on a Mac. |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |
 | Runtime | SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
 
@@ -65,7 +65,7 @@ On Linux, Bloodman also runs as an ordinary user. Root in a container is then yo
 - OCI hooks, which have nothing to do with Git's.
 - User namespaces under Docker and containerd.
 - A Kubernetes cluster of more than one node. [One node was tested](kubernetes.md#what-we-tested).
-- A full agent session with a real API key.
+- A full agent session with an API key. With a Claude plan it [works](agents.md#use-a-claude-plan).
 
 ## Report a problem
 

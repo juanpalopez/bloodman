@@ -20,6 +20,12 @@ test "an agent uses only the images it may" {
     assert !image_allowed(["ghcr.io/*"], "ghcr.io.example/x")?
 }
 
+test "only what a person named may be private" {
+    for word in ["", "*", "docker.io/*"] { assert !image_named(if word == "" { [] } else { [word.clone()] }, "mine")? }
+    assert !image_named(["node:22", "*"], "mine")?
+    for word in ["mine", "min*", "docker.io/library/*"] { assert image_named([word.clone(), "*"], "mine")? }
+}
+
 test "a name for an agent is no ID" {
     for id in ["a", "deadbeef", "0123", "ABC"] { assert plain_hex(id) }
     for name in ["agent-12", "web", "a_b"] { assert !plain_hex(name) }

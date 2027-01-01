@@ -65,9 +65,9 @@ All three also start containers faster with it, here without a network:
 
 ### Ports and memory
 
-![Data through a published port: Bloodman 2.5 GB/s, Docker 2.6 GB/s, Podman 2.1 GB/s. Memory of the engine for 10 idle containers: Bloodman 21 MB, Docker 213 MB, Podman 4 MB, containerd 101 MB.](images/compare-ports-memory.svg)
+![Data through a published port: Bloodman 2.5 GB/s, Docker 2.6 GB/s, Podman 2.1 GB/s. Memory of the engine for 10 idle containers: Bloodman 30 MB, Docker 213 MB, Podman 4 MB, containerd 101 MB.](images/compare-ports-memory.svg)
 
-Through a published port, Bloodman is a little slower than Docker, and here it was ahead of Podman 4.9. Memory is its weak spot against Podman: each idle container takes about five times as much.
+Through a published port, Bloodman is a little slower than Docker, and here it was ahead of Podman 4.9. Memory is its weak spot against Podman: each idle container takes about seven times as much.
 
 ### Commands
 
@@ -81,7 +81,7 @@ On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon,
 - **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions, so Podman with crun is not measured.
 - **Everything ran as root,** except sandbox-runtime. Bloodman also works without root, but we haven't measured how fast.
 - **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
-- **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in three passes, Docker took 4.0, 3.8 and 3.6 times as long as Bloodman for a start.
+- **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in four passes, Docker took 4.0, 3.8, 3.6 and 3.8 times as long as Bloodman for a start. The last pass was on the finished 0.1.0, and Bloodman's memory is from that one.
 - **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 162 MB, containerd 44 MB, and Bloodman and Podman none.
 - **In sandboxes,** Bloodman had one shared directory, one allowed host and `--key`.
 

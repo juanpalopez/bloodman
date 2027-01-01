@@ -13,7 +13,7 @@ priv const MCP_HELP: str = """
                                     managers and GitHub; can be given more than once
              --key NAME             an API key that stays out here, as for sandbox run
              --image NAME           an image it may use, or the start of one and a *; can be given more
-                                    than once. Without it: any image of Docker Hub
+                                    than once. Without it: any public image of Docker Hub
              --max N                how many sandboxes there may be, by default 4
              --memory 4g, --cpus N, --kernel FILE   for each of them, as for sandbox run
 
@@ -361,6 +361,13 @@ pub fn image_allowed(images: Vec<str>, word: str) -> bool fails { Trouble } {
     false
 }
 
+/// Whether the person named the image, and did not only leave all of Docker Hub open. Only then may it be one
+/// that was made here or that needs a login.
+pub fn image_named(images: Vec<str>, word: str) -> bool fails { Trouble } {
+    let own = [i.clone() for i in images if !i.ends_with("*") || image_start(i[..i.len() - 1].clone()) != "docker.io/"]
+    !own.is_empty() && image_allowed(own, word)?
+}
+
 pub fn plain_hex(word: str) -> bool {
     for c in std.bytes.of_str(word.lower()) { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
     true
@@ -409,6 +416,7 @@ priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str n
     for a in l.allow { args.push("--allow=$a") }
     for k in l.keys { args.push("--key=$k") }
     for (option, value) in [("memory", l.memory.clone()), ("cpus", l.cpus.clone()), ("kernel", l.kernel.clone()), ("owner", l.owner.clone())] { if value != "" { args.push("--$option=$value") } }
+    if !image_named(l.images, image)? { args.push("--public") }
     args.push("--")
     args.push(image.clone())
     let t = run_own(e, args, "", 900)?

@@ -92,6 +92,8 @@ pub struct Image {
     pub digest: str = ""
     pub size: u64 = 0
     pub pulled: str = ""
+    /// It came from Docker Hub without a login, under this name, so anybody can have it.
+    pub public: bool = false
     /// The layers, lowest first, by the digest of their unpacked bytes.
     pub layers: Vec<str> = []
     pub defaults: ImageDefaults = ImageDefaults {}
@@ -110,6 +112,8 @@ pub struct Registry {
     name: ImageName
     /// Where the logins are.
     data: str
+    /// Leaves the logins out.
+    openly: bool
     /// What a token has to allow, such as `repository:me/tool:pull,push`.
     scopes: Vec<str>
     /// A private directory for what should not show on a command line, and for unfinished files.
@@ -117,10 +121,10 @@ pub struct Registry {
 }
 
 /// Starts to talk about the image `name`. `rights` is `pull`, or `pull,push`.
-pub fn open_registry(data: str, name: ImageName, box: str, rights: str) -> Registry {
+pub fn open_registry(data: str, name: ImageName, box: str, rights: str, openly: bool = false) -> Registry {
     let h = name.host
     let local = is_local(h)
-    Registry { base: "${if local { "http" } else { "https" }}://$h", name: name.clone(), data: data.clone(), scopes: ["repository:${name.repo}:$rights"], box: box.clone() }
+    Registry { base: "${if local { "http" } else { "https" }}://$h", name: name.clone(), data: data.clone(), openly, scopes: ["repository:${name.repo}:$rights"], box: box.clone() }
 }
 
 /// Asks for `path`. The answer goes to `into`, and its status code comes back.
@@ -171,7 +175,7 @@ priv fn is_local(host: str) -> bool {
 pub fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
     let header = ""
     for line in (std.sys.Fs.read_text("${r.box}/headers") ?? "").split("\n") { if line.lower().starts_with("www-authenticate:") { header = line.clone() } }
-    let login = saved_login(r.data, r.name)
+    let login = if r.openly { "" } else { saved_login(r.data, r.name) }
     if header.lower().contains("basic ") {
         if login == "" { fail trouble("${r.name.full}: the registry wants a login; give it one with bloodman login ${r.name.full.split("/")[0]}") }
         private_file("${r.box}/token", "Authorization: Basic $login\n")?
@@ -240,13 +244,14 @@ pub fn image_file(data: str, full: str) -> str { "$data/images/${std.enc.hex_str
 
 pub fn machine() -> str needs { System } { if is_arm() { "arm64" } else { "amd64" } }
 
-/// Downloads an image and unpacks the layers this machine does not have yet.
-pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Trouble } {
+/// Downloads an image and unpacks the layers this machine does not have yet. `openly` is without a login,
+/// and without `keep` the image does not take the place of the one that has its name here.
+pub fn pull(data: str, name: ImageName, openly: bool = false, keep: bool = true) -> Image needs { System } fails { Trouble } {
     let using = use_layers(data)?
     defer close_fd(using)
     let box = work_dir(data, "pull")?
     defer { std.sys.Fs.remove_tree(box) ?? () }
-    let r = open_registry(data, name, box, "pull")
+    let r = open_registry(data, name, box, "pull", openly)
 
     let bytes = r.manifest(name.reference)?
     let digest = digest_of(bytes)
@@ -304,10 +309,13 @@ pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Troubl
     let image = Image {
         name: name.full.clone(), id: about.digest.clone(), digest: move digest, size, layers: diffs, defaults: config.config.clone(),
         pulled: std.time.format_rfc3339(std.sys.Clock.wall()),
+        public: name.full.starts_with("docker.io/") && (openly || saved_login(data, name) == ""),
     }
-    keep_config(data, image.id, raw)?
-    save_image(data, image)?
-    note_event(data, about_thing("image", "pull", name.full))
+    if keep {
+        keep_config(data, image.id, raw)?
+        save_image(data, image)?
+        note_event(data, about_thing("image", "pull", name.full))
+    }
     image
 }
 

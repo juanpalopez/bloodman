@@ -112,7 +112,7 @@ D
   is "push" 0 "$("$B" push "$r/made" > "$T/pushed" 2>&1; echo $?)"
   is "pull it again" "arg" "$("$B" rmi "$r/made" >/dev/null 2>&1; "$B" run --rm "$r/made" cat /got/arg 2>/dev/null)"
   check "logout" "logged out" "$("$B" logout "$r" 2>&1)"
-  is "the machine keeps no login" "" "$("$B" machine shell grep -rl 'dXNlcjpwYXNz' /var/lib/bloodman /root 2>/dev/null)"
+  is "the machine keeps no login" "" "$("$B" machine shell find /var/lib/bloodman /root -type f -exec grep -l 'dXNlcjpwYXNz' {} + 2>/dev/null)"
   "$B" rm -f registry >/dev/null 2>&1
 }
 
@@ -173,6 +173,10 @@ sandbox() {
   check "another host" "403" "$("$B" exec box sh -c 'wget -T 20 -qO- http://example.org/' 2>&1)"
   check "the log of both" "deny example.org:80" "$("$B" sandbox log box)"
   check "allow while it runs" "allow example.org:80" "$("$B" sandbox allow box example.org; "$B" exec box wget -T 20 -qO- http://example.org/ >/dev/null 2>&1; "$B" sandbox log box)"
+
+  "$B" exec box date -s @1700000000 >/dev/null; sleep 7
+  local apart=$(($("$B" exec box date +%s) - $(date +%s)))
+  is "its clock is put right, as after the Mac slept" "yes" "$([ "${apart#-}" -le 2 ] && echo yes || echo "$apart seconds apart")"
 
   # What an agent could plant in Git's data to run on the Mac. In the sandbox it goes to a layer of
   # its own, and the lower layer is attacked right through the shared directory.
