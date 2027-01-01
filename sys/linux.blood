@@ -620,6 +620,15 @@ pub fn open_inside(root: i32, path: str, flags: i32) -> i32 needs { System } fai
     open_surely(root, inner, how)?
 }
 
+/// As `open_inside`, or -1 when nothing is there. Any other reason is a failure, and must not pass for that.
+pub fn open_if_there(root: i32, path: str, flags: i32) -> i32 needs { System } fails { Trouble } {
+    open_inside(root, path, flags) catch { std.os.Errno { code } => {
+        // ENOENT, ENOTDIR
+        if code != 2 && code != 20 { fail trouble("open $path in the image: ${why(code)}") }
+        -1
+    } }
+}
+
 /// Opens the absolute `path` as a place, and fails when any part of it is a link.
 pub fn open_without_links(path: str) -> i32 needs { System } fails { Trouble } {
     let how: [u64; 3] = [(O_PATH | O_CLOEXEC).to_u64(), 0, 0x04]
