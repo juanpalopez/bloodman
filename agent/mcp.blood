@@ -149,7 +149,8 @@ priv fn serve_mcp(e: Engine, l: McpLimits) needs { System } fails { Trouble } {
     }
 }
 
-priv fn reply_line(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str("$text\n")) }
+/// One message is one line, whatever is in it: a line more would be taken for another message.
+priv fn reply_line(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str("${text.replace("\n", " ").replace("\r", " ")}\n")) }
 
 pub fn rpc_error(id: str, code: i64, what: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${json_text(what)}}}" }
 
@@ -167,7 +168,7 @@ priv fn tool_result(id: str, modern: bool, t: ToolAnswer, bad: bool = false) -> 
 
 /// A failure, with the word for its kind and the state that led to it. The sentence says what to do.
 priv fn tool_failure(id: str, modern: bool, t: Trouble) -> str {
-    let data = "{\"ok\":false,\"error\":\"${kind_of(t)}\",\"message\":${json_text(t.what)}${if t.state == "" { "" } else { ",\"state\":${t.state}" }}}"
+    let data = "{\"ok\":false,\"error\":${json_text(kind_of(t))},\"message\":${json_text(t.what)}${if t.state == "" { "" } else { ",\"state\":${t.state}" }}}"
     tool_result(id, modern, ToolAnswer { text: t.what.clone(), data }, true)
 }
 
@@ -367,7 +368,7 @@ priv fn failed_with(e: Engine, l: McpLimits, kind: str, what: str) -> Trouble ne
 
 /// Why a run of this program failed.
 priv fn why_failed(t: Ran) -> Trouble {
-    let .Some(f) = told_trouble(t.err.text()) else { return trouble(t.err.text()) }
+    let .Some(f) = told_trouble(t.told) else { return trouble(t.err.text()) }
     // The warnings are told only once, so they must not get lost here.
     f.saying("${f.what}${careful_lines(t.err.text())}")
 }
@@ -499,7 +500,8 @@ priv fn exec_for_agent(e: Engine, l: McpLimits, name: str, given: std.json.Value
     let clock = std.time.Timer.start()
     let t = run_own(e, args, text_at(given, ["input"]) ?? "", seconds)?
     let took = clock.elapsed_ms()
-    if !t.late && t.code == 1 && told_trouble(t.err.text()) is .Some(f) { fail f }
+    // Not from what was printed, which a program in the sandbox can make look like anything.
+    if !t.late && t.code != 0 && told_trouble(t.told) is .Some(f) { fail f }
     let refused: Vec<str> = []
     let rows = reach_rows(std.sys.Fs.read_text(log) ?? "")
     if rows.len() > before { for r in rows.slice(before, rows.len()) { if r.verdict == "deny" && !refused.contains(r.target) { refused.push(r.target.clone()) } } }
@@ -577,13 +579,35 @@ pub fn Ends.text(s: Ends) -> str {
     "$first\n[... ${s.dropped + s.first.len() - end + begin} bytes left out; write long output to a file and read parts of it ...]\n$last"
 }
 
-priv struct Ran { code: i32, late: bool, out: Ends, err: Ends }
+/// How a run of this program ended, what was printed, and what it told of its own failure.
+priv struct Ran { code: i32, late: bool, out: Ends, err: Ends, told: str }
+
+/// Makes the file in which a run of this program tells its failure. The lock says that someone reads it.
+priv fn told_file(e: Engine) -> (str, i32) needs { System } fails { Trouble } {
+    let dir = "${e.data}/told"
+    make_dirs(dir)?
+    // What is left of calls that were ended.
+    for f in std.sys.Fs.list(dir) ?? [] {
+        let fd = (try open_fd("$dir/${f.name}", O_RDWR)).ok() ?? -1
+        if fd >= 0 && try_lock_fd(fd) { std.sys.Fs.remove("$dir/${f.name}") ?? () }
+        close_fd(fd)
+    }
+    loop {
+        let name = new_id()?
+        let fd = open_fd("$dir/$name", O_RDWR | O_CREAT | O_EXCL)?
+        // Before the lock is there, another call can take the file for one that was left.
+        if try_lock_fd(fd) && (std.sys.Fs.exists("$dir/$name") ?? false) { return (name, fd) }
+        close_fd(fd)
+    }
+}
 
 /// Runs this same program with `args`, for at most `seconds`, and keeps the ends of what it prints.
 priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran needs { System } fails { Trouble } {
     let argv: Vec<str> = ["bloodman", "--data", e.data.clone()]
     for a in args { argv.push(a.clone()) }
     let own = own_program()?
+    let (told, told_fd) = told_file(e)?
+    defer { std.sys.Fs.remove("${e.data}/told/$told") ?? (); close_fd(told_fd) }
     let (in_read, in_write) = pipe_pair()?
     let (out_read, out_write) = pipe_pair()?
     let (err_read, err_write) = pipe_pair()?
@@ -594,8 +618,8 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
             move_fd(in_read, 0)?
             move_fd(out_write, 1)?
             move_fd(err_write, 2)?
-            let env = [w.to_str() ?? "" for w in std.os.environ_bytes() if !(w.to_str() ?? "").starts_with("BLOODMAN_JSON=")]
-            env.push("BLOODMAN_JSON=1")
+            let env = [w.to_str() ?? "" for w in std.os.environ_bytes() if !(w.to_str() ?? "").starts_with("BLOODMAN_JSON=") && !(w.to_str() ?? "").starts_with("$TELL=")]
+            env.push("$TELL=$told")
             // On a Mac these are the person's own settings for the person's own rights.
             if !(std.os.target() is .MacOs) { env.push("$PLAIN_CURL=1") }
             exec_now(own, argv, env)?
@@ -611,7 +635,7 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
         exit_now(0)
     }
     close_fd(in_write)
-    let r = Ran { code: 0, late: false, out: Ends {}, err: Ends {} }
+    let r = Ran { code: 0, late: false, out: Ends {}, err: Ends {}, told: "" }
     let part = [0u8; 65536]
     let clock = std.time.Timer.start()
     while out_read >= 0 || err_read >= 0 {
@@ -634,6 +658,7 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
     r.code = wait_for(pid)?
     r.out.cut(SHOWN)
     r.err.cut(SHOWN)
+    r.told = std.sys.Fs.read_text("${e.data}/told/$told") ?? ""
     r
 }
 

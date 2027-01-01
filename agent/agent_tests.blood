@@ -112,6 +112,10 @@ test "how a call wants its answers" {
     assert voice_of(["network", "ls"], "bloodman", "").call == "network ls"
     // What Docker and containerd read stays as runc's.
     for v in [voice_of(["--json", "oci", "state", "x"], "bloodman", "1"), voice_of(["state", "x"], "bloodman-runc", "1")] { assert v.plain && !v.json }
+    // Another run of Bloodman names only a file, and never where it is.
+    let name = "0123456789abcdef".repeat(4)
+    assert voice_of(["--data", "/x", "exec", "web"], "bloodman", "", name).tell == "/x/told/$name"
+    for bad in ["../../../etc/passwd", name.replace("0", "/"), name[1..].clone()] { assert voice_of(["--data", "/x", "exec", "web"], "bloodman", "", bad).tell == "" }
     assert listed_as_json(voice_of(["--json", "ps"], "bloodman", ""), ["ps", "-a"]) == ["ps", "-a", "--json"]
     assert listed_as_json(voice_of(["--json", "ps"], "bloodman", ""), ["ps", "--yaml"]) == ["ps", "--yaml"]
     assert listed_as_json(voice_of(["--json", "run"], "bloodman", ""), ["run", "x"]) == ["run", "x"]
@@ -130,6 +134,7 @@ test "a failure as text and as JSON" {
     assert back.kind == "still_running"
     assert told_trouble("{\"error\":\"x\",\"message\":\"y\"}") is .None
     assert told_trouble("no JSON") is .None
+    assert told_trouble("{\"ok\":false,\"error\":\"a\\\"b\",\"message\":\"y\",\"exit_code\":1}") is .None
     let plain = Trouble { what: "no web; see bloodman ps -a", next: ["bloodman ps -a", "bloodman rm web"], now: "x" }
     assert trouble_text(Voice {}, plain) == "bloodman: no web; see bloodman ps -a\n  now:  x\n  next: bloodman rm web"
     assert trouble_text(Voice { plain: true }, plain) == "bloodman: no web; see bloodman ps -a"

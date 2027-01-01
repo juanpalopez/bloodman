@@ -11,7 +11,13 @@ pub struct Voice {
     pub plain: bool = false
     /// The command, such as `run` or `network create`.
     pub call: str = ""
+    /// A file of Bloodman's own in which another run of it reads the failure, or nothing. What is printed
+    /// may come from a program in a container, and this never does.
+    pub tell: str = ""
 }
+
+/// The variable that names that file in DATA/told.
+pub const TELL: str = "BLOODMAN_TELL"
 
 @derive(std.Json)
 struct Failure {
@@ -28,11 +34,12 @@ struct Failure {
 priv const GROUPS: str = "network volume sandbox compose builder machine"
 
 /// Reads only what comes before the command, because the rest may be wrong.
-pub fn voice_of(args: Vec<str>, called: str, wish: str) -> Voice {
+pub fn voice_of(args: Vec<str>, called: str, wish: str, tell: str = "") -> Voice {
     let v = Voice { json: wish != "" && wish != "0" }
     let i: u64 = 0
     while i < args.len() && args[i].starts_with("-") {
         if args[i] == "--json" { v.json = true }
+        if args[i] == "--data" && i + 1 < args.len() && is_told_name(tell) { v.tell = "${args[i + 1]}/told/$tell" }
         i += if args[i] == "--data" { 2 } else { 1 }
     }
     if called == "bloodman-runc" || (i < args.len() && args[i] == "oci") { return Voice { plain: true } }
@@ -53,7 +60,7 @@ pub fn voice_of(args: Vec<str>, called: str, wish: str) -> Voice {
 }
 
 pub fn here_voice(args: Vec<str>) -> Voice needs { System } {
-    voice_of(args, last_part(std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new())), std.sys.Env.var("BLOODMAN_JSON") ?? "")
+    voice_of(args, last_part(std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new())), std.sys.Env.var("BLOODMAN_JSON") ?? "", std.sys.Env.var(TELL) ?? "")
 }
 
 /// The same words with `--json` for a command that lists something, when the whole call is to answer so.
@@ -72,12 +79,22 @@ pub fn kind_of(t: Trouble) -> str {
     "failed"
 }
 
-/// The failure that another run of this program told as JSON, in the last line of its error output.
-pub fn told_trouble(err: str) -> Option<Trouble> {
-    let lines = err.trim().split("\n")
+/// Whether all of `text` is one of the letters in `of`, and there is some.
+priv fn only_of(text: str, of: str) -> bool {
+    for b in std.bytes.of_str(text) { if !std.bytes.of_str(of).contains(b) { return false } }
+    text != ""
+}
+
+priv fn is_told_name(name: str) -> bool { name.len() == 64 && only_of(name, "0123456789abcdef") }
+
+/// The failure that another run of this program wrote as JSON into the file for it, in the last line.
+/// Never to be used for what a program printed.
+pub fn told_trouble(told: str) -> Option<Trouble> {
+    let lines = told.trim().split("\n")
     let Ok(v) = try std.json.Value.parse(lines[lines.len() - 1]) else { return .None }
     let (Some(kind), Some(what)) = (text_at(v, ["error"]), text_at(v, ["message"])) else { return .None }
     if v.get_view("ok") is .None || v.get_view("exit_code") is .None { return .None }
+    if !only_of(kind, "abcdefghijklmnopqrstuvwxyz_") { return .None }
     .Some(problem(kind, what))
 }
 
@@ -118,6 +135,11 @@ pub fn trouble_text(v: Voice, t: Trouble) -> str {
 
 /// Says what went wrong, and answers `code`.
 pub fn tell_trouble(v: Voice, t: Trouble, code: i32) -> i32 needs { System } {
+    // Only if it is there still: whoever wanted to know may be gone.
+    if v.tell != "" && (try open_fd(v.tell, O_WRONLY | O_APPEND)).ok() is .Some(fd) {
+        let _ = write_fd(fd, std.bytes.of_str("${trouble_json(v, t, code)}\n"))
+        close_fd(fd)
+    }
     std.sys.Stdio.eprintln(if v.json { trouble_json(v, t, code) } else { trouble_text(v, t) })
     code
 }
