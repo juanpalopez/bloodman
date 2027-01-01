@@ -107,3 +107,17 @@ test "the health check of an image is filled in by the person's" {
     c.wishes.health = .Some(HealthCheck { probe: ["NONE"] })
     assert check_of(c) is .None
 }
+
+test "which events were asked for" {
+    let v = Event { time_nano: 50, kind: "container", action: "start", id: "abcdef", name: "web", image: "docker.io/library/alpine:latest", labels: ["team=a"] }
+    assert event_fits(v, EventWishes {})
+    assert !event_fits(v, EventWishes { since: 51 })
+    assert !event_fits(v, EventWishes { until: .Some(49) })
+    assert event_fits(v, EventWishes { filters: [("event", "die"), ("event", "start"), ("image", "alpine"), ("label", "team")] })
+    assert event_fits(v, EventWishes { filters: [("container", "abcd")] })
+    for (k, x) in [("container", "abc"), ("container", "we"), ("kind", "image"), ("label", "tea"), ("image", "alp")] { assert !event_fits(v, EventWishes { filters: [(k.clone(), x.clone())] }) }
+    assert parse_moment("10s", 60_000_000_000)? == 50_000_000_000
+    assert parse_moment("now", 7)? == 7
+    assert parse_moment("1970-01-01T00:00:02Z", 7)? == 2_000_000_000
+    assert (try parse_moment("yesterday", 7)).is_err()
+}

@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [engine, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose]
+        test: [engine, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

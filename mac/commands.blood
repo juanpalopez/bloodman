@@ -74,6 +74,15 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
             defer forget_images(e)
             in_machine(e, top.rest, false, false, false)?
         }
+        "events" => {
+            if !has_machine(e) { events_command(e, more)?; return 0 }
+            // Those of the sandboxes are here, and those of the containers in the machine.
+            need_machine(e)?
+            let helper = fork_now()?
+            if helper == 0 { let _ = try events_command(e, more); exit_now(0) }
+            defer { let _ = try wait_for(helper) }
+            in_machine(e, top.rest, false, false, true)?
+        }
         "images" | "network" | "volume" => in_machine(e, top.rest, false, false, false)?,
         "start" | "stop" | "kill" | "rm" | "restart" | "wait" | "logs" | "inspect" | "top" | "pause" | "unpause" => by_name(e, name, more)?,
         "oci" => fail trouble("bloodman oci is a part of Linux; it is there in the machine: bloodman machine shell"),

@@ -22,7 +22,7 @@ pub fn ready_volume(e: Engine, name: str, rootfs: str, target: str) -> str needs
     if (try std.sys.Fs.rename(fresh, dir)).is_err() {
         std.sys.Fs.remove_tree(fresh) ?? ()
         if !(std.sys.Fs.exists(dir) ?? false) { fail trouble("cannot make the volume $name") }
-    }
+    } else { record(e.data, about_thing("volume", "create", name)) }
     dir
 }
 
@@ -44,6 +44,7 @@ pub fn remove_volume(e: Engine, name: str) needs { System } fails { Trouble } {
     let users = users_of(all_containers(e), name)
     if !users.is_empty() { fail trouble("the volume $name belongs to ${std.text.join(users, ", ")}; remove that first") }
     std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { kind, .. } => fail trouble("remove the volume $name: $kind") }
+    record(e.data, about_thing("volume", "destroy", name))
 }
 
 /// Removes the volumes that were made for `c` alone and so have no name that a person chose.
@@ -68,7 +69,13 @@ pub fn volume_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
         }
         "create" => {
             if names.is_empty() { fail trouble("volume create: which name?") }
-            for n in names { check_id(n)?; make_dirs(volume_dir(e, n))?; out("$n\n") }
+            for n in names {
+                check_id(n)?
+                let fresh = !(std.sys.Fs.exists(volume_dir(e, n)) ?? false)
+                make_dirs(volume_dir(e, n))?
+                if fresh { record(e.data, about_thing("volume", "create", n)) }
+                out("$n\n")
+            }
         }
         "rm" => {
             if names.is_empty() { fail trouble("volume rm: which volume?") }

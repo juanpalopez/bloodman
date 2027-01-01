@@ -245,7 +245,7 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
             }
         }
         "kill" => for c in picked { if runs_now(e, c) { kill_command(e, joined(if w.get("signal") == "" { [] } else { ["--signal", w.get("signal")] }, [c.id.clone()]))? } },
-        "pause" | "unpause" => for c in picked { if status_word(e, c) == (if call.what == "pause" { "running" } else { "paused" }) { pause(e.setup, c.id, call.what == "pause")?; tell("${c.name}: ${call.what}d") } },
+        "pause" | "unpause" => for c in picked { if status_word(e, c) == (if call.what == "pause" { "running" } else { "paused" }) { pause_container(e, c, call.what == "pause")?; tell("${c.name}: ${call.what}d") } },
         "rm" => {
             if w.has("stop") { stop_together(e, plan, picked, "")? }
             for c in picked {

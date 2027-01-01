@@ -87,6 +87,7 @@ Each data directory has its own images, containers and volumes.
 | `wait NAME ...` | Wait until they end, and print their exit codes |
 | `inspect [--yaml] NAME` or `inspect [--yaml] IMAGE` | Print all that is known, as JSON or YAML |
 | `pause NAME ...`, `unpause NAME ...` | Freeze the processes, and let them go on |
+| `events [--since TIME] [--until TIME] [--filter KEY=VALUE] [--json]` | Print what happens to containers, sandboxes, images, networks and volumes, as it happens. See [Watch what happens](containers.md#watch-what-happens). |
 
 `exec` takes `-i`, `-t`, `-e`, `-w` and `-u` as `run` does. For containers it also takes `-d`; for sandboxes it doesn't.
 

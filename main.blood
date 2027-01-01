@@ -30,6 +30,7 @@ pub const HELP: str = """
       restart [-t SECONDS] NAME ...
       network ls|create|rm, volume ls|create|rm
       pause NAME ..., unpause NAME ...
+      events [--since 10m] [--until now] [--filter container=NAME] [--json]
 
     Several containers that belong together, from a Compose file:
       compose up [-d], down [-v], ps, logs [-f] and more; see bloodman compose help
@@ -235,6 +236,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
             processes(e.setup, [find_container(e, w.id()?)?.id])?
         }
         "network" => { network_command(e, more)?; 0 }
+        "events" => { events_command(e, more)?; 0 }
         "volume" => { volume_command(e, more)?; 0 }
         "ps" => { ps_command(e, more)?; 0 }
         "logs" => { logs_command(e, more)?; 0 }
@@ -252,8 +254,8 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "inspect" => { inspect_command(e, more)?; 0 }
         "sandbox" => { run_sealed(all_args(args))?; if !more.is_empty() { show_as("bloodman sandbox ${more[0]}") }; sandbox_command(e, more)? }
         "mcp" => mcp_command(e, more)?,
-        "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)?; out("$word\n") }; 0 }
-        "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)?; out("$word\n") }; 0 }
+        "pause" => { for word in more { pause_container(e, find_container(e, word)?, true)?; out("$word\n") }; 0 }
+        "unpause" => { for word in more { pause_container(e, find_container(e, word)?, false)?; out("$word\n") }; 0 }
         _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman --help"),
     }
 }

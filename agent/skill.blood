@@ -36,7 +36,7 @@ pub const SKILL: str = """
     - `bloodman ps -a --json`, `images --json`, `sandbox log --json` and `inspect NAME` print JSON.
     - `run` and `exec` end with the program's own exit code. 125 means that the container could not be made, 126 that the program can't be run, 127 that it is not there.
     - Limit the time of a command in a sandbox from outside: `timeout 120 bloodman exec work ...` ends it inside too.
-    - Options are as Docker's. `bloodman --help` lists all there are. `compose` runs Compose files. There is no `build` or `cp`; to move a file, use `exec -i NAME sh -c 'cat > FILE' < FILE`.
+    - Options are as Docker's. `bloodman --help` lists all there are. `compose` runs Compose files, and `events --since 10m --until now --json` tells what happened. There is no `build` or `cp`; to move a file, use `exec -i NAME sh -c 'cat > FILE' < FILE`.
 
     ## Ask the person first
 

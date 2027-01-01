@@ -83,7 +83,10 @@ pub fn watch_health(e: Engine, c: Container, h: HealthCheck) needs { System } {
             failed += 1
             if failed >= most { state = "unhealthy" }
         }
-        if state != before { let _ = try save_text(file, state) }
+        if state != before {
+            let _ = try save_text(file, state)
+            record(e.data, Event { health: .Some(state.clone()), ..about_container(c, "health") })
+        }
     }
 }
 

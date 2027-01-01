@@ -48,6 +48,7 @@ pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 need
         code = try keep_running(e, mut c, attached, line)
         clean_up(e, c)
         let n = match code { .Ok(n) => n, .Err(_) => 125 }
+        if code is .Ok(_) { record(e.data, Event { exit_code: .Some(n), ..about_container(c, "die") }) }
         // One that could not start the first time will not the next time either.
         if (code is .Err(_) && c.restarts == 0) || was_ended(e, c) || !starts_again(c.wishes.restart, n, c.restarts) { break }
         line = -1
@@ -74,6 +75,7 @@ pub fn remove_box(e: Engine, id: str) needs { System } {
     let gone = read_container(e, id) ?? Container {}
     let _ = try drop_name(e, id)
     std.sys.Fs.remove_tree(box_of(e, id)) ?? ()
+    if gone.id != "" { record(e.data, about_container(gone, "destroy")) }
     tell_peers(e, gone)
     tell_names(e)
 }
@@ -177,6 +179,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     start(e.setup, c.id)?
     c.started = now_text()
     save_container(e, c)?
+    record(e.data, about_container(c, "start"))
     std.sys.Fs.remove("$box/health") ?? ()
     let doctor: i32 = 0
     if check_of(c) is .Some(h) {
@@ -328,12 +331,13 @@ pub fn stop_container(e: Engine, c: Container, seconds: u64) needs { System } fa
     let word = if c.wishes.stop_signal != "" { c.wishes.stop_signal.clone() } else if c.defaults.stop_signal == "" { "TERM" } else { c.defaults.stop_signal.clone() }
     if status_word(e, c) == "paused" { pause(e.setup, c.id, false)? }
     if c.wishes.sandbox is .Some(_) && seconds > 0 { let _ = ask_to_end(e, place_of(e, c)) }
-    if std.os.target() is .MacOs { end_keeper(e, c)?; return }
+    if std.os.target() is .MacOs { end_keeper(e, c)?; record(e.data, about_container(c, "stop")); return }
     let _ = try kill(e.setup, c.id, signal_number(word)?, false)
     if !gone_within(e, c, seconds * 1000) {
         let _ = try kill(e.setup, c.id, SIGKILL, false)
         if !gone_within(e, c, 10_000) { fail trouble("container ${c.id} does not end") }
     }
+    record(e.data, about_container(c, "stop"))
     // A keeper that was killed cannot clean up after itself.
     if !keeper_lives(c) { clean_up(e, c) }
 }

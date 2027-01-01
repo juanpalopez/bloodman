@@ -260,6 +260,7 @@ pub fn pull(data: str, name: ImageName) -> Image needs { System } fails { Troubl
         pulled: std.time.format_rfc3339(std.sys.Clock.wall()),
     }
     save_text(image_file(data, name.full), std.json.encode(image))?
+    record(data, about_thing("image", "pull", name.full))
     image
 }
 

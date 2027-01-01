@@ -141,6 +141,31 @@ sudo bloodman run -d --file web.yaml
 
 [Describe it in a file](files.md) lists what can be in it. For several containers that belong together, see [Run a Compose project](compose.md).
 
+## Check that it works
+
+Many images say how to find out whether their program works, and Bloodman does so. You can also give a check of your own:
+
+```bash
+sudo bloodman run -d --name web --health-cmd 'wget -q -O /dev/null http://127.0.0.1/' --health-interval 10s nginx:alpine
+```
+
+`bloodman ps` shows `starting`, `healthy` or `unhealthy`. After three failures in a row, or `--health-retries`, a container counts as unhealthy. It goes on running, and `--restart` doesn't start it again for that. `--no-healthcheck` turns off the check of the image.
+
+## Watch what happens
+
+`bloodman events` prints a line when a container is made, starts, ends, or changes its health, and when images, networks and volumes come and go. `--since` adds what was before, and `--until now` stops there:
+
+```console
+$ sudo bloodman events --since 10m --until now --filter container=web
+2027-01-01T13:40:02.101Z container create 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
+2027-01-01T13:40:02.168Z container start 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
+2027-01-01T13:40:12.240Z container health 3f2a9c1be07d (health=healthy, image=docker.io/library/nginx:alpine, name=web)
+```
+
+Filters are `container`, `event`, `kind`, `image` and `label`. The actions are `create`, `start`, `die`, `stop`, `kill`, `restart`, `pause`, `unpause`, `health` and `destroy`, and `pull` and `delete` for images. `--json` prints a JSON object on each line.
+
+No daemon is needed for this: every command writes what it did into a file, which keeps the last 4 to 8 MB.
+
 ## After a restart
 
 Bloodman has no daemon, so nothing starts containers again when the machine reboots. When only the program ends, `--restart always` or `--restart on-failure` starts it again. After a reboot, use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.
