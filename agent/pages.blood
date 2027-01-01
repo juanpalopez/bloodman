@@ -540,7 +540,7 @@ pub fn page_of(topic: str) -> str {
             | `--network host` | Your machine's network, unseparated |
             | `--network NAME` | A network that you made, with names between its containers |
 
-            `-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge or a network of your own. A container serves at most 1000 connections to its ports at a time, and more wait.
+            `-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge or a network of your own. A container serves about 1000 connections to its ports at a time, and more wait.
 
             Without root, Linux lets you publish only ports from 1024 up. Bridge networks then need the program `pasta`, from the package `passt`. Without it, `none` and `host` still work.
 
@@ -1772,11 +1772,11 @@ pub fn page_of(topic: str) -> str {
             | Engine | `bloodman run`, `pull`, `ps` ... | Images, file systems, networks, ports and logs |
             | Runtime | `bloodman oci` | Turns a `config.json` into isolated processes |
 
-            It has no C code of its own. Its one dependency is the `yaml` package of the Blood project, which can reach neither files nor the network. It calls Linux directly.
+            It has no C code of its own. It has two dependencies: the `yaml` package of the Blood project, which can reach neither files nor the network, and [Cardio](https://github.com/juanpalopez/cardio), which waits for many connections at once. It calls Linux directly.
 
             ## No daemon
 
-            Each container has a small process beside it, its keeper. The keeper writes the log, answers published ports, notices the end and cleans up. The commands find containers by reading files, so nothing else has to run.
+            Each container has a small process beside it, its keeper. The keeper writes the log, notices the end and cleans up. The commands find containers by reading files, so nothing else has to run. If the container publishes ports, two more processes carry their connections. They run as a user that owns nothing and have no rights.
 
             If a keeper is killed, its container loses its log and ports, and other containers are not affected.
 
