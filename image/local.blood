@@ -1,0 +1,154 @@
+/// The images and layers of this machine: how they are kept, named and deleted.
+namespace bloodman
+
+/// What is known of a layer as registries have it. It lies beside the unpacked layer.
+@derive(std.Json)
+pub struct Blob {
+    pub kind: str = ""
+    /// The digest and size of the compressed archive. Empty for a layer that was built here and never sent.
+    pub digest: str = ""
+    pub size: u64 = 0
+    /// Images whose registries have it.
+    pub from: Vec<str> = []
+    /// Made here, so that packing it again gives the same archive.
+    pub built: bool = false
+}
+
+priv fn blob_file(data: str, diff: str) -> str { "$data/blobs/${diff[7..39]}.json" }
+
+pub fn save_blob(data: str, diff: str, b: Blob) needs { System } fails { Trouble } {
+    make_dirs("$data/blobs")?
+    save_text(blob_file(data, diff), std.json.encode(b))?
+}
+
+pub fn read_blob(data: str, diff: str) -> Option<Blob> needs { System } {
+    (try std.json.decode<Blob>(std.sys.Fs.read_text(blob_file(data, diff)) ?? "")).ok()
+}
+
+/// Writes down that `name` has the layer too. Only when it is known by that digest: what an image says of a
+/// layer that was not downloaded from it has not been checked.
+pub fn also_from(data: str, diff: str, digest: str, name: ImageName) needs { System } {
+    let .Some(b) = read_blob(data, diff) else { return }
+    if b.digest != digest || b.from.contains(name.full) || b.from.len() >= 20 { return }
+    b.from.push(name.full.clone())
+    let _ = try save_blob(data, diff, b)
+}
+
+/// Keeps the layers from being cleared away until the answer is closed. Pulls, builds and pushes can all
+/// hold this at the same time.
+pub fn use_layers(data: str) -> i32 needs { System } fails { Trouble } {
+    for d in ["layers", "images", "tmp"] { make_dirs("$data/$d")? }
+    for d in [data.clone(), "$data/tmp"] { chmod(d, 0o700)? }
+    let fd = open_fd("$data/layers.lock", O_RDWR | O_CREAT)?
+    share_lock_fd(fd)?
+    fd
+}
+
+/// A new directory for unfinished things, which only the owner of the data can look into.
+pub fn work_dir(data: str, what: str) -> str needs { System } fails { Trouble } {
+    std.os.temp_dir("$data/tmp", what) catch { std.os.Errno { code } => fail trouble("make a directory in $data/tmp: ${why(code)}") }
+}
+
+priv fn config_file(data: str, id: str) -> str { "$data/configs/${id[7..]}.json" }
+
+/// Keeps the config of an image byte by byte, because its digest is the image's ID.
+pub fn keep_config(data: str, id: str, raw: [u8]) needs { System } fails { Trouble } {
+    make_dirs("$data/configs")?
+    std.sys.Fs.write_atomic(config_file(data, id), raw) catch { std.sys.IoError { kind, .. } => fail trouble("write the config of the image: $kind") }
+}
+
+pub fn read_config(data: str, i: Image) -> Vec<u8> needs { System } fails { Trouble } {
+    let raw = std.sys.Fs.read(config_file(data, i.id)) catch { _ => fail trouble("the config of ${shown_name(i)} is missing; pull or build it again") }
+    if digest_of(raw) != i.id { fail trouble("the config of ${shown_name(i)} is damaged; pull or build it again") }
+    raw
+}
+
+pub fn shown_name(i: Image) -> str { if i.name == "" { i.id[7..19].clone() } else { i.name.clone() } }
+
+priv fn file_of(data: str, i: Image) -> str { image_file(data, if i.name == "" { "none@${i.id}" } else { i.name.clone() }) }
+
+pub fn save_image(data: str, i: Image) needs { System } fails { Trouble } { save_text(file_of(data, i), std.json.encode(i))? }
+
+/// The image that `word` names: by its name, or by its ID or at least four characters of that.
+pub fn local_image(data: str, word: str) -> Option<Image> needs { System } fails { Trouble } {
+    if (try parse_image(word)).ok() is .Some(name) { if find_image(data, name) is .Some(i) { return .Some(i) } }
+    let id = if word.starts_with("sha256:") { word[7..].clone() } else { word.clone() }
+    if id.len() < 4 || id.len() > 64 { return .None }
+    for c in std.bytes.of_str(id) { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None } }
+    let out: Option<Image> = .None
+    for i in all_images(data) {
+        if !i.id.starts_with("sha256:$id") { continue }
+        if out is .Some(o) { if o.id != i.id { fail trouble("more than one image starts with $word") } }
+        out = .Some(i.clone())
+    }
+    out
+}
+
+pub fn known_image(data: str, word: str) -> Image needs { System } fails { Trouble } {
+    let .Some(i) = local_image(data, word)? else { fail trouble("there is no image $word here") }
+    i
+}
+
+/// Gives an image one more name.
+pub fn tag_image(data: str, i: Image, name: ImageName) needs { System } fails { Trouble } {
+    if is_digest(name.reference) { fail trouble("${name.full} is a digest, which an image cannot be given as a name") }
+    save_image(data, Image { name: name.full.clone(), ..i.clone() })?
+    // It has a name now, and is not kept a second time without one.
+    std.sys.Fs.remove(file_of(data, Image { name: "", ..i.clone() })) ?? ()
+}
+
+/// Forgets the image that `word` names, and deletes the layers that no other image and nothing in `used` has.
+pub fn remove_image(data: str, word: str, used: Vec<str>, all_names: bool) needs { System } fails { Trouble } {
+    let gone = known_image(data, word)?
+    let all = all_images(data)
+    let named = (try parse_image(word)).ok()
+    let by_name = if named is .Some(n) { n.full == gone.name } else { false }
+    let names = [shown_name(i) for i in all if i.id == gone.id]
+    if !by_name && names.len() > 1 {
+        if !all_names { fail trouble("$word has the names ${std.text.join(names, ", ")}; remove them one by one, or all with -f") }
+        for i in all { if i.id == gone.id && i.name != gone.name { std.sys.Fs.remove(file_of(data, i)) ?? () } }
+    }
+    std.sys.Fs.remove(file_of(data, gone)) catch { std.sys.IoError { kind, .. } => fail trouble("remove ${shown_name(gone)}: $kind") }
+    // What was downloaded by its digest goes with the last tag of the same image.
+    if named is .Some(name) {
+        let repo = name.full[..name.full.len() - name.reference.len() - 1].clone()
+        let others = [i.name.clone() for i in all_images(data) if i.id == gone.id && i.name.starts_with("$repo:")]
+        if others.is_empty() {
+            for i in all_images(data) { if i.id == gone.id && i.name.starts_with("$repo@") { std.sys.Fs.remove(file_of(data, i)) ?? () } }
+        }
+    }
+    let keep = used.clone()
+    let same = false
+    for i in all_images(data) {
+        if i.id == gone.id { same = true }
+        for l in i.layers { keep.push(l.clone()) }
+    }
+    if !same { std.sys.Fs.remove(config_file(data, gone.id)) ?? () }
+    for l in gone.layers { if !keep.contains(l) { remove_layer(data, l[7..39].clone()) } }
+}
+
+/// `short` is the part of the digest that the layer's directory is called by.
+priv fn remove_layer(data: str, short: str) needs { System } {
+    std.sys.Fs.remove_tree("$data/layers/$short") ?? ()
+    std.sys.Fs.remove("$data/blobs/$short.json") ?? ()
+}
+
+/// Deletes what builds keep to be faster the next time, and every layer that no image and nothing in `used`
+/// has. Answers how many layers went.
+pub fn clear_layers(data: str, used: Vec<str>) -> u64 needs { System } fails { Trouble } {
+    let lock = use_layers(data)?
+    close_fd(lock)
+    let alone = open_fd("$data/layers.lock", O_RDWR | O_CREAT)?
+    defer close_fd(alone)
+    if !try_lock_fd(alone) { fail trouble("something is being pulled, built or pushed now; try again when it is done") }
+    for d in ["cache", "cache-mounts"] { std.sys.Fs.remove_tree("$data/$d") ?? () }
+    for f in std.sys.Fs.list("$data/tmp") ?? [] {
+        // Only what these commands left behind when they were ended. Others work in there too.
+        for what in ["pull", "build", "push"] { if f.name.starts_with(what) { std.sys.Fs.remove_tree("$data/tmp/${f.name}") ?? () } }
+    }
+    let keep = [l[7..39].clone() for l in used]
+    for i in all_images(data) { for l in i.layers { keep.push(l[7..39].clone()) } }
+    let n: u64 = 0
+    for f in std.sys.Fs.list("$data/layers") ?? [] { if f.name.len() == 32 && !keep.contains(f.name) { remove_layer(data, f.name); n += 1 } }
+    n
+}

@@ -64,7 +64,16 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
             print_rows(e, w.has("all"), w.has("quiet"))
             code
         }
-        "pull" | "rmi" => {
+        "login" => { login_command(e, more)?; 0 }
+        "logout" => { logout_command(e, more)?; 0 }
+        "push" | "builder" => in_machine(e, top.rest, false, false, false)?,
+        "build" => {
+            let (words, env, input) = build_for_machine(split_words(more, BUILD_FLAGS, BUILD_VALUES, BUILD_SHORT, 99)?, machine_shares(e))?
+            forget_images(e)
+            defer forget_images(e)
+            in_machine(e, joined(["build"], words), false, input, false, env)?
+        }
+        "pull" | "rmi" | "tag" => {
             forget_images(e)
             // Again at the end, because a sandbox may have asked for the old one meanwhile.
             defer forget_images(e)
@@ -98,6 +107,40 @@ pub fn run_for_machine(w: Words, shares: Vec<str>) -> Vec<str> needs { System } 
     out.push("--")
     for r in w.rest { out.push(r.clone()) }
     out
+}
+
+/// The command line of `build` with full paths and the Mac's own variables, what goes into the environment of the
+/// command, and whether it reads the input.
+pub fn build_for_machine(w: Words, shares: Vec<str>) -> (Vec<str>, Vec<str>, bool) needs { System } fails { Trouble } {
+    if w.rest.len() != 1 { fail trouble("build takes one directory, often just a dot: bloodman build -t NAME .") }
+    let out: Vec<str> = []
+    let env: Vec<str> = []
+    for f in BUILD_FLAGS.split(" ") { if w.options.lookup(f) is .Some(v) { out.push("--$f=$v") } }
+    for (name, value) in w.given {
+        if name == "build-arg" && !value.contains("=") {
+            if std.sys.Env.var(value) is .Some(v) { out.push("--build-arg=$value=$v") }
+        } else if name == "file" && value != "-" { out.push("--file=${shared_path(value, "the Dockerfile", shares)?}") } else if name == "secret" {
+            // Read here, because it may well be where the machine cannot see it, and on none of its disks.
+            let s = parse_secret(value)?
+            let found = if s.file != "" { std.sys.Fs.read_text(s.file) catch { _ => fail trouble("cannot read the secret ${s.id} from ${s.file} as text") } } else {
+                std.sys.Env.var(s.env) ?? fail trouble("the secret ${s.id} should come from the variable ${s.env}, which is not set")
+            }
+            env.push("BLOODMAN_SECRET_${env.len()}=$found")
+            out.push("--secret=id=${s.id},env=BLOODMAN_SECRET_${env.len() - 1}")
+        } else { out.push("--$name=$value") }
+    }
+    out.push("--")
+    let place = w.rest[0].clone()
+    out.push(if place == "-" || place.contains("://") || place.starts_with("git@") { place.clone() } else { shared_path(place, "the directory", shares)? })
+    (out, env, place == "-" || w.get("file") == "-")
+}
+
+/// The full path of a file or directory that the machine can see.
+priv fn shared_path(path: str, what: str, shares: Vec<str>) -> str needs { System } fails { Trouble } {
+    // Links are followed here, because /tmp is one on a Mac.
+    let full = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => fail trouble("$what $path does not exist") }
+    for s in shares { if full == s || full.starts_with("$s/") { return full } }
+    fail trouble("the Linux machine cannot see $full, only what is in ${std.text.join(shares, ", ")}; see bloodman machine start --share")
 }
 
 /// A volume whose source is where the machine has it, or words on why it has not.

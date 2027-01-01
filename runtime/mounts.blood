@@ -120,6 +120,7 @@ pub fn mount_one(root: i32, rootfs: str, m: Mount, cgroup: str, cgroup_ns: bool)
     let bind = p.flags & MS_BIND != 0 || m.kind == "bind"
     let place = open_place(root, m.destination, bind && !is_dir(m.source))?
     defer close_fd(place)
+    check_place(place, m.destination)?
     let at = "/proc/self/fd/$place"
     if bind {
         if !(std.sys.Fs.exists(m.source) ?? false) { fail trouble("mount ${m.source} on ${m.destination}: no such file or directory") }
@@ -149,6 +150,26 @@ pub fn mount_one(root: i32, rootfs: str, m: Mount, cgroup: str, cgroup_ns: bool)
         defer close_fd(top)
         mount("", "/proc/self/fd/$top", "", p.spread, "")?
     }
+}
+
+/// Files of /proc that programs such as lxcfs put their own over, as runc allows too.
+priv const OVER_PROC: str = "cpuinfo diskstats meminfo stat swaps uptime loadavg slabinfo net/dev sys/kernel/ns_last_pid sys/crypto/fips_enabled"
+
+/// Whether a mount asked for at `path` may lie on the kernel file system of type `magic`. This program writes
+/// settings there and covers parts of it later, and a link in the image can lead there from anywhere.
+pub fn may_cover(magic: u64, path: str) -> bool {
+    let at = std.path.normalize("/$path")
+    match magic {
+        // proc
+        0x9fa0 => at.starts_with("/proc/") && OVER_PROC.split(" ").contains(at[6..]),
+        // sysfs, cgroup2 and cgroup: only who names the place means it
+        0x62656572 | 0x63677270 | 0x27e0eb => at == "/sys" || at.starts_with("/sys/"),
+        _ => true,
+    }
+}
+
+priv fn check_place(place: i32, path: str) needs { System } fails { Trouble } {
+    if !may_cover(file_system_of(place)?, path) { fail trouble("mount on $path: that place belongs to the kernel, in /proc or /sys") }
 }
 
 /// The place is opened again, because what was opened before the mount is what lies under it.

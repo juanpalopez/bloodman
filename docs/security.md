@@ -16,6 +16,8 @@ group: Know it
 
 **A sandbox** has its own kernel. To reach your machine, a program would have to break out of QEMU, and then out of the container around it, where it has no network, no capabilities and only the user ID of whoever owns the shared directory. That is root if root owns it. If nothing is shared, it is a user that owns nothing.
 
+**A step of a build** is a container like any other. A Dockerfile can't read files outside the directory it is built from, or write outside the image.
+
 **On a Mac** the container around QEMU is replaced by rules of macOS's `sandbox-exec`. QEMU runs as you, and can read its own files, the image and the workspace. It can also connect to ports on the Mac itself, which a container would not let it do. Containers share the kernel of one virtual machine, and that machine can read and change the directories it is given, by default all of `/Users`. [On a Mac](mac.md#your-files) shows how to give it less.
 
 ## What a sandbox doesn't protect
@@ -25,6 +27,10 @@ group: Know it
 - **A host is a name.** The proxy trusts the name a program asks for, and doesn't look inside encrypted traffic. Through an allowed host that serves many sites, such as a CDN, a program may reach others.
 - **Logins made inside.** Only `--key` keeps a secret out.
 - **Use of the key.** The program can't read a key given with `--key`, but it can send the usual requests to that API with it, and you pay for them.
+
+## Logins to registries
+
+`bloodman login` keeps them in a file that only its owner can read, and doesn't encrypt them. They are sent only over HTTPS, except to a registry on your own machine.
 
 ## What an agent can do through `bloodman mcp`
 
@@ -38,7 +44,7 @@ On Linux, [it](operate.md) usually runs as root, and takes requests from an agen
 
 | Area | Not there yet |
 | --- | --- |
-| Commands | `build`, `push`, `load`, `login`, `cp`, compose, restart policies |
+| Commands | `save`, `load`, `cp`, compose, restart policies |
 | Network | UDP ports, IPv6, lookup of containers by name, published ports for sandboxes |
 | Platforms | There is no version for Windows or for Macs with Intel processors. ARM was only tested in the virtual machines on a Mac. |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |

@@ -1,0 +1,435 @@
+/// Reads a Dockerfile: its instructions, with lines joined, options taken apart and here-documents
+/// collected, and the variables in them.
+namespace bloodman
+
+/// A file written out in the Dockerfile itself, as in `RUN <<EOF`.
+@derive(Eq, Show)
+pub struct HereDoc {
+    pub name: str
+    /// The lines as they stand there, and without the leading tabs when asked with `<<-`.
+    pub raw: str
+    pub body: str
+    /// False when the name was in quotes, which keeps variables as they are.
+    pub expand: bool
+}
+
+/// One instruction.
+@derive(Eq, Show)
+pub struct Step {
+    pub line: u64
+    /// In capitals, such as `RUN`.
+    pub name: str
+    pub flags: Vec<(str, str)> = []
+    /// All that follows the options.
+    pub text: str = ""
+    /// The words of a JSON list, when `text` is one.
+    pub list: Option<Vec<str>> = .None
+    pub docs: Vec<HereDoc> = []
+}
+
+pub struct Dockerfile {
+    pub steps: Vec<Step> = []
+    /// The character that joins lines, and takes the meaning from the next one.
+    pub escape: u8 = '\\'
+}
+
+priv const KNOWN: str = "ADD ARG CMD COPY ENTRYPOINT ENV EXPOSE FROM HEALTHCHECK LABEL MAINTAINER ONBUILD RUN SHELL STOPSIGNAL USER VOLUME WORKDIR"
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// `text` cut at spaces and tabs that are not in quotes. The quotes stay.
+pub fn cut_words(text: str, escape: u8) -> Vec<str> {
+    let b = std.bytes.of_str(text)
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    let quote: u8 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == escape && quote != '\'' && i + 1 < b.len() { i += 2; continue }
+        if quote != 0 { if c == quote { quote = 0 } } else if c == '\'' || c == '"' { quote = c } else if is_blank(c) || c == '\n' {
+            if i > from { out.push(text[from..i].clone()) }
+            from = i + 1
+        }
+        i += 1
+    }
+    if b.len() > from { out.push(text[from..].clone()) }
+    out
+}
+
+/// The words of a JSON list of texts, or nothing when `text` is none. Docker then takes it as plain words.
+pub fn json_words(text: str) -> Option<Vec<str>> {
+    if !text.trim().starts_with("[") { return .None }
+    (try std.json.decode<Vec<str>>(text.trim())).ok()
+}
+
+/// The names in `<<NAME`, `<<-NAME` and `<<"NAME"`, as `(name, without tabs, expand)`.
+priv fn named_docs(text: str, escape: u8) -> Vec<(str, bool, bool)> {
+    let out: Vec<(str, bool, bool)> = []
+    for w in cut_words(text, escape) {
+        let b = std.bytes.of_str(w)
+        let i: u64 = 0
+        while i < b.len() && b[i] >= '0' && b[i] <= '9' { i += 1 }
+        if !w[i..].starts_with("<<") { continue }
+        let name = w[i + 2..].clone()
+        let tabs = name.starts_with("-")
+        if tabs { name = name[1..].clone() }
+        if name.contains("<") { continue }
+        let plain = name.replace("\"", "").replace("'", "")
+        if plain == "" { continue }
+        out.push((plain.clone(), tabs, plain == name))
+    }
+    out
+}
+
+pub fn parse_dockerfile(text: str) -> Dockerfile fails { Trouble } {
+    let d = Dockerfile {}
+    let lines = text.replace("\r\n", "\n").split("\n")
+    let i: u64 = 0
+    if !lines.is_empty() && lines[0].starts_with("\u{feff}") { lines[0] = lines[0].replace("\u{feff}", "") }
+    // Settings such as `# escape=` count only before everything else.
+    while i < lines.len() && lines[i].trim().starts_with("#") {
+        let word = lines[i].trim()[1..].trim().clone()
+        let at = word.find("=") ?? 0
+        if at == 0 { break }
+        let key = word[..at].trim().lower()
+        let value = word[at + 1..].trim().clone()
+        if key == "escape" {
+            if value != "\\" && value != "`" { fail trouble("line ${i + 1}: the escape character is \\ or `, and not $value") }
+            d.escape = value.byte(0)
+        } else if key != "syntax" && key != "check" { break }
+        i += 1
+    }
+    while i < lines.len() {
+        let line = i + 1
+        let first = lines[i].trim().clone()
+        i += 1
+        if first == "" || first.starts_with("#") { continue }
+        let whole: str = ""
+        let now = lines[i - 1].trim_start().clone()
+        loop {
+            let end = now.trim_end().clone()
+            if end == "" || end.byte(end.len() - 1) != d.escape { whole.push(now); break }
+            whole.push(end[..end.len() - 1])
+            // Comments and empty lines may stand between the lines of one instruction.
+            while i < lines.len() && (lines[i].trim() == "" || lines[i].trim().starts_with("#")) { i += 1 }
+            if i >= lines.len() { break }
+            now = lines[i].clone()
+            i += 1
+        }
+        let step = parse_step(whole, line, d.escape)?
+        if step.name == "RUN" || step.name == "COPY" || step.name == "ADD" {
+            for (name, tabs, expand) in named_docs(step.text, d.escape) {
+                let doc = HereDoc { name: name.clone(), raw: "", body: "", expand }
+                loop {
+                    if i >= lines.len() { fail trouble("line $line: the text after <<$name has no end; a line with only $name ends it") }
+                    let l = lines[i].clone()
+                    i += 1
+                    doc.raw.push("$l\n")
+                    if tabs { while l.starts_with("\t") { l = l[1..].clone() } }
+                    if l == name { break }
+                    doc.body.push("$l\n")
+                }
+                step.docs.push(move doc)
+            }
+        }
+        d.steps.push(move step)
+    }
+    if d.steps.is_empty() { fail trouble("the Dockerfile has no instructions") }
+    d
+}
+
+/// Takes one instruction apart, whose lines are joined already.
+pub fn parse_step(whole: str, line: u64, escape: u8) -> Step fails { Trouble } {
+    let text = whole.trim().clone()
+    let at: u64 = 0
+    let b = std.bytes.of_str(text)
+    while at < b.len() && !is_blank(b[at]) { at += 1 }
+    let name = text[..at].upper()
+    if !KNOWN.split(" ").contains(name) { fail trouble("line $line: there is no instruction ${text[..at]}") }
+    let rest = text[at..].trim().clone()
+    let flags: Vec<(str, str)> = []
+    while rest.starts_with("--") && "ADD COPY FROM HEALTHCHECK RUN".split(" ").contains(name) {
+        let word = cut_words(rest, escape)[0].clone()
+        rest = rest[word.len()..].trim().clone()
+        if word == "--" { break }
+        let eq = word.find("=") ?? word.len()
+        let value = if eq < word.len() { word[eq + 1..].clone() } else { "true" }
+        flags.push((word[2..eq].clone(), value.replace("\"", "")))
+    }
+    if rest == "" { fail trouble("line $line: $name needs something after it") }
+    Step { line, name, flags, list: json_words(rest), text: rest.clone() }
+}
+
+pub fn Step.flag(s: Step, name: str) -> str {
+    for (n, v) in s.flags { if n == name { return v.clone() } }
+    ""
+}
+
+pub fn Step.only_flags(s: Step, known: str) fails { Trouble } {
+    for (n, _) in s.flags { if !known.split(" ").contains(n) { fail trouble("line ${s.line}: ${s.name} --$n is not supported") } }
+}
+
+/// The instruction on one line, for people and for the history of the image.
+pub fn Step.shown(s: Step) -> str {
+    let out = s.name.clone()
+    for (n, v) in s.flags { out.push(" --$n=$v") }
+    out.push(" ${s.text}")
+    out
+}
+
+/// Replaces variables, and takes quotes and escapes away.
+priv struct Swell {
+    text: Vec<u8>
+    at: u64 = 0
+    escape: u8
+}
+
+priv fn is_name(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+/// Goes on to the end of the text, or behind the byte `until`.
+priv fn Swell.run(mut s: Swell, vars: Map<str, str>, until: u8, mut out: std.bytes.Bytes) fails { Trouble } {
+    let b = s.text.clone()
+    while s.at < b.len() {
+        let c = b[s.at]
+        s.at += 1
+        if until != 0 && c == until { return }
+        if c == '\'' {
+            while s.at < b.len() && b[s.at] != '\'' { out.push_bytes([b[s.at]]); s.at += 1 }
+            if s.at >= b.len() { fail trouble("a quote (') has no end") }
+            s.at += 1
+        } else if c == '"' {
+            loop {
+                if s.at >= b.len() { fail trouble("a quote (\") has no end") }
+                let q = b[s.at]
+                s.at += 1
+                if q == '"' { break }
+                if q == '$' { s.variable(vars, mut out)?; continue }
+                if q == s.escape && s.at < b.len() && (b[s.at] == '"' || b[s.at] == '$' || b[s.at] == s.escape) { out.push_bytes([b[s.at]]); s.at += 1; continue }
+                out.push_bytes([q])
+            }
+        } else if c == '$' { s.variable(vars, mut out)? }
+        else if c == s.escape { if s.at < b.len() { out.push_bytes([b[s.at]]); s.at += 1 } }
+        else { out.push_bytes([c]) }
+    }
+    if until != 0 { fail trouble("a variable with $${ has no }") }
+}
+
+/// Reads on behind a `$`.
+priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Bytes) fails { Trouble } {
+    let b = s.text.clone()
+    let braces = s.at < b.len() && b[s.at] == '{'
+    if braces { s.at += 1 }
+    let from = s.at
+    while s.at < b.len() && is_name(b[s.at]) { s.at += 1 }
+    let name = std.text.from_utf8_lossy(b[from..s.at])
+    if !braces {
+        if name == "" { out.push_str("$"); return }
+        out.push_str(vars.lookup(name) ?? "")
+        return
+    }
+    if name == "" || s.at >= b.len() { fail trouble("a variable with $${ has no name or no }") }
+    let value = vars.lookup(name)
+    let c = b[s.at]
+    s.at += 1
+    if c == '}' { out.push_str(value ?? ""); return }
+    // With a colon, an empty value counts as none.
+    let colon = c == ':'
+    if colon {
+        if s.at >= b.len() { fail trouble("$${$name: has no }") }
+        c = b[s.at]
+        s.at += 1
+    }
+    if !colon && (c == '#' || c == '%' || c == '/') {
+        let twice = s.at < b.len() && b[s.at] == c
+        if twice { s.at += 1 }
+        let end = s.at
+        while end < b.len() && b[end] != '}' && (c != '/' || b[end] != '/') { end += 1 }
+        let pattern = expand(std.text.from_utf8_lossy(b[s.at..end]), vars, s.escape)?
+        s.at = end
+        let with: std.bytes.Bytes = std.bytes.Bytes.new()
+        if c == '/' && end < b.len() && b[end] == '/' { s.at += 1; s.run(vars, '}', mut with)? } else if end < b.len() { s.at += 1 } else { fail trouble("$${$name: has no }") }
+        out.push_str(trimmed(value ?? "", c, twice, pattern, std.text.from_utf8_lossy(with.view_of())))
+        return
+    }
+    if c != '-' && c != '+' && c != '?' { fail trouble("$${$name...}: is no change to a variable that Dockerfiles know") }
+    let other: std.bytes.Bytes = std.bytes.Bytes.new()
+    s.run(vars, '}', mut other)?
+    let has = if value is .Some(v) { !colon || v != "" } else { false }
+    let word = std.text.from_utf8_lossy(other.view_of())
+    match c {
+        '-' => out.push_str(if has { value ?? "" } else { word }),
+        '+' => if has { out.push_str(word) },
+        _ => if has { out.push_str(value ?? "") } else { fail trouble("$name: ${if word == "" { "is not set" } else { word }}") }
+    }
+}
+
+priv fn fits_part(pattern: str, b: [u8], from: u64, to: u64) -> bool { fits_name(pattern, std.text.from_utf8_lossy(b[from..to])) }
+
+/// `value` without its start (`#`) or its end (`%`) that fits the pattern, or with what fits replaced (`/`).
+/// `twice` takes the longest start or end, or replaces all.
+priv fn trimmed(value: str, c: u8, twice: bool, pattern: str, other: str) -> str {
+    let b = std.bytes.of_str(value)
+    let n = b.len()
+    // `*` stops at no slash here, unlike in a path.
+    if c != '/' {
+        for i in 0..=n {
+            let size = if twice { n - i } else { i }
+            if c == '#' { if fits_part(pattern, b, 0, size) { return std.text.from_utf8_lossy(b[size..]) } } else if fits_part(pattern, b, n - size, n) { return std.text.from_utf8_lossy(b[..n - size]) }
+        }
+        return value.clone()
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let done = pattern == ""
+    while at < n {
+        let size = n - at
+        while !done && size > 0 && !fits_part(pattern, b, at, at + size) { size -= 1 }
+        if done || size == 0 { out.push_bytes([b[at]]); at += 1; continue }
+        out.push_str(other)
+        at += size
+        if !twice { done = true }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// `text` with its variables replaced and its quotes taken away.
+pub fn expand(text: str, vars: Map<str, str>, escape: u8) -> str fails { Trouble } {
+    let s = Swell { text: std.bytes.of_str(text), escape }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    s.run(vars, 0, mut out)?
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// As `expand` for the body of a here-document, where quotes are only text.
+pub fn expand_body(text: str, vars: Map<str, str>, escape: u8) -> str fails { Trouble } {
+    let s = Swell { text: std.bytes.of_str(text), escape }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let b = s.text.clone()
+    while s.at < b.len() {
+        let c = b[s.at]
+        s.at += 1
+        if c == '$' { s.variable(vars, mut out)? }
+        else if c == escape && s.at < b.len() && (b[s.at] == '$' || b[s.at] == escape) { out.push_bytes([b[s.at]]); s.at += 1 }
+        else { out.push_bytes([c]) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The pairs of `ENV` and `LABEL`: `A=b C="d e"`, or the old form `A the rest`.
+pub fn pairs(s: Step, vars: Map<str, str>, escape: u8) -> Vec<(str, str)> fails { Trouble } {
+    let words = cut_words(s.text, escape)
+    if !words[0].contains("=") {
+        if words.len() < 2 { fail trouble("line ${s.line}: ${s.name} needs a name and a value, as in ${s.name} NAME=value") }
+        return [(expand(words[0], vars, escape)?, expand(s.text[words[0].len()..].trim(), vars, escape)?)]
+    }
+    let out: Vec<(str, str)> = []
+    for w in words {
+        let at = w.find("=") ?? 0
+        if at == 0 { fail trouble("line ${s.line}: \"$w\" should look like NAME=value") }
+        out.push((expand(w[..at], vars, escape)?, expand(w[at + 1..], vars, escape)?))
+    }
+    out
+}
+
+/// A part of a Dockerfile that makes an image of its own, from one `FROM` to the next.
+pub struct StageText {
+    pub name: str = ""
+    /// What `FROM` names, with its variables replaced: an image, another stage or `scratch`.
+    pub base: str = ""
+    pub line: u64 = 0
+    pub steps: Vec<Step> = []
+}
+
+pub struct Plan {
+    pub stages: Vec<StageText> = []
+    /// The arguments before the first `FROM`, which stages can ask for by name.
+    pub args: Map<str, str> = Map.new()
+    pub escape: u8 = '\\'
+}
+
+/// The number of the stage called `word`, among the first `before`.
+pub fn Plan.stage(p: Plan, word: str, before: u64) -> Option<u64> {
+    for i in 0..before { if p.stages[i].name != "" && p.stages[i].name == word.lower() { return .Some(i) } }
+    .None
+}
+
+/// As `stage`, where a number names one too, as in `COPY --from=0`.
+pub fn Plan.source(p: Plan, word: str, before: u64) -> Option<u64> {
+    if p.stage(word, before) is .Some(i) { return .Some(i) }
+    if (try std.num.parse_u64(word)).ok() is .Some(n) { if n < before { return .Some(n) } }
+    .None
+}
+
+/// Splits the instructions into stages. `given` are the values of `--build-arg`, and `facts` what is known
+/// of this machine, such as `TARGETARCH`.
+pub fn plan_stages(d: Dockerfile, given: Map<str, str>, facts: Map<str, str>, platform: str) -> Plan fails { Trouble } {
+    let p = Plan { escape: d.escape }
+    for s in d.steps {
+        if s.name == "FROM" {
+            s.only_flags("platform")?
+            let vars = facts.clone()
+            p.args.for_each { k, v => vars.insert(k.clone(), v.clone()) }
+            let words: Vec<str> = []
+            for w in cut_words(s.text, d.escape) { words.push(expand(w, vars, d.escape) catch { Trouble { what } => fail trouble("line ${s.line}: $what") }) }
+            if words.len() != 1 && !(words.len() == 3 && words[1].lower() == "as") { fail trouble("line ${s.line}: FROM should look like FROM image, or FROM image AS name") }
+            if words[0] == "" { fail trouble("line ${s.line}: FROM names no image. An argument in it needs a value: ARG NAME=value before the first FROM, or --build-arg") }
+            let asked = expand(s.flag("platform"), vars, d.escape)?
+            if asked != "" { check_platform(asked, platform) catch { Trouble { what } => fail trouble("line ${s.line}: $what") } }
+            p.stages.push(StageText { name: if words.len() == 3 { words[2].lower() } else { "" }, base: words[0].clone(), line: s.line })
+            continue
+        }
+        if p.stages.is_empty() {
+            if s.name != "ARG" { fail trouble("line ${s.line}: only ARG can stand before the first FROM") }
+            let vars = facts.clone()
+            p.args.for_each { k, v => vars.insert(k.clone(), v.clone()) }
+            for (name, value) in arg_words(s, vars, d.escape)? {
+                if given.lookup(name) is .Some(v) { p.args.insert(name.clone(), v.clone()) } else if value is .Some(v) { p.args.insert(name.clone(), v.clone()) }
+            }
+            continue
+        }
+        let last = p.stages.len() - 1
+        p.stages[last].steps.push(s.clone())
+    }
+    if p.stages.is_empty() { fail trouble("the Dockerfile has no FROM") }
+    p
+}
+
+/// The names of `ARG A B=c`, with their values where they have one.
+pub fn arg_words(s: Step, vars: Map<str, str>, escape: u8) -> Vec<(str, Option<str>)> fails { Trouble } {
+    let out: Vec<(str, Option<str>)> = []
+    let known = vars.clone()
+    for w in cut_words(s.text, escape) {
+        let at = w.find("=") ?? w.len()
+        if at == 0 { fail trouble("line ${s.line}: \"$w\" should look like NAME or NAME=value") }
+        let value: Option<str> = if at == w.len() { .None } else { .Some(expand(w[at + 1..], known, escape) catch { Trouble { what } => fail trouble("line ${s.line}: $what") }) }
+        if value is .Some(v) { known.insert(w[..at].clone(), v.clone()) }
+        out.push((w[..at].clone(), value))
+    }
+    out
+}
+
+/// Bloodman runs programs of this machine's processor only.
+pub fn check_platform(asked: str, own: str) fails { Trouble } {
+    let a = asked.lower().replace("x86_64", "amd64").replace("aarch64", "arm64").replace("arm64/v8", "arm64")
+    let full = if a.contains("/") { a.clone() } else if a == "linux" { own.clone() } else { "linux/$a" }
+    if full != own { fail trouble("the platform $asked is not supported here; this machine builds for $own") }
+}
+
+/// Which stages the stage `goal` needs, itself included. Others are not built.
+pub fn Plan.needed(p: Plan, goal: u64) -> Vec<bool> {
+    let out = Vec.filled<bool>(p.stages.len(), false)
+    out[goal] = true
+    for back in 0..=goal {
+        let i = goal - back
+        if !out[i] { continue }
+        if p.stage(p.stages[i].base, i) is .Some(n) { out[n] = true }
+        for s in p.stages[i].steps {
+            let from: Vec<str> = []
+            if s.flag("from") != "" { from.push(s.flag("from")) }
+            for (n, v) in s.flags { if n == "mount" { for w in v.split(",") { if w.starts_with("from=") { from.push(w[5..].clone()) } } } }
+            for f in from { if p.source(f, i) is .Some(n) { out[n] = true } }
+        }
+    }
+    out
+}

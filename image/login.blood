@@ -1,0 +1,120 @@
+/// Logins to registries. Bloodman keeps its own in a file that only its owner can read, and also reads those
+/// that `docker login` left in a file. On a Mac they are kept there, and go along with each command.
+namespace bloodman
+
+@derive(std.Json)
+priv struct Login { @std.Json(omit_empty: true) auth: str = "" }
+@derive(std.Json)
+priv struct Logins { @std.Json(omit_empty: true) auths: Map<str, Login> = Map.new() }
+
+/// Where the Mac tells its Linux machine the logins for one command.
+pub const LOGINS: str = "BLOODMAN_LOGINS"
+
+priv fn read_logins(text: str) -> Logins { from_json<Logins>(std.bytes.of_str(text), "the logins") catch { Trouble { .. } => Logins {} } }
+
+priv fn logins_file(data: str) -> str { "$data/logins.json" }
+
+/// The logins as text, for the Linux machine of a Mac.
+pub fn logins_text(data: str) -> str needs { System } { std.sys.Fs.read_text(logins_file(data)) ?? "" }
+
+/// The login for the registry of `name` as it goes into a header, or nothing.
+pub fn saved_login(data: str, name: ImageName) -> str needs { System } {
+    let host = name.full.split("/")[0].clone()
+    let home = std.sys.Env.var("DOCKER_CONFIG") ?? "${std.sys.Env.var("HOME") ?? "/root"}/.docker"
+    for text in [std.sys.Env.var(LOGINS) ?? "", logins_text(data), std.sys.Fs.read_text("$home/config.json") ?? ""] {
+        if text == "" { continue }
+        let all = read_logins(text)
+        for key in [host.clone(), "https://$host", "https://index.docker.io/v1/"] {
+            if key.contains("index.docker.io") && host != "docker.io" { continue }
+            if all.auths.lookup(key) is .Some(l) { if l.auth != "" { return l.auth.clone() } }
+        }
+    }
+    ""
+}
+
+/// The registry that a person means with `ghcr.io`, `https://ghcr.io/` or nothing, which is Docker Hub.
+pub fn registry_named(word: str) -> ImageName fails { Trouble } {
+    let host = word.replace("https://", "").split("/")[0].clone()
+    if host == "" || host == "index.docker.io" || host == "registry-1.docker.io" { host = "docker.io" }
+    if !host.contains(".") && !host.contains(":") && host != "localhost" { fail trouble("\"$word\" is not the name of a registry, such as ghcr.io") }
+    parse_image("$host/login/check")?
+}
+
+/// Reads a line from the terminal without showing it.
+priv fn ask(question: str, hidden: bool) -> str needs { System } fails { Trouble } {
+    let _ = write_fd(2, std.bytes.of_str(question))
+    let saved: Option<[u32; 18]> = if hidden { raw_terminal(0) } else { .None }
+    if hidden && saved is .None { fail trouble("there is no terminal to ask for the password at; use --password-stdin") }
+    defer {
+        restore_terminal(0, saved)
+        if hidden { let _ = write_fd(2, std.bytes.of_str("\n")) }
+    }
+    let out: Vec<u8> = []
+    let one = [0u8; 1]
+    loop {
+        if read_fd(0, mut one) == 0 || one[0] == '\n' || one[0] == '\r' { break }
+        if hidden {
+            // Ctrl-C, and the two codes for taking a character back.
+            if one[0] == 3 { fail trouble("stopped") }
+            if one[0] == 127 || one[0] == 8 { let _ = (try out.pop()).ok(); continue }
+        }
+        out.push(one[0])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn login_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "password-stdin", "username", "u=username", 99) catch { Trouble { what } => {
+        // Anyone on this machine could read it in the list of processes.
+        for a in args { if a == "-p" || a.starts_with("--password") { fail trouble("a password is not taken from the command line; use --password-stdin, or type it when asked") } }
+        fail trouble(what)
+    } }
+    if w.rest.len() > 1 { fail trouble("login takes one registry") }
+    let name = registry_named(if w.rest.is_empty() { "" } else { w.rest[0].clone() })?
+    let host = name.full.split("/")[0].clone()
+    let user = w.get("username")
+    if user == "" {
+        if w.has("password-stdin") { fail trouble("--password-stdin needs --username too") }
+        user = ask("Username for $host: ", false)?.trim().clone()
+    }
+    if user == "" || user.contains(":") { fail trouble("\"$user\" is not a user name") }
+    let password = if w.has("password-stdin") { read_input("-")?.trim_end().clone() } else { ask("Password or token: ", true)? }
+    if password == "" { fail trouble("the password is empty") }
+    let auth = std.enc.base64_str(std.bytes.of_str("$user:$password"), .Standard)
+    let asked = check_login(e.data, name, auth)?
+    let all = read_logins(logins_text(e.data))
+    all.auths.insert(host.clone(), Login { auth })
+    save_logins(e.data, all)?
+    if asked { out("logged in to $host as $user\n") } else { out("$host did not ask for a login, so this one is saved unchecked\n") }
+    std.sys.Stdio.eprintln("The login is in ${logins_file(e.data)}, not encrypted. Only its owner can read it.")
+}
+
+pub fn logout_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    let name = registry_named(if w.rest.is_empty() { "" } else { w.rest[0].clone() })?
+    let host = name.full.split("/")[0].clone()
+    let all = read_logins(logins_text(e.data))
+    if all.auths.remove(host) is .None { fail trouble("there is no login for $host") }
+    save_logins(e.data, all)?
+    out("logged out of $host\n")
+}
+
+priv fn save_logins(data: str, all: Logins) needs { System } fails { Trouble } {
+    let file = logins_file(data)
+    // Its rights come before its contents. Renaming it into place keeps them.
+    let part = "$file.part"
+    std.sys.Fs.remove(part) ?? ()
+    close_fd(open_fd(part, O_WRONLY | O_CREAT | O_EXCL)?)
+    chmod(part, 0o600)?
+    std.sys.write_text(part, std.json.encode(all)) catch { std.sys.IoError { kind, .. } => fail trouble("write $part: $kind") }
+    std.sys.Fs.rename(part, file) catch { std.sys.IoError { kind, .. } => fail trouble("write $file: $kind") }
+}
+
+/// Tries a login out. False when the registry lets everybody in, which says nothing about it.
+priv fn check_login(data: str, name: ImageName, auth: str) -> bool needs { System } fails { Trouble } {
+    make_dirs("$data/tmp")?
+    chmod("$data/tmp", 0o700)?
+    let box = work_dir(data, "login")?
+    defer { std.sys.Fs.remove_tree(box) ?? () }
+    open_registry(data, name, box, "pull").try_login(auth)?
+}

@@ -21,10 +21,16 @@ pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fail
     let back = where_now()
     chdir("${e.data}/layers")?
     let lower = ""
-    for l in layers { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
-    // Without root, the marks of overlayfs are in attributes that users may set.
-    let more = if in_user_ns() { ",userxattr" } else { "" }
-    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work$more")
+    // A layer can come up twice, as when a file is put back. The kernel wants it once, and the upper one covers
+    // all of the lower one.
+    let once = [layers[i].clone() for i in 0..layers.len() if !layers.slice(i + 1, layers.len()).contains(layers[i])]
+    for l in once { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
+    if lower == "" { lower = "none"; make_dirs("none")? }
+    // Each layer has to hold whole files and directories, and no references to those below. Without root, the
+    // marks of overlayfs are in attributes that users may set; that turns both off, and the kernel refuses to
+    // have them named as well.
+    let more = if in_user_ns() { "userxattr" } else { "redirect_dir=off,metacopy=off" }
+    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work,$more")
     chdir(if back == "" { "/" } else { back })?
     done?
 }
@@ -207,7 +213,8 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
         }
         while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(s) {
             let number: i32 = match s { .Int => 2, .Term => 15, .Hup => 1, .Quit => 3, _ => 0 }
-            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, number, false) }
+            // Who stops a build wants all of it to end, and not to ask the program that runs in it now.
+            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, if c.step { SIGKILL } else { number }, c.step) }
         }
         if over is .Some(code) { if quiet { return code } else { continue } }
         while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } else { visitors = [v for v in visitors if v != who] } }

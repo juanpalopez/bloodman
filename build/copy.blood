@@ -1,0 +1,289 @@
+/// Copies files for `COPY` and `ADD`. They come from the directory of the build or from another stage, and
+/// links on either side stay inside of it.
+namespace bloodman
+
+/// A directory tree to copy from.
+pub struct Origin {
+    /// An open directory that is its root.
+    pub root: i32
+    /// What to call it in a message.
+    pub name: str
+    pub rules: Vec<Ignored> = []
+    /// Files of a stage keep their owner. Those of a person's directory belong to root.
+    pub owners: bool = false
+}
+
+/// A file to copy, found and measured.
+pub struct Item {
+    /// Below the source. Empty for the source itself.
+    pub path: str
+    pub facts: Facts
+    pub link: str = ""
+    pub digest: str = ""
+    pub attributes: Vec<(str, Vec<u8>)> = []
+}
+
+/// One source of a `COPY`.
+pub struct Source {
+    /// Below the root of its origin.
+    pub path: str
+    pub items: Vec<Item>
+}
+
+/// The owner and permissions that were asked for.
+pub struct Look {
+    pub owner: Option<(u32, u32)> = .None
+    pub mode: Option<u32> = .None
+}
+
+/// As `open_inside`, and only for a directory.
+pub fn open_folder(root: i32, path: str, flags: i32) -> i32 needs { System } fails { std.os.Errno } { open_inside(root, "$path/.", flags)? }
+
+pub fn has_stars(path: str) -> bool { path.contains("*") || path.contains("?") || path.contains("[") }
+
+/// The paths that `pattern` names. Only some of its parts may have stars.
+priv fn find_paths(o: Origin, pattern: str) -> Vec<str> needs { System } fails { Trouble } {
+    let found: Vec<str> = [""]
+    for part in path_parts(pattern) {
+        let next: Vec<str> = []
+        for dir in found {
+            let under = if dir == "" { "" } else { "$dir/" }
+            if !has_stars(part) { next.push("$under$part"); continue }
+            let fd = open_folder(o.root, dir, O_RDONLY) catch { std.os.Errno { .. } => continue }
+            defer close_fd(fd)
+            for name in names_in("/proc/self/fd/$fd/.", dir)? { if fits_name(part, name) { next.push("$under$name") } }
+        }
+        found = move next
+    }
+    found
+}
+
+/// Finds what `pattern` names, and reads all of it for its digest.
+pub fn find_sources(o: Origin, pattern: str, except: Vec<Ignored>) -> Vec<Source> needs { System } fails { Trouble } {
+    let out: Vec<Source> = []
+    let rules = o.rules.clone()
+    for e in except { rules.push(Ignored { parts: joined(path_parts(pattern), e.parts), keep: false }); rules.push(e.clone()) }
+    let hidden = false
+    for path in find_paths(o, pattern)? {
+        let fd = open_inside(o.root, path, O_PATH) catch { std.os.Errno { .. } => {
+            let name = last_part(path)
+            let above = path[..path.len() - name.len()].clone()
+            if (try open_folder(o.root, above, O_PATH)).ok() is .Some(dir) {
+                defer close_fd(dir)
+                if (try facts_at(dir, name)).is_ok() { fail trouble("$path in ${o.name} is a link to nothing in there") }
+            }
+            fail trouble("$path is not in ${o.name}")
+        } }
+        defer close_fd(fd)
+        let f = facts_at(fd, "") catch { std.os.Errno { code } => fail trouble("look at $path: ${why(code)}") }
+        if path != "" && is_ignored(rules, path) && !(f.kind() == '5' && may_keep(rules)) { hidden = true; continue }
+        let items: Vec<Item> = []
+        if f.kind() == '5' {
+            items.push(Item { path: "", facts: f })
+            let dir = open_folder(o.root, path, O_RDONLY) catch { std.os.Errno { code } => fail trouble("open $path in ${o.name}: ${why(code)}") }
+            defer close_fd(dir)
+            gather_items(o, rules, dir, path, "", mut items)?
+        } else {
+            // The source itself may be a link, which is followed.
+            let item = Item { path: "", facts: f }
+            if f.kind() != '0' { fail trouble("$path in ${o.name} is neither a file nor a directory") }
+            let file = open_inside(o.root, path, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { code } => fail trouble("open $path in ${o.name}: ${why(code)}") }
+            defer close_fd(file)
+            item.digest = digest_of_open(file)
+            if o.owners { item.attributes = kept_attributes("/proc/self/fd/$file", true)? }
+            items.push(move item)
+        }
+        out.push(Source { path: path.clone(), items: move items })
+    }
+    if out.is_empty() {
+        fail trouble(if hidden { "$pattern is left out by .dockerignore" } else { "$pattern is not in ${o.name}" })
+    }
+    out
+}
+
+/// What of the attributes goes along: not what belongs to this machine.
+priv fn kept_attributes(at: str, follow: bool) -> Vec<(str, Vec<u8>)> needs { System } fails { Trouble } {
+    let path = if follow { std.sys.Fs.read_link(at) ?? at.clone() } else { at.clone() }
+    [(k.clone(), v.clone()) for (k, v) in attributes_of(path)? if k == "security.capability" || (k.starts_with("user.") && !k.starts_with("user.overlay."))]
+}
+
+pub fn digest_of_open(fd: i32) -> str needs { System } {
+    let h = std.crypto.Sha256.new()
+    let part = [0u8; 65536]
+    loop {
+        let n = read_fd(fd, mut part)
+        if n == 0 { return "sha256:${std.enc.hex_32(h.finish())}" }
+        h.update(part[..n])
+    }
+}
+
+/// Adds what is in the open directory `dir`, which is `path` below the origin and `sub` below the source.
+priv fn gather_items(o: Origin, rules: Vec<Ignored>, dir: i32, path: str, sub: str, mut items: Vec<Item>) needs { System } fails { Trouble } {
+    for name in names_in("/proc/self/fd/$dir/.", if path == "" { o.name.clone() } else { path.clone() })? {
+        let full = if path == "" { name.clone() } else { "$path/$name" }
+        let below = if sub == "" { name.clone() } else { "$sub/$name" }
+        let out = is_ignored(rules, full)
+        if out && !may_keep(rules) { continue }
+        let f = facts_at(dir, name) catch { std.os.Errno { code } => fail trouble("look at $full in ${o.name}: ${why(code)}") }
+        let item = Item { path: below.clone(), facts: f }
+        match f.kind() {
+            '5' => {
+                let inner = open_folder(dir, name, O_RDONLY) catch { std.os.Errno { code } => fail trouble("open $full in ${o.name}: ${why(code)}") }
+                defer close_fd(inner)
+                if o.owners { item.attributes = kept_attributes("/proc/self/fd/$inner/.", false)? }
+                let before = items.len()
+                items.push(move item)
+                gather_items(o, rules, inner, full, below, mut items)?
+                // A directory that is left out is made only for what was taken in again.
+                if out && items.len() == before + 1 { let _ = (try items.pop()).ok() }
+                continue
+            }
+            '0' => {
+                if out { continue }
+                let fd = open_inside(dir, name, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { code } => fail trouble("open $full in ${o.name}: ${why(code)}") }
+                defer close_fd(fd)
+                item.digest = digest_of_open(fd)
+                if o.owners { item.attributes = kept_attributes("/proc/self/fd/$dir/$name", false)? }
+            }
+            '2' => {
+                if out { continue }
+                item.link = std.sys.Fs.read_link("/proc/self/fd/$dir/$name") catch { std.sys.IoError { kind, .. } => fail trouble("read the link $full: $kind") }
+            }
+            // Pipes, sockets and devices of a running program are nothing to put into an image.
+            _ => if out || !o.owners || f.kind() == 's' { continue }
+        }
+        items.push(move item)
+    }
+}
+
+/// All that decides what a copy looks like, except for the times of the files: a fresh checkout of the same
+/// files must find them in the cache.
+pub fn digest_of_sources(all: Vec<Source>, owners: bool) -> str {
+    let h = std.crypto.Sha256.new()
+    for s in all {
+        h.update(std.bytes.of_str("source ${s.path}\0"))
+        for i in s.items {
+            let f = i.facts
+            h.update(std.bytes.of_str("${i.path}\0${f.mode} ${if owners { "${f.uid}:${f.gid}" } else { "" }} ${i.digest} ${f.major}:${f.minor}\0${i.link}\0"))
+            for (k, v) in i.attributes { h.update(std.bytes.of_str("$k\0${digest_of(v)}\0")) }
+        }
+    }
+    std.enc.hex_32(h.finish())
+}
+
+/// Opens the directory `path` in `root` and makes what is missing of it. Those it makes get `owner`.
+pub fn make_place(root: i32, path: str, owner: (u32, u32)) -> i32 needs { System } fails { Trouble } {
+    let so_far = ""
+    for part in path_parts(path) {
+        let next = if so_far == "" { part.clone() } else { "$so_far/$part" }
+        if (try open_folder(root, next, O_PATH)).ok() is .Some(fd) { close_fd(fd); so_far = move next; continue }
+        let above = open_inside(root, so_far, O_PATH) catch { std.os.Errno { code } => fail trouble("open /$so_far in the image: ${why(code)}") }
+        defer close_fd(above)
+        if (try facts_at(above, part)).is_ok() { fail trouble("/$next in the image is not a directory") }
+        if !make_dir_at(above, part, 0o755) { fail trouble("make the directory /$next in the image") }
+        let at = "/proc/self/fd/$above/$part"
+        chmod(at, 0o755)?
+        lchown(at, owner.0, owner.1)?
+        so_far = move next
+    }
+    open_folder(root, so_far, O_PATH) catch { std.os.Errno { code } => fail trouble("open /$path in the image: ${why(code)}") }
+}
+
+/// Copies `s` into the image open as `root`. `to` is the directory it goes into, or its new name when `rename`.
+pub fn copy_source(o: Origin, s: Source, root: i32, to: str, rename: bool, look: Look) needs { System } fails { Trouble } {
+    let owner = look.owner ?? (0, 0)
+    let first = s.items[0]
+    if first.facts.kind() != '5' {
+        let parts = path_parts(to)
+        let name = last_part(s.path)
+        if rename { name = parts.pop() catch { _ => fail trouble("a file cannot take the place of /") } }
+        let dir = make_place(root, std.text.join(parts, "/"), owner)?
+        defer close_fd(dir)
+        let from = open_inside(o.root, s.path, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { code } => fail trouble("open ${s.path} in ${o.name}: ${why(code)}") }
+        defer close_fd(from)
+        put_item(o, first, from, dir, name, look)?
+        return
+    }
+    let had = open_folder(root, to, O_PATH) catch { std.os.Errno { .. } => -1 }
+    close_fd(had)
+    close_fd(make_place(root, to, owner)?)
+    let times: Vec<(str, i64)> = []
+    for i in s.items {
+        let full = if to == "" { i.path.clone() } else { "$to/${i.path}" }
+        if i.path == "" {
+            // The top is a plain new directory, or the one that was there. Only its time comes from the source,
+            // and not from the directory of the build itself, which Docker never tells the time of.
+            if had < 0 && look.mode is .Some(mode) {
+                let dir = open_folder(root, to, O_RDONLY) catch { std.os.Errno { code } => fail trouble("open /$to in the image: ${why(code)}") }
+                defer close_fd(dir)
+                chmod("/proc/self/fd/$dir/.", mode)?
+            }
+            if s.path != "" || o.owners { times.push((to.clone(), i.facts.mtime)) }
+            continue
+        }
+        let name = last_part(i.path)
+        let above = open_folder(root, full[..full.len() - name.len()].clone(), O_PATH) catch { std.os.Errno { code } => fail trouble("open the directory of /$full in the image: ${why(code)}") }
+        defer close_fd(above)
+        if i.facts.kind() == '5' {
+            if (try open_folder(root, full, O_PATH)).ok() is .Some(fd) { close_fd(fd) } else {
+                if (try facts_at(above, name)).is_ok() { fail trouble("/$full in the image is not a directory, so the directory ${i.path} cannot go there") }
+                if !make_dir_at(above, name, 0o755) { fail trouble("make the directory /$full in the image") }
+            }
+            let dir = open_folder(root, full, O_RDONLY) catch { std.os.Errno { code } => fail trouble("open /$full in the image: ${why(code)}") }
+            defer close_fd(dir)
+            dress("/proc/self/fd/$dir/.", i, o, look)?
+            times.push((full, i.facts.mtime))
+            continue
+        }
+        let from = -1
+        if i.facts.kind() == '0' {
+            from = open_inside(o.root, if s.path == "" { i.path.clone() } else { "${s.path}/${i.path}" }, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { code } => fail trouble("open ${i.path} in ${o.name}: ${why(code)}") }
+        }
+        defer close_fd(from)
+        put_item(o, i, from, above, name, look)?
+    }
+    // Files put into a directory change its time, so theirs are set last.
+    for n in 0..times.len() {
+        let (path, mtime) = times[times.len() - 1 - n].clone()
+        let dir = open_folder(root, path, O_RDONLY) catch { std.os.Errno { .. } => continue }
+        set_time("/proc/self/fd/$dir/.", mtime)
+        close_fd(dir)
+    }
+}
+
+/// Gives what is at `at` its owner, permissions and attributes.
+priv fn dress(at: str, i: Item, o: Origin, look: Look) needs { System } fails { Trouble } {
+    let (uid, gid) = look.owner ?? (if o.owners { (i.facts.uid, i.facts.gid) } else { (0, 0) })
+    lchown(at, uid, gid)?
+    if i.facts.kind() != '2' { chmod(at, look.mode ?? (i.facts.mode & 0o7777))? }
+    for (k, v) in i.attributes { set_attribute(at, k, v)? }
+}
+
+/// Puts one file, link or node as `name` into the open directory `dir`. `from` is the open file.
+priv fn put_item(o: Origin, i: Item, from: i32, dir: i32, name: str, look: Look) needs { System } fails { Trouble } {
+    let at = "/proc/self/fd/$dir/$name"
+    if (try facts_at(dir, name)).ok() is .Some(old) {
+        if old.kind() == '5' { fail trouble("$name in the image is a directory, which a file cannot take the place of") }
+        std.sys.Fs.remove(at) catch { std.sys.IoError { kind, .. } => fail trouble("replace $name in the image: $kind") }
+    }
+    match i.facts.kind() {
+        '0' => {
+            let to = open_fd(at, O_WRONLY | O_CREAT | O_EXCL)?
+            defer close_fd(to)
+            let h = std.crypto.Sha256.new()
+            let part = [0u8; 65536]
+            loop {
+                let n = read_fd(from, mut part)
+                if n == 0 { break }
+                h.update(part[..n])
+                if !write_fd(to, part[..n]) { fail trouble("write $name: is the disk full?") }
+            }
+            // Or the cache would remember other contents than those it was asked about.
+            if "sha256:${std.enc.hex_32(h.finish())}" != i.digest { fail trouble("$name in ${o.name} changed during the build") }
+        }
+        '2' => symlink(i.link, at)?,
+        _ => make_node(at, i.facts.mode & 0o170000, i.facts.major, i.facts.minor)?,
+    }
+    dress(at, i, o, look)?
+    set_time(at, i.facts.mtime)
+}

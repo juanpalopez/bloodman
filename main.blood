@@ -11,6 +11,13 @@ pub const HELP: str = """
     Images:
       pull IMAGE ...           download from Docker Hub or another registry
       images, rmi IMAGE ...
+      build [OPTIONS] DIR      make an image from the Dockerfile in a directory
+          -t NAME, -f FILE, --build-arg K=V, --target STAGE, --no-cache, --pull, -q, --label K=V
+          --secret id=NAME,src=FILE, --network default|none|host, --add-host NAME:IP
+      builder prune            delete what builds keep to be faster, and layers that nothing uses
+      tag IMAGE NAME           give an image one more name
+      push IMAGE ...           send to Docker Hub or another registry
+      login [-u USER] [--password-stdin] [REGISTRY], logout [REGISTRY]
 
     Containers:
       run [OPTIONS] IMAGE [COMMAND ...]
@@ -205,7 +212,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
     if top.rest[0] == "mcp" && more.contains("--help") { return mcp_help() }
     let group = ""
-    if !is_root() && "run start restart exec sandbox mcp".split(" ").contains(top.rest[0]) {
+    if !is_root() && "run start restart exec build sandbox mcp".split(" ").contains(top.rest[0]) {
         group = own_group()
         let e = open_engine(top.get("data"), group)?
         // Started again in there, or the kernel would count its memory, and that of the containers'
@@ -217,6 +224,12 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "pull" => { pull_command(e, more)?; 0 }
         "images" => { images_command(e, more)?; 0 }
         "rmi" => { remove_image_command(e, more)?; 0 }
+        "build" => { run_sealed(all_args(args))?; show_as("bloodman build"); build_command(e, more)?; 0 }
+        "builder" => { builder_command(e, more)?; 0 }
+        "tag" => { tag_command(e, more)?; 0 }
+        "push" => { push_command(e, more)?; 0 }
+        "login" => { login_command(e, more)?; 0 }
+        "logout" => { logout_command(e, more)?; 0 }
         "run" => { run_sealed(all_args(args))?; show_as("bloodman run"); told_as_shell(try run_command(e, more, false)) }
         "create" => { show_as("bloodman create"); told_as_shell(try run_command(e, more, true)) }
         "start" => { run_sealed(all_args(args))?; start_command(e, more)? }
