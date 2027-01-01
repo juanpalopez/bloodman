@@ -11,6 +11,8 @@ Fixes two faults of 0.1.0 that could show while another program on the machine r
 
 Bloodman also reports an error now when it can't read these two files of an image, where it took them for missing before. An image without them starts as usual.
 
+On a Mac, run `bloodman machine stop` once after the update. Its virtual machine keeps the old version until then. This ends running containers, but keeps them and their files.
+
 ## [0.1.0]
 
 The first version: containers from any registry, agent sandboxes in virtual machines, and the command line of `runc`. It runs on Linux and on Macs with Apple silicon. Bloodman has had no security review and isn't ready for hostile code.
