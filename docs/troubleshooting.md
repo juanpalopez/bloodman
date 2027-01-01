@@ -42,7 +42,7 @@ The directory you gave to `-v` is not there. Bloodman doesn't create it.
 
 ### A shared directory is empty inside
 
-The path was relative. Use `-v "$PWD/dir:/dir"`.
+Without a `/` or `.` in front, `-v src:/app` means a volume called `src`, which starts empty. Write `-v ./src:/app`.
 
 ### `listen on port ...`
 
@@ -69,6 +69,14 @@ It works, slowly. Use a real machine, or turn on nested virtualization for your 
 ### `--key ... takes its key from ..., which is not set here`
 
 Export the variable and use `sudo -E`. This is also needed for `bloodman start`.
+
+### `careful: the sandbox made ....git`
+
+The sandbox made a new Git repository in your project. Look at its `config` and `hooks` before you use Git there, or delete it.
+
+### `... is a link, so the sandbox could change Git's data through it`
+
+A `.git` in your project is a symbolic link, which Bloodman can't protect. Share the directory it leads to, or accept the risk with `--share-git`.
 
 ### `403 Forbidden`, or `... is not on this sandbox's allowlist`
 

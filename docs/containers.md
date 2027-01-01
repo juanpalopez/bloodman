@@ -47,17 +47,14 @@ Any command after the image replaces the image's own. The exit code of that comm
 
 ## Share files
 
-`-v` shows a directory of your machine inside the container. Give the full path, and add `:ro` to keep it from being changed:
+`-v` shows a directory of your machine inside the container. Start its path with `/` or `.`, and add `:ro` to keep it from being changed:
 
 ```console
-$ sudo bloodman run --rm -v "$PWD:/work:ro" -w /work alpine touch x
+$ sudo bloodman run --rm -v .:/work:ro -w /work alpine touch x
 touch: x: Read-only file system
 ```
 
-> [!IMPORTANT]
-> Write `"$PWD/src:/app"`, not `./src:/app`. Version 0.1.0 doesn't look up relative paths: the container gets an empty directory and no error.
-
-A name in place of a path makes a volume that Bloodman keeps for you, in `/var/lib/bloodman/volumes`. It outlives the containers that use it:
+A name in place of a path, such as `cache` rather than `./cache`, makes a volume that Bloodman keeps for you, in `/var/lib/bloodman/volumes`. It outlives the containers that use it:
 
 ```console
 $ sudo bloodman run --rm -v cache:/c alpine sh -c 'echo hi > /c/f'
@@ -75,7 +72,7 @@ hi
 
 `-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge network.
 
-Containers on the bridge can reach each other by address. There is no lookup by container name. To find an address, look for `ip` in `bloodman inspect NAME`.
+Containers on the bridge can reach each other by address. There is no lookup by container name. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
 
 ## Set limits
 
@@ -92,7 +89,10 @@ sudo bloodman run --rm -u 1000 --read-only --cap-drop ALL \
   --security-opt no-new-privileges alpine id
 ```
 
-Each container already starts with 14 of Linux's capabilities and a filter on system calls. These options narrow it further. `--cap-add` gives a single capability back. There is no `--privileged`.
+Each container already starts with 14 of Linux's capabilities and a filter on system calls. These options narrow it further. `--cap-add` gives a single capability back, and `--device /dev/fuse` a single device.
+
+> [!CAUTION]
+> `--privileged` takes nearly all of these protections away and gives the container every device. Root in such a container can take over your machine.
 
 ## Use images
 
@@ -115,4 +115,4 @@ Bloodman can't build or push images yet. Build with another tool, push to a regi
 
 ## After a restart
 
-Bloodman has no daemon, so nothing restarts containers when the machine reboots or a program crashes. Use `bloodman start NAME`, or a systemd unit that runs `bloodman run` in the foreground.
+Bloodman has no daemon, so nothing restarts containers when the machine reboots or a program crashes. Use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.

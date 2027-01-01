@@ -11,7 +11,7 @@
 
 ## What a sandbox doesn't protect
 
-- **The shared directory.** The program can change everything in it, including `.git/hooks`, `.git/config` and scripts you may run later. We tested this: a planted Git hook is not stopped. [Share a copy](agents.md#make-a-copy-of-the-project), or share it with `:ro`.
+- **The shared directory.** [Your Git data is protected](sandboxes.md#your-git-data-is-protected), but the program can change everything else in it, including scripts you may run later. Look at the changes first, or share it with `:ro`.
 - **What it can read, it can send.** Any allowed host can receive it.
 - **A host is a name.** The proxy trusts the name a program asks for, and doesn't look inside encrypted traffic. Through an allowed host that serves many sites, such as a CDN, a program may reach others.
 - **Logins made inside.** Only `--key` keeps a secret out.
@@ -21,19 +21,19 @@
 
 | Area | Not there yet |
 | --- | --- |
-| Commands | `build`, `push`, `load`, `login`, compose, restart policies |
+| Commands | `build`, `push`, `load`, `login`, `cp`, compose, restart policies |
 | Network | UDP ports, IPv6, lookup of containers by name, published ports for sandboxes |
 | Platforms | ARM is untested. There is no version for macOS or Windows. |
-| Rights | Running without root, `--privileged`, devices |
+| Rights | Running without root |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |
 | Runtime | The systemd cgroup driver, SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
 
 ## What is untested
 
 - Sandboxes with `/dev/kvm`. So far they ran on an emulated processor.
-- Hooks and user namespaces.
+- OCI hooks, which have nothing to do with Git's, and user namespaces.
 - cgroup v2 on a host. It was only used inside a sandbox.
-- Podman as the program above it.
+- Podman with crun, its usual runtime, and a real Kubernetes cluster.
 - A full agent session with a real API key.
 
 ## Report a problem

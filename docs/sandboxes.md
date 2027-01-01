@@ -52,9 +52,6 @@ $ sudo bloodman sandbox log work
 2027-01-01T02:53:10.161756781Z deny cdn.alpinelinux.org:443
 ```
 
-> [!NOTE]
-> Current Alpine images download packages from `cdn.alpinelinux.org`, which `dev` in version 0.1.0 doesn't include. Add `--allow cdn.alpinelinux.org` for `apk add`.
-
 There is no command to take a host away again. To do that, remove the sandbox and start a new one.
 
 ### Programs must use the proxy
@@ -107,11 +104,25 @@ Bloodman saves the name of the variable and never the key, so the variable must 
 | `--workspace DIR` | `DIR` instead |
 | `--workspace DIR:ro` | `DIR`, without being able to change it |
 | `--workspace none` | Nothing of yours |
+| `--share-git` | The project's `.git` too, and can change it. See below. |
 
 System directories such as `/`, `/etc` and `/usr` can't be shared as a whole.
 
+### Your Git data is protected
+
+Git runs hooks, and commands named in its settings, even for `git status`. A program that could change them could run commands on your machine. So the project's `.git` is read-only for the sandbox, and so are the hook directories, included settings and submodules that it names inside the project.
+
+Git still works inside. What it changes, such as new commits, goes to the sandbox's own disk and stays there when the sandbox stops. [Run an AI agent](agents.md#when-it-is-done) shows how to get the commits out.
+
+`--share-git` turns the protection off. Use it only for programs you trust.
+
 > [!CAUTION]
-> What a program writes in your project runs with your rights if you run it later. That includes the scripts in `.git/hooks` and commands set in `.git/config`, which Git can start even for `git status`. Nothing in version 0.1.0 prevents this. For a Git project, [share a copy](agents.md#make-a-copy-of-the-project).
+> Everything else in the directory can be changed, and runs with your rights if you run it later. Look at scripts, Makefiles, package files and editor settings before you use them.
+
+Two cases are only reported, not prevented:
+
+- **The sandbox makes a new Git repository in the project.** When it stops, Bloodman names it. Don't use Git there before you have looked at its `.git/config` and `.git/hooks`.
+- **Your settings name a hook directory that doesn't exist.** Bloodman warns at the start, because the sandbox could create it.
 
 ## Size it
 

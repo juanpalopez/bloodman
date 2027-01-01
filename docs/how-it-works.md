@@ -34,6 +34,8 @@ Bloodman then starts QEMU in a container with no network and no capabilities, as
 
 Inside, the same `bloodman` file runs as the first process. It mounts the disk and the workspace, then waits for commands. `bloodman exec` reaches it over serial lines, not over a network. Twelve commands can run at the same time.
 
+The project's `.git` is mounted read-only around QEMU, so nothing in the virtual machine can change it. Inside, a layer on the sandbox's disk takes what Git writes.
+
 The virtual network card leads to one address, `bloodman.internal`. Behind it is the proxy, which runs on your machine and handles each connection in this order:
 
 1. Read which host is wanted. Nothing inside an encrypted connection is opened.
@@ -71,7 +73,7 @@ Requests to `/anthropic/...` and other keys take a second path. The proxy replac
 blood check --all-errors
 blood test
 sudo bash e2e/engine.sh out/bloodman
-sudo bash e2e/docker.sh out/bloodman
+sudo bash e2e/docker.sh out/bloodman   # also podman.sh and containerd.sh
 sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
 ```
 

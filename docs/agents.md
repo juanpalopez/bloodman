@@ -5,22 +5,12 @@ This page sets up Claude Code in a [sandbox](sandboxes.md). Any agent works the 
 > [!NOTE]
 > Tested with version 0.1.0: installing Claude Code 2.1.358 this way, starting it, and its requests reaching Anthropic's API through the proxy. That test used a made-up key, so a full session with a real key is still to be tried.
 
-## Make a copy of the project
-
-An agent can change everything in the directory it gets, including `.git`. A script it leaves in `.git/hooks`, or a command in `.git/config`, would run on your machine the next time you use Git there. So give it a copy, and keep your own:
-
-```bash
-git clone --no-hardlinks ~/my-project ~/my-project-agent
-```
-
-`--no-hardlinks` matters. Without it, both copies share files on the disk.
-
 ## Start the sandbox
 
-From the copy:
+From the project the agent should work on:
 
 ```bash
-cd ~/my-project-agent
+cd ~/my-project
 export ANTHROPIC_API_KEY=...
 sudo -E bloodman sandbox run -d --name agent --allow dev --key anthropic --memory 4g node:22
 ```
@@ -63,23 +53,32 @@ sudo bloodman sandbox allow agent docs.example.net
 
 ## When it is done
 
-Ask the agent to commit its work. Then fetch it into your own project and read it there:
+The agent's files are in your project already. Its commits are not, because [your Git data is protected](sandboxes.md#your-git-data-is-protected). Look at what it changed:
 
 ```bash
-cd ~/my-project
-git fetch ~/my-project-agent
-git diff HEAD FETCH_HEAD
-git merge FETCH_HEAD
+git status
+git diff
 ```
 
-Fetching brings the commits, not the copy's hooks or settings. Don't run Git or anything else on your machine inside the copy, not even `git status`. Read scripts and package files in the diff with care, because they run when you build.
+Read scripts and package files with care, because they run when you build. If the sandbox's `bloodman stop` named a new repository, look at that one before you use Git in it.
 
-Keep the sandbox for next time with `bloodman stop agent`, or delete it with `bloodman rm -f agent`. Both directories stay either way.
+Then commit the files yourself, or take the agent's own commits. For that, the sandbox must still run:
+
+```bash
+sudo bloodman exec agent git bundle create - HEAD > /tmp/agent.bundle
+git fetch /tmp/agent.bundle HEAD
+git log -p HEAD..FETCH_HEAD
+git reset FETCH_HEAD
+```
+
+`git reset` moves your branch to the agent's last commit and leaves the files as they are. Use it only if you made no commits of your own meanwhile. Otherwise, commit the files yourself.
+
+Start a new sandbox for the next piece of work, so that it begins with your latest commits. Delete the old one with `sudo bloodman rm -f agent`. Your project stays, and commits you didn't take are gone.
 
 ## What can still go wrong
 
 The sandbox limits what an agent can touch, not what it does with what it has.
 
-- It can change or delete everything in the shared directory. With a copy, that isn't your own project.
+- It can change or delete every file in the project except your Git data. Commit your work first, and you can get it back.
 - It can send anything it can read to any host you allow. GitHub is in `dev`, and anyone can have an account there. For secret code, allow single hosts instead of `dev`.
 - It can spend money on your API key. Use a key with a spending limit.

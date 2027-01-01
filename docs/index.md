@@ -22,7 +22,7 @@ hello
 | Use it as the runtime underneath Docker | `bloodman-runc` | [Use it under Docker](docker.md) |
 | Start a container from an OCI bundle | `bloodman oci run` | [OCI runtime](oci.md) |
 
-[How it compares](compare.md) sets its sandboxes beside others.
+[How it compares](compare.md) sets it beside Docker, Podman and other sandboxes.
 
 ## Container or sandbox?
 

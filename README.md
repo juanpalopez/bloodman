@@ -64,13 +64,13 @@ General:
 - There is no `build`, `load`, `push`, compose, UDP ports, IPv6, or running without root.
 - Layers packed with zstd are refused, and so are file names that are not UTF-8.
 - The runtime has no systemd cgroup driver, SELinux labels for mounts, or ID-mapped mounts. 32-bit system calls are refused.
-- Hooks and user namespaces are written but not tested. Podman has not been tried.
+- OCI hooks and user namespaces are written but not tested.
 
 Sandboxes:
 
 - Programs inside must use the proxy variables (`HTTPS_PROXY`), as curl, git, pip and npm do. Others have no network.
 - The proxy trusts the host name a program asks for, and does not look inside encrypted traffic. An allowed host that serves many sites, such as a CDN, may be a way to others. Any allowed host can receive what the agent can read.
-- The agent can change everything in the workspace, including `.git/hooks` and scripts that you may run later outside. Look at its changes first, or share the directory with `:ro`.
+- The agent can change everything in the workspace except the project's Git data, including scripts that you may run later outside. Look at its changes first, or share the directory with `:ro`.
 - Logging in to a service inside the sandbox puts that login inside. Only `--key` keeps it out.
 
 This code is new and has had no security review. Do not rely on it yet to hold hostile programs.

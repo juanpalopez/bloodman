@@ -34,7 +34,7 @@ Each data directory has its own images, containers and volumes.
 | `--rm` | Delete the container when it ends |
 | `--name NAME` | A name to call it by |
 | `-e`, `--env K=V` | Set a variable. `-e K` alone passes on its value from your shell. |
-| `-v`, `--volume HERE:THERE[:ro]` | Share a directory by its full path, or a named volume |
+| `-v`, `--volume HERE:THERE[:ro]` | Share a directory, whose path starts with `/` or `.`, or a named volume |
 | `-p`, `--publish [ADDRESS:]HOST:INSIDE` | Open a TCP port |
 | `-w`, `--workdir DIR` | The directory to start in |
 | `-u`, `--user USER[:GROUP]` | The user to run as, by name or number |
@@ -46,21 +46,31 @@ Each data directory has its own images, containers and volumes.
 | `--pids-limit N` | The most processes. By default 2048. |
 | `--cap-add C`, `--cap-drop C` | Give or take a capability, such as `NET_ADMIN` or `ALL` |
 | `--read-only` | Keep the image's files from being changed |
+| `--env-file FILE` | Set the variables in a file, one `K=V` on each line |
+| `--tmpfs DIR[:OPTIONS]` | A directory in memory, such as `/tmp:size=64m` |
+| `--add-host NAME:IP` | A name the container can look up |
+| `--dns IP` | The name server to use |
+| `--ulimit NAME=SOFT[:HARD]` | A limit for each process, such as `nofile=1024:4096` |
+| `--device HERE[:THERE[:rwm]]` | Give it a device, such as `/dev/fuse` |
+| `--privileged` | Give it all capabilities and devices, without the system call filter |
+| `--init` | Put a small first process before the program, which passes on signals and clears up ended processes |
+| `-l`, `--label K=V` | A note of your own, shown by `inspect` |
 | `--security-opt no-new-privileges` | Keep programs from gaining rights. The only value it takes. |
-
-`--init` is accepted and has no effect in this version.
 
 ## Container commands
 
 | Command | What it does |
 | --- | --- |
 | `ps [-a] [-q]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
-| `start NAME ...` | Start stopped containers again, in the background |
+| `start [-a] NAME ...` | Start stopped containers again, in the background. `-a` stays with one and prints its output. |
+| `restart [-t SECONDS] NAME ...` | Stop them and start them again |
 | `stop [-t SECONDS] NAME ...` | Ask the program to end, and end it after 10 seconds or `-t` |
 | `kill [-s SIGNAL] NAME ...` | Send a signal, by default `KILL` |
 | `rm [-f] NAME ...` | Delete containers. `-f` stops them first. |
 | `logs [-f] NAME` | Print the output so far. `-f` goes on with what follows. |
 | `exec [OPTIONS] NAME COMMAND ...` | Run another command inside |
+| `top NAME` | List the processes inside |
+| `wait NAME ...` | Wait until they end, and print their exit codes |
 | `inspect NAME` or `inspect IMAGE` | Print all that is known, as JSON |
 | `pause NAME ...`, `unpause NAME ...` | Freeze the processes, and let them go on |
 
@@ -80,6 +90,7 @@ Each data directory has its own images, containers and volumes.
 | `--name`, `--rm`, `-d`, `-e`, `-w`, `-u` | As for `run` |
 | `-i`, `-t` | Accepted, and not needed: a sandbox uses your terminal when there is one |
 | `--workspace DIR[:ro]` | The directory to share, by default the current one. `none` shares nothing. |
+| `--share-git` | Let it change the project's `.git`, which is read-only otherwise |
 | `--allow HOST[:PORT]` | A host it may reach, `*.example.com`, or `dev`. Can be given more than once. |
 | `--key NAME` | `anthropic`, `openai`, or `NAME=HOST,HEADER,VARIABLE`. Can be given more than once. |
 | `--memory SIZE` | By default half of the machine's, and at most 4 GB. At least `256m`. |
@@ -96,7 +107,7 @@ crates.io  index.crates.io  static.crates.io
 proxy.golang.org  sum.golang.org  rubygems.org
 deb.debian.org  security.debian.org
 archive.ubuntu.com  security.ubuntu.com  ports.ubuntu.com
-dl-cdn.alpinelinux.org
+dl-cdn.alpinelinux.org  cdn.alpinelinux.org
 ```
 
 ## OCI commands
@@ -138,8 +149,8 @@ Before the command you can give `--root DIR` for its state (by default `/run/blo
 
 | Code | Meaning |
 | --- | --- |
-| 1 | The command line was wrong, or the command failed |
-| 125 | `run` could not set up the container |
+| 1 | The command failed, or its command line was wrong |
+| 125 | The same for `run` and `create` |
 | 126 | The program is there but can't be run |
 | 127 | The program was not found |
 | 128 + N | The program was ended by signal N, such as 137 for `KILL` |
