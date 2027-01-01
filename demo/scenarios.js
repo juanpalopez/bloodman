@@ -6,7 +6,6 @@
 const kinds = [
  {
   "id": "sandbox",
-  "watch": "Watch a sandbox",
   "name": "Sandbox",
   "line": "A small computer inside yours",
   "points": [
@@ -22,7 +21,7 @@ const kinds = [
      "The agent’s work",
      "What the bad package tried"
     ],
-    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile. In this recording, a script of ours with fixed steps stands in for Claude Code.",
+    "about": "A customer’s plan renews on the wrong day. The agent gets the report. In this recording, a script of ours with fixed steps stands in for Claude Code.",
     "steps": [
      {
       "note": "You start a sandbox in your project",
@@ -256,7 +255,6 @@ const kinds = [
  },
  {
   "id": "container",
-  "watch": "Watch a container",
   "name": "Regular container",
   "line": "A program in a box on your Linux",
   "points": [
@@ -272,7 +270,7 @@ const kinds = [
      "The agent’s work",
      "What the bad package tried"
     ],
-    "about": "A customer’s plan renews on the wrong day. You let an AI agent fix it, and do something else meanwhile. In this recording, a script of ours with fixed steps stands in for Claude Code.",
+    "about": "A customer’s plan renews on the wrong day. The agent gets the report. In this recording, a script of ours with fixed steps stands in for Claude Code.",
     "steps": [
      {
       "note": "You start a container with your project",

@@ -37,34 +37,25 @@ header nav{display:flex;gap:4px}
 header nav a{padding:10px 12px;text-decoration:none;font-weight:500;font-size:16px}
 header nav a:hover,header [aria-current]{text-decoration:underline}
 
-.say{padding-block:16px 24px}
-h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
-.say p{margin-top:10px;max-width:60ch;color:var(--muted);font-size:18px}
+.say{padding-block:4px 18px}
+h1{font-size:clamp(30px,3.4vw,40px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
+.say p{margin-top:8px;color:var(--muted);font-size:18px}
 h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 
-/* The choice: two large buttons, each with a drawing of what shares what. */
-.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.kinds button{display:flex;flex-direction:column;padding:20px 24px 22px;background:var(--panel);border:2px solid var(--line);border-radius:14px}
-.kinds button:hover{border-color:var(--edge)}
-.kinds [aria-pressed=true]{border-color:var(--surface)}
-.kinds svg:first-child{display:block;width:100%;height:auto;margin-bottom:18px}
+/* What the two are: a drawing each of what shares what. */
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 48px;margin-top:20px}
+.kinds svg{display:block;width:100%;height:auto;margin-bottom:16px}
 .kinds svg text{font:500 14px Inter,system-ui,sans-serif;fill:var(--surface);text-anchor:middle}
 .kinds svg .left{text-anchor:start}.kinds svg .dim{fill:#c4c4c8}
-.kinds b{font-size:24px;letter-spacing:-.01em;line-height:1.25}
-.kinds .line{font-size:17px}
-.kinds ul{display:grid;gap:2px;margin:12px 0;color:#c4c4c8}
+.kinds h3{font-size:20px;letter-spacing:-.01em;line-height:1.3}
+.kinds ul{display:grid;gap:2px;margin:8px 0;color:#c4c4c8}
 .kinds li{padding-left:18px;position:relative}
 .kinds li::before{content:"";position:absolute;left:2px;top:.68em;width:6px;height:6px;border-radius:1px;background:var(--edge)}
-.kinds .for{margin-top:auto;font-weight:600}
-.kinds .watch{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;margin-top:16px;border-radius:10px;background:var(--surface);color:var(--obsidian);font-weight:600}
-.kinds .watch svg{width:12px;height:13px;margin:0;fill:currentColor}
-.kinds button:hover .watch{background:#fff}
-.kinds [aria-pressed=true] .watch{background:var(--slate);color:var(--surface)}
+.kinds .for{font-weight:600}
 
 /* The run: what is typed on the left, and what came of it on the right. */
-#run{margin-top:24px;scroll-margin-top:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
-.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:12px 16px;background:var(--slate)}
-#switch{display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;gap:20px;padding:14px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+#run{scroll-margin-top:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+#switch{display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;gap:20px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 #switch button{min-height:48px;padding:6px 10px;background:none;border:0;border-radius:10px;color:var(--muted);font-size:20px;font-weight:600;text-align:left}
 #switch button:first-child{text-align:right}
 #switch button:hover,#switch [aria-pressed=true]{color:var(--surface)}
@@ -72,14 +63,12 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 #switch i::before{content:"";display:block;width:32px;height:32px;border-radius:50%;background:var(--surface);transition:transform .2s}
 #switch.right i::before{transform:translateX(40px)}
 @media(prefers-reduced-motion:reduce){#switch i::before{transition:none}}
-#examples{display:flex;flex-wrap:wrap;gap:6px;margin-right:auto}
-.top button{min-height:44px;padding:8px 16px;background:transparent;border:1px solid transparent;border-radius:10px;font-weight:500}
-.top button:hover{border-color:var(--edge)}
-#examples [aria-pressed=true]{border-color:var(--edge);background:var(--panel)}
-.top #play{display:flex;align-items:center;justify-content:center;gap:10px;min-width:136px;background:var(--crimson);color:#fff;font-weight:600}
-.top #play:hover{background:#be1724}
-#play.pause{background:transparent;border-color:var(--edge)}#play.pause:hover{background:var(--line)}
-#play svg{width:12px;height:13px;fill:currentColor}
+#play{display:flex;align-items:center;justify-content:center;flex:none;width:48px;height:48px;border:0;border-radius:50%;background:var(--crimson);color:#fff}
+#play:hover{background:#be1724}
+#play.pause{background:var(--slate)}#play.pause:hover{background:var(--line)}
+#play svg{width:14px;height:15px;fill:currentColor}#play:not(.pause) svg{margin-left:3px}
+#more{margin-top:14px;color:var(--muted);font-size:16px}
+#more a{display:inline-block;padding:10px 8px;color:var(--surface)}
 .body{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
 .term{display:flex;flex-direction:column;background:#08070a}
 #who{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--line);font-size:14px;font-weight:600;color:#929198}
@@ -87,7 +76,7 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 #who .on{color:var(--surface);border-color:var(--surface)}
 #who .on+span{border-color:transparent}
 #who span+.on{background:#2a1418;border-color:var(--crimson)}
-#screen{flex:1 0 440px;height:440px;overflow-y:auto;padding:16px 20px;font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+#screen{flex:1 0 360px;height:360px;overflow-y:auto;padding:16px 20px;font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 #screen .step+.step{margin-top:14px}
 #screen .in{padding-left:14px;border-left:3px solid var(--crimson)}
 #screen .in+.in{margin-top:0;padding-top:14px}
@@ -96,12 +85,14 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 #screen .c{font-weight:600}
 .p,.y{color:var(--muted)}.b{font-weight:700}.g{color:var(--yes)}.r{color:var(--no)}.a{color:#a9c4f5}
 #screen .in .p{color:#ff6b76}
-#say{display:flex;align-items:center;min-height:76px;padding:12px 20px;border-top:1px solid var(--line);font-size:16px;line-height:1.45}
+.bar{display:flex;align-items:center;gap:16px;min-height:84px;padding:12px 20px;border-top:1px solid var(--line)}
+#say{flex:1;font-size:16px;line-height:1.45}
 #say b{font-weight:600}
+#say small{display:block;margin-top:4px;color:#c4c4c8;font-size:16px;font-weight:400;letter-spacing:0}
 #say.done{font-size:20px;font-weight:600;line-height:1.35;letter-spacing:-.01em}
-.side{display:flex;flex-direction:column;padding:18px 20px 20px;border-left:1px solid var(--line)}
+.side{display:flex;flex-direction:column;padding:14px 20px 12px;border-left:1px solid var(--line)}
 .side p{color:#c4c4c8;font-size:15px}
-#marks{margin-top:12px}
+#marks{margin-top:6px}
 #marks .head{padding:10px 0 6px;font-size:14px;font-weight:600;border-bottom:1px solid var(--line)}
 #marks .why{grid-column:2/4;color:#c4c4c8;font-size:15px;line-height:1.45}
 #marks button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:4px 12px;width:100%;min-height:44px;padding:7px 4px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--muted)}
@@ -113,11 +104,7 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
 .sign{display:block;width:22px;height:22px}
 .ok .sign,.ok .tag,.kept .sign,.kept .tag{color:var(--yes)}.stop .sign,.stop .tag{color:#c4c4c8}
 .leak .tag{padding:3px 8px;border-radius:6px;background:var(--crimson);color:#fff}
-#next{margin-top:auto;padding-top:18px}
-#next button{width:100%;min-height:48px;padding:10px 16px;background:var(--surface);color:var(--obsidian);border:0;border-radius:10px;font-weight:600;text-align:center}
-#next button:hover{background:#fff}
-
-.own{margin-top:48px;padding-top:28px;border-top:1px solid var(--line)}
+.own,.what{margin-top:48px;padding-top:28px;border-top:1px solid var(--line)}
 .own>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
 .lab{display:block;font-weight:500}
 .cmd{display:flex;align-items:center;gap:8px;margin-top:8px;padding:10px 10px 10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
@@ -135,20 +122,15 @@ footer p{max-width:80ch}
 }
 @media(max-width:860px){
   .kinds,.body,.own>div{grid-template-columns:minmax(0,1fr)}
-  .kinds button{padding:16px}
-  .kinds ul{display:none}
-  .kinds .for{margin-top:8px}
+  .kinds{gap:36px}
   .body{display:flex;flex-direction:column}.side{display:contents}
   #about{padding:12px 16px;border-bottom:1px solid var(--line)}
-  #next{order:1;padding:12px 16px 0}#next:empty{display:none}#marks{order:2;margin:0;padding:4px 16px 12px}
+  #marks{order:2;margin:0;padding:4px 16px 12px}
   #screen{flex:none;height:210px;padding-inline:16px;font-size:13px}
   #about{order:-1}
-  #say{padding-inline:16px}#who span{padding-inline:12px;font-size:13px}
-  #say{min-height:92px}
-  .top{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:10px 12px}
+  #say.done{font-size:18px}.bar{padding-inline:16px}#who span{padding-inline:12px;font-size:13px}
+  .bar{min-height:100px}
   #switch{grid-template-columns:auto 72px auto;justify-content:center;gap:8px;padding:10px 12px}#switch button{padding-inline:4px;font-size:17px}#switch.right i::before{transform:translateX(28px)}
-  #examples{flex-wrap:nowrap;overflow-x:auto}#examples button{flex:none;padding-inline:12px;font-size:15px}
-  .top #play{min-width:44px;width:44px;flex:none;padding:0;font-size:0;gap:0}
 }
 </style>
 </head>
@@ -160,22 +142,22 @@ footer p{max-width:80ch}
 <main class="wrap">
   <div class="say">
     <h1>See what’s allowed, and what isn’t</h1>
-    <p>Bloodman runs programs in two ways. Choose one and watch what a program in it can reach.</p>
+    <p>An AI agent fixes a bug, then installs a bad package by mistake. Watch it in a sandbox, then flip the switch.</p>
   </div>
-  <div class="kinds" id="kinds" role="group" aria-label="Sandbox or regular container"></div>
-  <section id="run" aria-label="The demo" hidden>
+  <section id="run" aria-label="The demo">
     <div id="switch" role="group" aria-label="Sandbox or container"><button></button><i></i><button></button></div>
-    <div class="top"><div id="examples" role="group" aria-label="Example"></div><button id="play"></button></div>
     <div class="body">
       <div class="term">
         <div id="who"><span>You, on your machine</span><span></span></div>
         <pre id="screen" tabindex="0" aria-label="Terminal"></pre>
-        <div id="say" role="status"></div>
+        <div class="bar"><div id="say" role="status"></div><button id="play"></button></div>
       </div>
-      <div class="side"><p id="about"></p><ul id="marks"></ul><div id="next"></div></div>
+      <div class="side"><p id="about"></p><ul id="marks"></ul></div>
     </div>
   </section>
-  <section class="own" id="own" tabindex="-1"><h2>Try it on your own machine</h2><div id="install"></div></section>
+  <p id="more"></p>
+  <section class="what"><h2>What is the difference?</h2><div class="kinds" id="kinds"></div></section>
+  <section class="own" id="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
 </main>
 <footer><div class="wrap">
   <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. No AI was working: after the real install, a script of ours with fixed steps took the place of Claude Code. bad-package is harmless, and collect.example.com is a test server, both ours too. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
@@ -245,7 +227,8 @@ const wait = (ms, mine) => new Promise((go, stop) => {
 const reading = text => Math.max(1300, 900 + 250 * text.split(' ').length);
 function button() {
   $('play').className = playing ? 'pause' : '';
-  $('play').innerHTML = playing ? pictures.pause + 'Pause' : done ? pictures.play + 'Play again' : pictures.play + 'Play';
+  $('play').innerHTML = playing ? pictures.pause : pictures.play;
+  $('play').ariaLabel = playing ? 'Pause' : done ? 'Play again' : 'Play';
 }
 const say = (title, text = '') => { $('say').innerHTML = `<span>${title ? `<b>${title}</b> ` : ''}${text}</span>`; };
 function set(i, quiet) {
@@ -277,7 +260,7 @@ async function play(from = 0) {
   $('screen').onscroll = () => { const s = $('screen'); follow = s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
   const down = () => { if (follow) $('screen').scrollTop = $('screen').scrollHeight; };
   playing = true; done = false; resume = null; button();
-  $('screen').innerHTML = ''; $('next').innerHTML = ''; $('say').className = ''; say('', example.steps[0].note + '.');
+  $('screen').innerHTML = ''; $('say').className = ''; say('', example.steps[0].note + '.');
   all = example.steps.flatMap((s, n) => s.marks.map(m => ({...m, step: n})));
   const split = all.findIndex(m => ['kept', 'leak'].includes(m.end)), head = t => `<li class="head">${t}</li>`;
   $('marks').innerHTML = all.map((m, i) => (example.groups && (i === 0 || i === split) ? head(example.groups[i && 1]) : '') +
@@ -310,15 +293,9 @@ async function play(from = 0) {
   } catch (stopped) { if (stopped) throw stopped; return; }
   playing = false; done = true; button();
   marks().forEach(x => x.classList.remove('now'));
-  $('say').className = 'done'; say('', example.done);
   seen.add(`${kind.id}-${example.id}`);
-  const other = kinds.find(k => k !== kind), both = seen.has(`${other.id}-${(other.examples.find(x => x.id === example.id) || other.examples[0]).id}`);
-  $('next').innerHTML = `<button>${both ? 'Install Bloodman' : `Switch to a ${other.name.toLowerCase()}`}</button>`;
-  $('next').firstChild.onclick = () => {
-    if (both) { $('own').focus({preventScroll: true}); return show($('own')); }
-    flip(other);
-    $('switch').querySelector('[aria-pressed=true]').focus({preventScroll: true});
-  };
+  const other = kinds.find(k => k !== kind), same = other.examples.some(x => x.id === example.id) && !seen.has(`${other.id}-${example.id}`);
+  $('say').className = 'done'; say('', example.done + (same ? `<small>Flip the switch to see the same in a ${other.name.toLowerCase()}.</small>` : ''));
 }
 $('play').onclick = e => {
   if (e.detail > 1) return;
@@ -337,17 +314,8 @@ function flip(k) {
 }
 function choose(k, e, from = 0) {
   kind = k; example = e;
-  $('kinds').innerHTML = kinds.map(x => `<button aria-pressed="${x === k}">${drawing(x.id === 'sandbox')}<b>${x.name}</b><span class="line">${x.line}</span><ul>${x.points.map(p => `<li>${p}</li>`).join('')}</ul><span class="for">${x.for}</span><span class="watch">${x === k ? 'Playing below' : pictures.play + x.watch}</span></button>`).join('');
-  [...$('kinds').children].forEach((b, i) => b.onclick = () => {
-    choose(kinds[i], kinds[i].examples.find(x => x.id === example?.id) || kinds[i].examples[0]);
-    $('kinds').children[i].focus({preventScroll: true});
-    show($('run'));
-  });
-  $('run').hidden = !k;
-  if (!k) return;
   history.replaceState(null, '', `#${k.id}-${e.id}`);
-  $('examples').innerHTML = k.examples.map(x => `<button aria-pressed="${x === e}">${x.name}</button>`).join('');
-  [...$('examples').children].forEach((b, i) => b.onclick = () => { choose(k, k.examples[i]); $('examples').children[i].focus({preventScroll: true}); });
+  $('more').innerHTML = 'More examples: ' + k.examples.filter(x => x !== e).map(x => `<a href="#${k.id}-${x.id}">${x.name}</a>`).join(' ');
   $('switch').className = k === kinds[1] ? 'right' : '';
   $('switch').querySelectorAll('button').forEach((b, i) => { b.textContent = kinds[i].name; b.ariaPressed = kinds[i] === k; b.onclick = () => kinds[i] === kind || flip(kinds[i]); });
   $('switch').querySelector('i').onclick = () => flip(kinds.find(x => x !== kind));
@@ -362,14 +330,16 @@ $('install').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
 });
 $('version').textContent = version;
 
-narrow.onchange = () => [...$('kinds').querySelectorAll('svg:first-child')].forEach((d, i) => d.parentNode.tagName === 'BUTTON' && (d.outerHTML = drawing(kinds[i].id === 'sandbox')));
+(narrow.onchange = () => $('kinds').innerHTML = kinds.map(x => `<div>${drawing(x.id === 'sandbox')}<h3>${x.name}</h3><p>${x.line}</p><ul>${x.points.map(p => `<li>${p}</li>`).join('')}</ul><p class="for">${x.for}</p></div>`).join(''))();
 
-// A link such as /demo/#sandbox-bug starts that run.
+// The demo starts by itself. A link such as /demo/#container-bug starts that run.
 function open() {
-  const [k, e] = location.hash.slice(1).split('-'), to = kinds.find(x => x.id === k);
-  if (!to && kind) return;
-  choose(to, to && (to.examples.find(x => x.id === e) || to.examples[0]));
-  if (to) show($('run'), true);
+  const [k, e] = location.hash.slice(1).split('-'), first = !kind, to = kinds.find(x => x.id === k) || first && kinds[0];
+  if (!to) return;
+  choose(to, to.examples.find(x => x.id === e) || to.examples[0]);
+  if (first && still.matches) { playing = false; button(); }
+  const top = $('run').getBoundingClientRect().top;
+  if (top < 0 || top > innerHeight / 2) show($('run'), true);
 }
 addEventListener('hashchange', open);
 open();
