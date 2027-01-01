@@ -54,7 +54,9 @@ pub fn open_shared(s: SandboxWishes) -> (str, i32) needs { System } fails { Trou
         if fd < 0 { fail trouble("${s.workspace} cannot be opened by its owner, so it is not shared") }
     }
     let place = "/proc/${my_pid()}/fd/$fd"
-    if s.owner != "" && must_run(["stat", "-L", "-c", "%u %F", place.clone()])?.trim() != "${s.owner.split(":")[0]} directory" {
+    // The mode in hex, because the word for a directory depends on the language.
+    let facts = if s.owner == "" { "" } else { must_run(["stat", "-L", "-c", "%u %f", place.clone()])?.trim() }
+    if s.owner != "" && !(facts.starts_with("${s.owner.split(":")[0]} 4") && facts.len() == s.owner.split(":")[0].len() + 5) {
         close_fd(fd)
         fail trouble("${s.workspace} does not belong to the user who started this, so it is not shared")
     }

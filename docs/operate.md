@@ -47,7 +47,7 @@ Any other program that speaks the protocol works the same way: it starts that co
 | `sandbox_list` | List its sandboxes |
 | `sandbox_remove` | Delete one |
 
-The sandboxes are [the same as yours](sandboxes.md), with your Git data protected. They stop when the agent's session ends, and keep their files for the next one.
+The sandboxes are [the same as yours](sandboxes.md), with your Git data protected. They stop when the last session that uses them ends, and keep their files for the next one. If a sandbox left Git data behind that could run commands on your machine, the next session's agent is told to warn you, and so are you by `bloodman start`, `stop` and `rm`.
 
 ## What only you can do
 
@@ -55,7 +55,7 @@ The sandboxes are [the same as yours](sandboxes.md), with your Git data protecte
 | --- | --- | --- |
 | The directory they share | `--workspace DIR`, `DIR:ro` or `none` | None: you have to say |
 | The hosts they reach | `--allow`, as for `sandbox run` | No host |
-| The images | `--image NAME`, or the start of one, as in `--image 'ghcr.io/me/*'` | Any image of Docker Hub |
+| The images | `--image NAME`, or the start of one, as in `--image 'ghcr.io/me/*'`. `*` alone means all of Docker Hub. | Any image of Docker Hub |
 | How many there may be | `--max N` | 4 |
 | Memory and processors of each | `--memory`, `--cpus` | As for `sandbox run` |
 

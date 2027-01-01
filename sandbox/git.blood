@@ -200,3 +200,19 @@ pub fn warn_of_new_git(c: Container, old: Vec<str>) needs { System } {
         }
     }
 }
+
+/// Keeps warnings that nobody saw, for `tell_warnings`.
+pub fn keep_warnings(e: Engine, c: Container, text: str) needs { System } {
+    let all = [l.clone() for l in text.split("\n") if l.contains("bloodman: careful: ")]
+    if !all.is_empty() { let _ = try save_text("${box_of(e, c.id)}/warnings", std.text.join(all, "\n")) }
+}
+
+pub fn kept_warnings(e: Engine, c: Container) -> str needs { System } { std.sys.Fs.read_text("${box_of(e, c.id)}/warnings") ?? "" }
+
+/// Prints the warnings that were kept, once.
+pub fn tell_warnings(e: Engine, c: Container) needs { System } {
+    let text = kept_warnings(e, c)
+    if text == "" { return }
+    std.sys.Stdio.eprintln(text)
+    std.sys.Fs.remove("${box_of(e, c.id)}/warnings") ?? ()
+}
