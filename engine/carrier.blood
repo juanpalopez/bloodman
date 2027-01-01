@@ -1,0 +1,126 @@
+/// A trial: one process answers all published TCP ports of a container, with a task of Cardio for each connection.
+namespace bloodman
+
+/// Every kind of task in it.
+linear enum Carry {
+    Start { doors: Vec<(i32, u16)>, ip: u32, most: u64 }
+    /// Takes the connections of one port.
+    Accept { l: cardio.Listener, w: cardio.Accept, to: std.sys.SocketAddr, most: u64 }
+    /// Waits a little, after one could not be taken or while the house is full.
+    Rest { l: cardio.Listener, nap: cardio.Sleep, to: std.sys.SocketAddr, most: u64 }
+    /// Connects to the container.
+    Dial { guest: cardio.Conn, w: cardio.Timeout<cardio.Connect> }
+    Relay { guest: cardio.Conn, there: cardio.Conn, out: Lane, back: Lane }
+}
+
+/// One direction. Its pipe is made when the first bytes come, and belongs to this connection alone.
+priv struct Lane { pipe_in: i32 = -1, pipe_out: i32 = -1, held: u64 = 0, open: bool = true }
+
+priv enum Flowed { Waits, Busy }
+
+priv fn raw_of(c: cardio.Conn, cx: cardio.Cx<Carry, ()>) -> i32 fails { std.sys.IoError } { c.with_fd(cx, { fd => fd.borrow().raw_fd() })? }
+
+/// Moves what can be moved now, and arranges to be woken for the rest. `Busy` when it stopped only for others to have a turn.
+priv fn flow_on(from: cardio.Conn, to: cardio.Conn, mut s: Lane, mut cx: cardio.Cx<Carry, ()>) -> Flowed needs { System } fails { std.sys.IoError } {
+    if !s.open { return .Waits }
+    let a = raw_of(from, cx)?
+    let b = raw_of(to, cx)?
+    for _ in 0..16 {
+        if s.held == 0 {
+            if !from.can_read(mut cx)? { return .Waits }
+            if s.pipe_in < 0 {
+                let Ok((i, o)) = try pipe_pair() else { s.open = false; break }
+                widen_pipe(i, RELAY_PART)
+                s.pipe_in = i
+                s.pipe_out = o
+            }
+            match splice_fd(a, s.pipe_out, RELAY_PART) {
+                .Some(n) => { s.held = n }
+                .NotNow => from.read_all(mut cx)?
+                .End | .Unable => { s.open = false; break }
+            }
+        } else {
+            if !to.can_write(mut cx)? { return .Waits }
+            match splice_fd(s.pipe_in, b, s.held) {
+                .Some(n) => { s.held -= n }
+                .NotNow => to.is_full(mut cx)?
+                .End | .Unable => { s.open = false; break }
+            }
+        }
+    }
+    if s.open { return .Busy }
+    end_writing(b)
+    .Waits
+}
+
+priv fn hang_up(move guest: cardio.Conn, move there: cardio.Conn, out: Lane, back: Lane, mut cx: cardio.Cx<Carry, ()>) needs { System } {
+    for f in [out.pipe_in, out.pipe_out, back.pipe_in, back.pipe_out] { close_fd(f) }
+    guest.close(mut cx)
+    there.close(mut cx)
+}
+
+priv fn accepting(move l: cardio.Listener, to: std.sys.SocketAddr, most: u64) -> Carry { let w = cardio.accept(l); .Accept { l: move l, w: move w, to, most } }
+
+priv fn carry_step(move job: Carry, mut cx: cardio.Cx<Carry, ()>) -> cardio.Step<Carry, ()> needs { System, std.sys.Poll } {
+    let now = move job
+    loop {
+        match move now {
+            .Start { doors, ip, most } => {
+                // The first port stays with this task, because all end when this one does.
+                for i in 1..doors.len() { let _ = cx.spawn_detached(.Start { doors: [doors[i]], ip, most }) }
+                let (door, inside) = doors[0]
+                let Ok(l) = try cardio.listen_on(std.os.from_raw(door), mut cx) else { return .Done(()) }
+                now = accepting(move l, .v4(std.sys.Ipv4Addr.from_bits(ip), inside), most)
+            }
+            .Accept { l, w, to, most } => {
+                if cx.live() >= most + 1 { cardio.accept_cancel(move w, mut cx); now = .Rest { l: move l, nap: cardio.sleep(std.time.millis(20)), to, most }; continue }
+                match try cardio.accept_step(move w, mut cx) {
+                    .Ok(.Wait(w)) => { return .Wait(.Accept { l: move l, w: move w, to, most }) }
+                    .Ok(.Done(guest)) => {
+                        let _ = cx.spawn_detached(.Dial { guest: move guest, w: cardio.timeout(std.time.seconds(10), cardio.connect(to)) })
+                        now = accepting(move l, to, most)
+                    }
+                    .Err(_) => { now = .Rest { l: move l, nap: cardio.sleep(std.time.millis(20)), to, most } }
+                }
+            }
+            .Rest { l, nap, to, most } => match move cardio.sleep_step(move nap, mut cx) {
+                .Wait(nap) => { return .Wait(.Rest { l: move l, nap: move nap, to, most }) }
+                .Done(_) => { now = accepting(move l, to, most) }
+            }
+            .Dial { guest, w } => {
+                let got: Option<cardio.Step<cardio.Timeout<cardio.Connect>, cardio.Conn>> = try cardio.timeout_step(move w, mut cx, cardio.connect_step<Carry, ()>, cardio.connect_cancel<Carry, ()>)
+                match move got {
+                    .Some(.Wait(w)) => { return .Wait(.Dial { guest: move guest, w: move w }) }
+                    .Some(.Done(there)) => { now = .Relay { guest: move guest, there: move there, out: Lane {}, back: Lane {} } }
+                    .None => { guest.close(mut cx); return .Done(()) }
+                }
+            }
+            .Relay { guest, there, out, back } => {
+                let a = try flow_on(guest, there, mut out, mut cx)
+                let b = try flow_on(there, guest, mut back, mut cx)
+                if a is .Err(_) || b is .Err(_) || (!out.open && !back.open) { hang_up(move guest, move there, out, back, mut cx); return .Done(()) }
+                if a is .Ok(.Busy) || b is .Ok(.Busy) { let me = cx.me(); cx.wake(me) }
+                return .Wait(.Relay { guest: move guest, there: move there, out, back })
+            }
+        }
+    }
+}
+
+priv fn carry_cancel(move job: Carry, mut cx: cardio.Cx<Carry, ()>) needs { System } {
+    match move job {
+        .Start { .. } => ()
+        .Accept { l, w, .. } => { cardio.accept_cancel(move w, mut cx); l.close(mut cx) }
+        .Rest { l, nap, .. } => { cardio.sleep_cancel(move nap, mut cx); l.close(mut cx) }
+        .Dial { guest, w } => { cardio.timeout_cancel(move w, mut cx, cardio.connect_cancel<Carry, ()>); guest.close(mut cx) }
+        .Relay { guest, there, out, back } => hang_up(move guest, move there, out, back, mut cx)
+    }
+}
+
+/// Carries the connections of all `doors` to the container at `ip`, until this process is ended.
+pub fn carry_streams(doors: Vec<(i32, u16)>, ip: u32, most: u64) needs { System } fails { Trouble } {
+    // SIGPIPE: who hangs up while bytes are on their way must not end the connections of all others.
+    ignore_signals([13], true)
+    provide { std.sys.Poll.Live } {
+        cardio.run(Carry.Start { doors: doors.clone(), ip, most }, { move j, mut cx => carry_step(move j, mut cx) }, { move j, mut cx => carry_cancel(move j, mut cx) }) catch { _ => fail trouble("carry connections") }
+    }
+}

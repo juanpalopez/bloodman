@@ -128,6 +128,25 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     code?
 }
 
+/// Starts the process that carries the connections to all TCP ports.
+priv fn start_carrier(e: Engine, c: Container, doors: Vec<(i32, u16)>, others: Vec<i32>, ready: i32, most: u64) -> i32 needs { System } fails { Trouble } {
+    let helper = fork_now()?
+    if helper > 0 { return helper }
+    let _ = try control("end with the container", 1, SIGKILL.to_u64())
+    for door in others { close_fd(door) }
+    if ready >= 0 { close_fd(ready) }
+    show_as("bloodman connections ${c.id[..12]}")
+    let _ = try {
+        if e.net != "" { join_net(e.net)? }
+        // It only needs the sockets it has and new ones, so it gives up every right of root first.
+        let _ = try set_limit(7, "open files", 8192, 8192)
+        set_caps(0, 0, 0)?
+        carry_streams(doors, address_bits(c.ip)?, most)?
+    }
+    exit_now(1)
+    0
+}
+
 /// `helpers` are the processes to end afterwards. Who ended before is not among them, since its number may by
 /// then belong to a stranger.
 priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i32, mut helpers: Vec<i32>) -> i32 needs { System } fails { Trouble } {
@@ -202,6 +221,11 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
     save_container(e, c)?
     note_event(e.data, about_container(c, "start"))
     let carriers: Vec<i32> = []
+    let by_cardio = (std.sys.Env.var("BLOODMAN_RELAY") ?? "") == "cardio" && w.sandbox is .None && !doors.is_empty()
+    let boxes = [door for (door, _) in mailboxes]
+    let crew: Vec<i32> = []
+    let crew_size = std.num.parse_u64(std.sys.Env.var("BLOODMAN_CARRIERS") ?? "2") ?? 2
+    if by_cardio { for _ in 0..crew_size { let one = start_carrier(e, c, doors, boxes, ready, MOST_VISITORS / crew_size)?; crew.push(one); helpers.push(one) } }
     for i in 0..mailboxes.len() {
         let helper = fork_now()?
         if helper == 0 {
@@ -249,7 +273,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
         // After the end there may still be output in the pipes, but nothing to wait for.
         let fds: Vec<i32> = [out, err, if typing { 0 } else { -1 }]
         // A full house lets new visitors wait at the door, where the kernel keeps them.
-        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS { door } else { -1 }) }
+        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS && !by_cardio { door } else { -1 }) }
         fds.push(life)
         let has = wait_fd(fds, [1u32 for _ in fds], if over is .None { 200 } else { 0 })
         if attached && w.tty {
@@ -302,6 +326,13 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
             if who == pid { over = .Some(code); continue }
             visitors = [v for v in visitors if v != who]
             helpers = [h for h in helpers if h != who]
+            if over is .None && crew.contains(who) {
+                crew = [p for p in crew if p != who]
+                // All its connections are lost, but new ones are answered.
+                write_log(log, 2, std.bytes.of_str("bloodman: the process that serves the container's ports ended, and starts again\n"))
+                std.time.sleep(std.time.millis(50))
+                if (try start_carrier(e, c, doors, boxes, -1, MOST_VISITORS / crew_size)) is .Ok(one) { crew.push(one); helpers.push(one) }
+            }
             if over is .None && carriers.contains(who) { write_log(log, 2, std.bytes.of_str("bloodman: one of the container's UDP ports is closed, because the process that served it ended\n")) }
         }
     }

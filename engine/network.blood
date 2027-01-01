@@ -182,7 +182,7 @@ pub fn address_bits(text: str) -> u32 fails { Trouble } {
 /// Starts to listen, for `relay` or `carry_datagrams` to answer.
 pub fn listen_on(p: Port) -> i32 needs { System } fails { Trouble } {
     if p.udp { return datagram_socket(p.address, p.outside, true) catch { Trouble { what } => fail trouble("listen on UDP $what") } }
-    std.os.into_raw(move std.sys.Net.listen(.v4(std.sys.Ipv4Addr.from_bits(p.address), p.outside), std.sys.ListenOptions {}) catch {
+    std.os.into_raw(move std.sys.Net.listen(.v4(std.sys.Ipv4Addr.from_bits(p.address), p.outside), std.sys.ListenOptions { backlog: 4096 }) catch {
         std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind${if p.outside < 1024 && in_user_ns() { "; without root, ports start at 1024 unless the setting net.ipv4.ip_unprivileged_port_start says otherwise" } else { "" }}"),
     })
 }
