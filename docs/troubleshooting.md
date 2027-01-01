@@ -1,3 +1,10 @@
+---
+title: Troubleshooting
+description: "What messages mean, and what to do."
+order: 80
+group: Use Bloodman
+---
+
 # Troubleshooting
 
 Find the message you got. `bloodman logs NAME` shows what a container or a sandbox printed.

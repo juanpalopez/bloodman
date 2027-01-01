@@ -27,6 +27,6 @@ A drop of blood with a container cut out of it, and an arrow on the container's 
 README markup:
 
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-banner-dark.svg">
-      <img src="docs/brand/readme-banner-light.svg" alt="bloodman: containers and agent sandboxes, written in Blood" width="100%">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-banner-dark.svg">
+      <img src="assets/brand/readme-banner-light.svg" alt="bloodman: containers and agent sandboxes, written in Blood" width="100%">
     </picture>

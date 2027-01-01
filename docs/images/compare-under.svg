@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260" width="640" height="260" role="img" aria-label="docker run: with Bloodman 99 ms, with runc 141 ms. podman run: with Bloodman 86 ms, with runc 216 ms" font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<rect width="640" height="260" rx="14" fill="#18171c"/>
+<text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">docker run</text>
+<path d="M183.5 54v64" stroke="#36353a"/>
+<text x="172" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">with Bloodman</text>
+<path fill="#d71c2a" d="M184 60h148.2a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-148.2z"/>
+<text x="346.2" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">99 ms</text>
+<text x="172" y="107" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">with runc</text>
+<path fill="#77767d" d="M184 92h212.7a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-212.7z"/>
+<text x="410.7" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">141 ms</text>
+<text x="24" y="158" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">podman run</text>
+<path d="M183.5 172v64" stroke="#36353a"/>
+<text x="172" y="193" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">with Bloodman</text>
+<path fill="#d71c2a" d="M184 178h128.2a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-128.2z"/>
+<text x="326.2" y="193" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">86 ms</text>
+<text x="172" y="225" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">with runc</text>
+<path fill="#77767d" d="M184 210h328.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-328.0z"/>
+<text x="526.0" y="225" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">216 ms</text>
+</svg>

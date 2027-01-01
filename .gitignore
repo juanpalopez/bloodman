@@ -8,4 +8,4 @@
 *.obj
 /bloodman
 out/
-docs/site/index.html
+/site/

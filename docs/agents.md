@@ -1,3 +1,10 @@
+---
+title: Run an AI agent
+description: "Claude Code or another agent in a sandbox, with its API key kept outside."
+order: 40
+group: Use Bloodman
+---
+
 # Run an AI agent
 
 This page sets up Claude Code in a [sandbox](sandboxes.md). Any agent works the same way if it runs on Linux, follows the proxy variables, and lets you set the address of its API.

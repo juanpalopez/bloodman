@@ -1,3 +1,10 @@
+---
+title: Install
+description: "What Bloodman needs, and how to build it."
+order: 10
+group: Start
+---
+
 # Install
 
 Bloodman runs on Linux on x86-64, as root. You build it from source with the Blood compiler, and the result is one static file.

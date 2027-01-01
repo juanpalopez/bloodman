@@ -1,80 +1,82 @@
+---
+title: How it compares
+description: "Bloodman beside Docker, Podman and other sandboxes, in graphs."
+order: 90
+group: Know it
+---
+
 # How it compares
 
-This page sets Bloodman beside other tools, first its sandboxes and then its containers. All tests are from 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 CPUs and cgroup v1.
+Bloodman beside other tools, as sandboxes first and then as containers. Each graph is from our own tests, and [how we tested](#how-we-tested) has the machine, the versions and the limits of these numbers.
 
 ## Sandboxes
 
-Giving an agent a virtual machine with its own kernel, a closed network and hidden API keys is not unique to Bloodman. Docker Sandboxes, microsandbox and E2B also use virtual machines and can keep keys outside.
+We let the same script try six things in four tools. It had one server that it was allowed to reach, and a made-up API key.
 
-Bloodman is young. It needs root, runs only on Linux x86-64, has no snapshots, and has had no security review. If you need any of those today, choose another one.
-
-There is no number for the speed of its sandboxes yet. So far they have only run on an emulated processor.
-
-### What we tested
-
-The same script ran in four of them. It had one server it was allowed to reach, one it was not, a secret file outside the project, and a made-up API key.
-
-| The agent tries to | Bloodman | gVisor | sandbox-runtime | Plain Docker |
-| --- | --- | --- | --- | --- |
-| Use your machine's kernel directly | Blocked | Blocked | Possible | Possible |
-| Read a file outside the project | Blocked | Blocked | Possible | Blocked |
-| Reach a server that is not allowed | Blocked | Possible | Blocked | Possible |
-| Reach it while ignoring the proxy | Blocked | Possible | Blocked | Possible |
-| See the real API key | Blocked | Possible | Blocked | Possible |
-| Plant a Git hook in the project | Blocked | Possible | Blocked | Possible |
-
-How each was set up:
-
-- **Bloodman** ran with one shared directory, one allowed host and `--key`. Its first run failed the last check. We fixed that and tested the hook again.
-- **gVisor and Docker** ran with their defaults. Neither has a list of allowed hosts of its own.
-- **sandbox-runtime** ran with its optional hiding of keys turned on. Reading outside the project is its default, and can be denied.
-
-The versions were Docker 29.10.2 with runc 1.5.3, gVisor release-20261231.0, and sandbox-runtime 0.0.84.
+![Six things an agent tried. Bloodman blocked all six, sandbox-runtime four, gVisor two and plain Docker one.](images/compare-probe.svg)
 
 > [!NOTE]
 > These are checks of normal behaviour, not attempts to break out. They don't show that a sandbox holds against an attacker.
 
-### What others say of themselves
+gVisor and Docker ran with their defaults, which leave the network open. They have no list of allowed hosts of their own. sandbox-runtime lets programs read all files unless you deny it, and hides keys only if you turn that on, as we did.
 
-This comes from each project's documentation. We did not test it.
+### Others with a virtual machine
 
-| | Isolation | Network at first | Keys outside | Runs on |
-| --- | --- | --- | --- | --- |
-| [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/security/isolation/) | Virtual machine | You choose: open, balanced or locked down | Yes | macOS, Windows, Ubuntu |
-| [microsandbox](https://github.com/superradcompany/microsandbox) | Virtual machine | Internet open, private networks closed | Yes | macOS, Windows, Linux |
-| [E2B](https://github.com/e2b-dev/infra) | Virtual machine | Open, can be limited by host | Yes | Its cloud, or your Linux server |
-| [Kata Containers](https://github.com/kata-containers/kata-containers) | Virtual machine | Left to the container engine | Not part of it | Linux |
+An own kernel, a closed network and hidden keys are not unique to Bloodman. These also use virtual machines. We couldn't run them, so this is what their documentation says.
 
-There is another sandbox with a working version in Blood, [bloodbox](https://github.com/tonychang04/bloodbox). It calls itself an experiment.
+| | Network at first | Keys outside | Runs on |
+| --- | --- | --- | --- |
+| **Bloodman** | Closed | Yes | Linux on x86-64, as root |
+| [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/security/isolation/) | You choose: [all, balanced or none](https://docs.docker.com/reference/cli/sbx/policy/init/) | Yes | macOS, Windows, Ubuntu |
+| [microsandbox](https://github.com/superradcompany/microsandbox) | Internet open, private networks closed | Yes | macOS, Windows, Linux |
+| [E2B](https://github.com/e2b-dev/infra) | Open, can be limited by host | Yes | Its cloud, or your Linux server |
+| [Kata Containers](https://github.com/kata-containers/kata-containers) | Left to the container engine | Not part of it | Linux |
+
+Choose one of them if you need macOS, Windows, a sandbox without root, or snapshots. Bloodman has none of these, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
+
+We can't say how fast Bloodman's sandboxes are. They have only run on an emulated processor so far.
 
 ## Containers
 
+### Starting
+
+![Start without a network: Bloodman 9 ms, Docker 141 ms, Podman 216 ms. Start with the usual network: Bloodman 70 ms, Docker 218 ms, Podman 456 ms. Run a command in a running container: Bloodman 3 ms, Docker 69 ms, Podman 127 ms.](images/compare-start.svg)
+
+![Start 20 containers at once: Bloodman 0.32 s, Docker 2.1 s, Podman 2.0 s.](images/compare-many.svg)
+
+Less is better. Part of the gap is work that Bloodman doesn't do: Docker and Podman also handle events, health checks, plugins and names between containers.
+
 ### In the place of runc
 
-Docker, Podman and containerd start containers through `runc`. We put Bloodman in its place and compared:
+Docker, Podman and containerd leave the last step of a start to a smaller program, often `runc`. We put Bloodman there and compared what containers saw and did.
 
-| Under | Checks passed |
-| --- | --- |
-| Docker 29.10.2 | 45 of 45 |
-| Podman 4.9.3 | 41 of 41 |
-| containerd 2.4.3, with pods over the interface Kubernetes uses | 36 of 36 |
+![Checks that gave the same answer as runc: 45 of 45 under Docker, 41 of 41 under Podman, 36 of 36 under containerd.](images/compare-same.svg)
 
-We also gave 65 everyday commands to `bloodman` and `docker`. 64 gave the same answer. The missing one is `cp`.
+Docker and Podman also start containers faster with it:
 
-### Speed
+![docker run: 99 ms with Bloodman, 141 ms with runc. podman run: 86 ms with Bloodman, 216 ms with runc.](images/compare-under.svg)
 
-Medians, in milliseconds unless it says otherwise. Less is better, except for the port.
+[Use it under Docker](docker.md) shows how to set that up.
 
-| | Bloodman | Docker | Podman |
-| --- | --- | --- | --- |
-| Start, run `true`, remove, without a network | 9 | 141 | 216 |
-| The same with the usual network | 70 | 218 | 456 |
-| `exec` in a running container | 3 | 69 | 127 |
-| 20 containers at once, until the last ended | 320 | 2,100 | 2,000 |
-| Data through a published port | 1.9 GB/s | 2.4 GB/s | 2.1 GB/s |
-| Memory of the engine, no containers | 0 | 149 MB | 0 |
-| Memory of the engine, 10 idle containers | 21 MB | 212 MB | 4 MB |
+### Where Bloodman is behind
 
-Part of the gap in starting is work that Bloodman doesn't do. Docker and Podman also handle events, health checks, plugins and names between containers. Programs inside run on the same kernel, so we expect no difference there, and did not measure it.
+![Data through a published port: Bloodman 1.9 GB/s, Docker 2.4 GB/s, Podman 2.1 GB/s. Memory for 10 idle containers: Bloodman 21 MB, Docker 212 MB, Podman 4 MB.](images/compare-behind.svg)
 
-Measure it on your own machine with `sudo bash e2e/bench.sh out/bloodman`.
+Published ports are slower than with both others, and each container takes more memory than with Podman. Of 65 everyday commands, 64 gave the same answer as Docker's. The missing one is `cp`, and [more is missing](security.md#what-is-missing) that we didn't count.
+
+## How we tested
+
+On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 CPUs, 15 GB and cgroup v1. Other machines give other numbers.
+
+- **Versions:** Docker 29.10.2, Podman 4.9.3, containerd 2.4.3, runc 1.5.3, gVisor release-20261231.0, sandbox-runtime 0.0.84, Bloodman 0.1.0.
+- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions.
+- **Times are medians:** of 30 runs for one container or command, and of 5 for 20 containers and for ports. A start is `run --rm alpine true`. The graph for Docker and Podman with Bloodman is without a network.
+- **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 149 MB, and Bloodman and Podman take none.
+- **In sandboxes,** Bloodman had one shared directory, one allowed host and `--key`.
+
+To measure on your own machine, with all the tools installed:
+
+```bash
+sudo bash e2e/bench.sh out/bloodman
+sudo bash e2e/docker.sh out/bloodman   # also podman.sh, containerd.sh and compare.sh
+```

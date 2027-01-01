@@ -1,96 +1,43 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-banner-dark.svg">
-  <img src="docs/brand/readme-banner-light.svg" alt="bloodman: containers and agent sandboxes, written in Blood" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-banner-dark.svg">
+  <img src="assets/brand/readme-banner-light.svg" alt="bloodman: containers and agent sandboxes, written in Blood" width="100%">
 </picture>
 
-# Bloodman
+Bloodman runs containers, and sandboxes for AI agents, on Linux. It is a single program written in [Blood](https://blood-lang.org), with no background service and no C code of its own.
 
-A container runtime written in [Blood](https://blood-lang.org), that also runs sandboxes for AI agents. It is one program, with no daemon and no C code of its own, in three layers:
+> [!WARNING]
+> Bloodman is at version 0.1.0 and has had **no security review**. It isn't ready for hostile code. [Security and limits](docs/security.md) says what is missing and untested.
 
-| Layer | What it does | Compares to |
+![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](docs/images/sandbox.svg)
+
+```console
+$ sudo bloodman run --rm alpine echo hello
+hello
+```
+
+[Install it](docs/install.md) on Linux on x86-64, as root. Then run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+
+## What it does
+
+| You want to | Use | Read |
 | --- | --- | --- |
-| `bloodman oci` | starts a container from an OCI bundle | runc |
-| `bloodman run`, `pull`, `ps` ... | images, containers, networks, logs | docker, podman |
-| `bloodman sandbox` | an image in a virtual machine, with one shared directory and a list of hosts it may reach | Docker Sandboxes (`sbx`) |
+| Run an image from Docker Hub or another registry | `bloodman run` | [Containers](docs/containers.md) |
+| Let an AI agent work on a project without giving it your machine | `bloodman sandbox run` | [Sandboxes](docs/sandboxes.md) |
+| Run Claude Code or another agent that way | `bloodman sandbox run --key anthropic` | [Run an AI agent](docs/agents.md) |
+| Use it as the runtime underneath Docker | `bloodman-runc` | [Use it under Docker](docs/docker.md) |
+| Start a container from an OCI bundle | `bloodman oci run` | [OCI runtime](docs/oci.md) |
+| Read a container runtime written in Blood | the source | [For people who write Blood](docs/blood.md) |
 
-**[Read the docs](docs/index.md)**: [install](docs/install.md), [containers](docs/containers.md), [sandboxes](docs/sandboxes.md), [running an AI agent](docs/agents.md) and [every command](docs/commands.md). `python3 docs/site/build.py` turns them into a website of one file.
+[How it compares](docs/compare.md) sets it beside Docker, Podman and other sandboxes, in graphs.
 
-## Build
+## Container or sandbox?
 
-With Blood 0.0.29 and musl (`apt install musl-dev`):
+Both start from the same images. They differ in what stands between the program and your machine.
 
-    blood build -o out/bloodman --target x86_64-unknown-linux-musl
-
-Sandboxes need this static build, because the same program is the first process inside the virtual machine.
-
-## Use
-
-Linux and root are needed, with kernel 5.12 or newer, `curl`, `ip` and `iptables`.
-
-    bloodman run --rm alpine echo hello
-    bloodman run -d --name web -p 8080:80 nginx
-    bloodman exec -it web sh
-    bloodman logs -f web
-
-`bloodman help` lists the rest. Data is in `/var/lib/bloodman`; `--data DIR` or `BLOODMAN_DATA` changes that.
-
-### Under Docker
-
-Docker can use the runtime in place of runc. Link the program as `bloodman-runc`, which makes it take runc's command line, and add this to `/etc/docker/daemon.json`:
-
-    { "runtimes": { "bloodman": { "path": "/usr/local/bin/bloodman-runc" } } }
-
-Then run `docker run --runtime bloodman alpine echo hello`.
-
-### Sandboxes
-
-These also need `qemu-system-x86`, `qemu-utils`, `e2fsprogs`, and a kernel with its modules (the running one by default, or `--kernel FILE`). With `/dev/kvm` they run at close to full speed; without it they work, slowly.
-
-    export ANTHROPIC_API_KEY=...
-    sudo -E bloodman sandbox run -it --name work --allow dev --key anthropic node:22 bash
-    sudo bloodman sandbox log work
-    sudo bloodman sandbox allow work docs.example.com
-
-- **Its own kernel.** Each sandbox is a QEMU virtual machine. QEMU itself runs in a Bloodman container with no network, no privileges and the user ID of the workspace's owner.
-- **One directory.** The workspace, by default the current directory, has the same path inside. Nothing else of the machine is shared.
-- **No network but the proxy.** The virtual machine has no network card. Its only way out is a proxy on the host, which connects to allowed hosts, refuses addresses of this machine and its local networks, and logs every attempt.
-- **Keys stay outside.** With `--key anthropic` the sandbox gets a base URL on the proxy and a placeholder for the key. The proxy adds the real key to requests to that API.
-
-## Limits
-
-General:
-
-- Linux on x86-64 only. On a Mac it needs a Linux virtual machine. ARM is partly prepared and untested.
-- There is no `build`, `load`, `push`, compose, UDP ports, IPv6, or running without root.
-- Layers packed with zstd are refused, and so are file names that are not UTF-8.
-- The runtime has no systemd cgroup driver, SELinux labels for mounts, or ID-mapped mounts. 32-bit system calls are refused.
-- OCI hooks and user namespaces are written but not tested.
-
-Sandboxes:
-
-- Programs inside must use the proxy variables (`HTTPS_PROXY`), as curl, git, pip and npm do. Others have no network.
-- The proxy trusts the host name a program asks for, and does not look inside encrypted traffic. An allowed host that serves many sites, such as a CDN, may be a way to others. Any allowed host can receive what the agent can read.
-- The agent can change everything in the workspace except the project's Git data, including scripts that you may run later outside. Look at its changes first, or share the directory with `:ro`.
-- Logging in to a service inside the sandbox puts that login inside. Only `--key` keeps it out.
-
-This code is new and has had no security review. Do not rely on it yet to hold hostile programs.
-
-## Code
-
-| Folder | Part |
-| --- | --- |
-| `sys` | Linux calls |
-| `oci` | the bundle's config, and the seccomp compiler |
-| `runtime` | creating, entering and ending containers, cgroups v1 and v2 |
-| `image` | names, registries, unpacking layers |
-| `engine` | the commands people use, and one keeper process for each container |
-| `sandbox` | virtual machine, disk, first process inside, proxy |
-
-It has no Blood packages as dependencies. `curl` does the downloads and the requests with keys, because it knows proxies and certificates and its TLS is widely reviewed. The tar reader is our own because the `tar` package drops extended attributes and refuses devices.
-
-## Tests
-
-    blood test
-    sudo bash e2e/docker.sh out/bloodman     # the same containers under real Docker with runc and with Bloodman, compared
-    sudo bash e2e/engine.sh out/bloodman
-    sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
+| | Container | Sandbox |
+| --- | --- | --- |
+| Kernel | Yours, shared | Its own, in a virtual machine |
+| Your files | Only the volumes you name | One directory, by default the current one |
+| Network | Open, unless you turn it off | Closed, except for hosts you allow |
+| API keys | Visible inside if you pass them | Can stay outside, added by a proxy |
+| Use it for | Services and tools you trust | Programs that decide for themselves what to run |

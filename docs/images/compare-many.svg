@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 174" width="640" height="174" role="img" aria-label="20 containers at once: Bloodman 0.32 s, Docker 2.1 s, Podman 2.0 s" font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<rect width="640" height="174" rx="14" fill="#18171c"/>
+<text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Start 20 containers at once</text>
+<path d="M139.5 54v96" stroke="#36353a"/>
+<text x="128" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
+<path fill="#d71c2a" d="M140 60h53.3a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-53.3z"/>
+<text x="207.3" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">0.32 s</text>
+<text x="128" y="107" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
+<path fill="#77767d" d="M140 92h372.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-372.0z"/>
+<text x="526.0" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">2.1 s</text>
+<text x="128" y="139" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Podman</text>
+<path fill="#77767d" d="M140 124h354.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-354.1z"/>
+<text x="508.1" y="139" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">2.0 s</text>
+</svg>
