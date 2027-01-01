@@ -44,6 +44,22 @@ bloodman rm web
 
 `rm -f` does both at once. A stopped container keeps its files, and `bloodman start web` goes on with them.
 
+## Images for another processor
+
+Bloodman takes the image for your own kind of processor. `--platform` asks for the other one:
+
+```bash
+bloodman run --rm --platform linux/amd64 alpine uname -m
+```
+
+There are `linux/amd64`, for Intel and AMD, and `linux/arm64`. If an image isn't made for your processor and the other kind runs on your machine, Bloodman takes that and says so.
+
+- **An emulator runs these programs**, several times slower than your own kind. On a Mac, Bloodman [installs it](mac.md#images-for-intel-processors). On Linux, install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
+- **Both can be here under one name.** The name alone means the one for your processor.
+- **On a Mac, `sudo` and other programs that change the user** gain no rights in such a container. Start it with `--user root` instead.
+- **Some programs don't work in the emulator**, such as debuggers, and others that look closely at the system.
+- **Sandboxes** run only images for your own processor.
+
 ## Work in a container
 
 Use `-it` for a shell, and `--rm` to delete the container when you leave:

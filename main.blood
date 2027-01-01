@@ -9,11 +9,13 @@ pub const HELP: str = """
     usage: bloodman [--data DIR] COMMAND ...
 
     Images:
-      pull IMAGE ...           download from Docker Hub or another registry
+      pull [--platform P] IMAGE ...
+                               download from Docker Hub or another registry
       images, rmi IMAGE ...
       build [OPTIONS] DIR      make an image from the Dockerfile in a directory
           -t NAME, -f FILE, --build-arg K=V, --target STAGE, --no-cache, --pull, -q, --label K=V
           --secret id=NAME,src=FILE, --network default|none|host, --add-host NAME:IP
+          --platform linux/amd64|linux/arm64
       builder prune            delete what builds keep to be faster, and layers that nothing uses
       tag IMAGE NAME           give an image one more name
       push IMAGE ...           send to Docker Hub or another registry
@@ -28,6 +30,7 @@ pub const HELP: str = """
           --env-file FILE, --tmpfs DIR, --add-host NAME:IP, --dns IP, --ulimit nofile=N:M
           --device /dev/X, --privileged, --init, --label K=V
           --restart no|always|unless-stopped|on-failure[:N], --health-cmd LINE, --no-healthcheck
+          --platform linux/amd64|linux/arm64   for another kind of processor, in an emulator
           --network-alias NAME, --stop-signal S, --stop-timeout SECONDS
           --file FILE              takes these from a YAML or JSON file; options here go before it
       create (the same, without starting it), start [-a] NAME ...

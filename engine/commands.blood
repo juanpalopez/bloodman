@@ -6,7 +6,7 @@ priv const DATA: str = "/var/lib/bloodman"
 /// The options of `run` and `create`, which a Mac reads too before it passes them on.
 /// `from-mac` is for the Mac to give: the directories of the volumes are its own.
 pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged from-mac no-healthcheck"
-pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label file restart health-cmd health-test health-interval health-timeout health-start-period health-start-interval health-retries network-alias stop-signal stop-timeout"
+pub const RUN_VALUES: str = "platform name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label file restart health-cmd health-test health-interval health-timeout health-start-period health-start-interval health-retries network-alias stop-signal stop-timeout"
 pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
 
 /// Opens the data directory, as root of the machine or, for another user, of their own namespaces.
@@ -35,9 +35,9 @@ pub fn pause_container(e: Engine, c: Container, freeze: bool) needs { System } f
 }
 
 /// The image by that name, downloaded first when it is not here.
-pub fn need_image(e: Engine, word: str) -> Image needs { System } fails { Trouble } {
+pub fn need_image(e: Engine, word: str, arch: str = "") -> Image needs { System } fails { Trouble } {
     let name = parse_image(word)?
-    if find_image(e.data, name) is .Some(i) { i } else { pull(e.data, name)? }
+    if find_image(e.data, name, arch) is .Some(i) { i } else { pull(e.data, name, arch)? }
 }
 
 /// The image that everybody gets by that name from Docker Hub. One that is here under the same name counts
@@ -47,19 +47,25 @@ pub fn public_image(e: Engine, word: str) -> Image needs { System } fails { Trou
     if !name.full.starts_with("docker.io/") { fail trouble("${name.full} is not an image of Docker Hub") }
     let here = find_image(e.data, name)
     if here is .Some(i) && i.public { return i.clone() }
-    pull(e.data, name, true, here is .None)?
+    pull(e.data, name, "", true, here is .None)?
 }
 
 /// As `need_image`, and also an image of this machine by its ID.
-pub fn image_to_run(e: Engine, word: str) -> Image needs { System } fails { Trouble } {
-    if local_image(e.data, word)? is .Some(i) { i } else { need_image(e, word)? }
+pub fn image_to_run(e: Engine, word: str, arch: str = "") -> Image needs { System } fails { Trouble } {
+    if (try parse_image(word)).ok() is .Some(name) { if find_image(e.data, name, arch) is .Some(i) { return i } }
+    if image_by_id(e.data, word)? is .Some(i) {
+        if arch != "" && foreign(arch) != i.arch { fail trouble("the image $word is for ${platform_of(i)}, not for linux/$arch") }
+        return i
+    }
+    need_image(e, word, arch)?
 }
 
 pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "", "", "", 99)?
+    let w = split_words(args, "", "platform", "", 99)?
     if w.rest.is_empty() { fail trouble("pull: which image?") }
+    let arch = read_platform(w.get("platform"))?
     for word in w.rest {
-        let i = pull(e.data, parse_image(word)?)?
+        let i = pull(e.data, parse_image(word)?, arch)?
         out("${i.name}\n${i.digest}\n")
     }
 }
@@ -67,10 +73,10 @@ pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "quiet json yaml", "", "q=quiet", 99)?
     if as_data(w) { print_data(w, std.json.encode([image_row(i) for i in all_images(e.data)]))?; return }
-    if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}SIZE\n") }
+    if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}${pad("SIZE", 10)}PLATFORM\n") }
     for i in all_images(e.data) {
         let id = i.id[7..19].clone()
-        if w.has("quiet") { out("$id\n") } else { out("${pad(if i.name == "" { "<none>" } else { i.name.clone() }, 46)}${pad(id, 14)}${pad("${i.layers.len()}", 8)}${(i.size + 524288) / 1048576} MB\n") }
+        if w.has("quiet") { out("$id\n") } else { out("${pad(if i.name == "" { "<none>" } else { i.name.clone() }, 46)}${pad(id, 14)}${pad("${i.layers.len()}", 8)}${pad("${(i.size + 524288) / 1048576} MB", 10)}${platform_of(i)}\n") }
     }
 }
 
@@ -99,7 +105,7 @@ pub fn push_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
     if w.rest.is_empty() { fail trouble("push: which image?") }
     for word in w.rest {
         let name = parse_image(word)?
-        let .Some(i) = find_image(e.data, name) else { fail trouble("there is no image ${name.full} here; bloodman tag gives one a new name") }
+        let .Some(i) = kept_image(e.data, name) else { fail trouble("there is no image ${name.full} here; bloodman tag gives one a new name") }
         let digest = push(e.data, name, i)?
         save_image(e.data, Image { digest: digest.clone(), ..i })?
         note_event(e.data, about_thing("image", "push", name.full))
@@ -210,7 +216,10 @@ pub fn make_container(e: Engine, w: Words, taken: Vec<str> = []) -> Container ne
     for a in wishes.dns { let _ = address_bits(a)? }
     for p in wishes.publish { let _ = parse_port(p)? }
     if !wishes.publish.is_empty() && (network == "none" || network == "host") { fail trouble("--publish does not go with --network $network") }
-    let image = image_to_run(e, w.rest[0])?
+    let arch = read_platform(w.get("platform"))?
+    need_arch(arch)?
+    let image = image_to_run(e, w.rest[0], arch)?
+    need_arch(image.arch)?
     wishes.publish = [choose_port(p)? for p in wishes.publish]
     let volumes: Vec<str> = []
     for v in wishes.volumes {
@@ -224,7 +233,7 @@ pub fn make_container(e: Engine, w: Words, taken: Vec<str> = []) -> Container ne
     wishes.hostname = w.get("hostname", id[..12].clone())
     warn_of_limits(e, wishes, w.get("pids-limit") != "")
     let c = Container {
-        id: id.clone(), name: name.clone(), image: shown_name(image), image_id: image.id.clone(), layers: image.layers.clone(),
+        id: id.clone(), name: name.clone(), image: shown_name(image), image_id: image.id.clone(), layers: image.layers.clone(), arch: image.arch.clone(),
         defaults: image.defaults.clone(), created: now_text(), wishes, links,
     }
     save_new(e, mut c)?
