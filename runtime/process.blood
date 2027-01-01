@@ -111,9 +111,10 @@ pub fn become_program(p: Process, seccomp: Option<Seccomp>, in_user_ns: bool, ke
     }
     let _ = control("keep capabilities", 8, 1)?
     for i in 0..3 {
-        // Only pipes and terminals: a file or device of the machine keeps its owner.
+        // Only pipes: a file or device of the machine keeps its owner, and so does the terminal of the
+        // person. A terminal of the container has its new owner already.
         let what = std.sys.Fs.read_link("/proc/self/fd/$i") ?? ""
-        if what.starts_with("pipe:") || what.starts_with("socket:") || what.starts_with("/dev/pts/") { give_fd(i.to_i32(), p.user.uid, p.user.gid) }
+        if what.starts_with("pipe:") || what.starts_with("socket:") { give_fd(i.to_i32(), p.user.uid, p.user.gid) }
     }
     let may_group = (std.sys.Fs.read_text("/proc/self/setgroups") ?? "allow").trim() != "deny"
     become(p.user.uid, p.user.gid, if may_group { .Some(p.user.groups.clone()) } else { .None })?

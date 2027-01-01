@@ -22,6 +22,8 @@ pub struct Record {
     pub cgroup: str = ""
     /// False when the group could not be made, which only a rootless container accepts.
     pub has_cgroup: bool = true
+    /// True when systemd made the group and keeps its limits.
+    pub scope: bool = false
     pub user_ns: bool = false
 }
 

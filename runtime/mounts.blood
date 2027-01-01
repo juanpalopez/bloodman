@@ -188,7 +188,9 @@ pub fn make_devices(root: i32, rootfs: str, more: Vec<Device>, by_bind: bool) ne
     let all = usual_nodes()
     for d in more { all.push(d.clone()) }
     for d in all { make_device(root, rootfs, d, by_bind)? }
-    for (target, name) in [("/proc/self/fd", "fd"), ("/proc/self/fd/0", "stdin"), ("/proc/self/fd/1", "stdout"), ("/proc/self/fd/2", "stderr"), ("pts/ptmx", "ptmx")] {
+    let links: Vec<(str, str)> = [("/proc/self/fd", "fd"), ("/proc/self/fd/0", "stdin"), ("/proc/self/fd/1", "stdout"), ("/proc/self/fd/2", "stderr"), ("pts/ptmx", "ptmx")]
+    if std.sys.Fs.exists("/proc/kcore") ?? false { links.push(("/proc/kcore", "core")) }
+    for (target, name) in links {
         let dir = open_place(root, "/dev", false)?
         defer close_fd(dir)
         if name == "ptmx" { std.sys.Fs.remove("/proc/self/fd/$dir/ptmx") ?? () }

@@ -228,6 +228,7 @@ pub fn update(s: Setup, id: str, text: str) needs { System } fails { Trouble } {
     let r = read_record(s, id)?
     let clean = without_nulls(text) catch { _ => fail trouble("the resources are not valid JSON") }
     let res = std.json.decode<Resources>(clean) catch { e => fail trouble("the resources cannot be read: $e") }
+    if r.scope { change_scope(r.cgroup, res)? }
     limit_cgroup(r.cgroup, res)?
 }
 

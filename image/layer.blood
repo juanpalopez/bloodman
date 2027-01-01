@@ -177,6 +177,13 @@ pub fn split_path(path: str) -> (str, str) fails { Trouble } {
     (std.text.join(parts.slice(0, parts.len() - 1), "/"), parts[parts.len() - 1].clone())
 }
 
+/// What the entry `.wh.NAME` takes away from the layers below.
+pub fn hidden_name(name: str) -> str fails { Trouble } {
+    let gone = name[4..].clone()
+    if gone == "" || gone == "." || gone == ".." { fail trouble("the layer wants to remove something outside itself: $name") }
+    gone
+}
+
 /// Opens a directory of the layer, and makes it when no entry did. Links in `path` stay inside.
 priv fn open_dir(root: i32, path: str) -> i32 needs { System } fails { Trouble } {
     try { return open_inside(root, path, O_PATH)? } catch {
@@ -246,7 +253,7 @@ priv fn unpack_entry(mut s: Stream, root: i32, e: Entry, mut dirs: Vec<(str, i64
     }
     if name.starts_with(".wh.") {
         if name.starts_with(".wh..wh.") { return }
-        let gone = "/proc/self/fd/$dir/${name[4..]}"
+        let gone = "/proc/self/fd/$dir/${hidden_name(name)?}"
         clear(gone)
         make_node(gone, 0o20000, 0, 0)?
         return

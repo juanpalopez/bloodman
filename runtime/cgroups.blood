@@ -22,7 +22,7 @@ priv fn old_trees() -> Vec<str> needs { System } {
 /// Where a container's group lives below every tree. systemd's `slice:prefix:name` becomes the path
 /// that systemd itself would give it.
 pub fn cgroup_path(asked: str, id: str, systemd: bool) -> str {
-    if asked == "" { return "/bloodman/$id" }
+    if asked == "" { return if systemd { cgroup_path(":bloodman:$id", id, true) } else { "/bloodman/$id" } }
     let parts = asked.split(":")
     if systemd && parts.len() == 3 {
         let slice = if parts[0] == "" { "system.slice" } else { parts[0].clone() }
@@ -183,8 +183,7 @@ pub fn cgroup_writes(r: Resources, two: bool) -> Vec<(str, str, str)> {
     if r.cpu is .Some(c) {
         let shares = c.shares ?? 0
         if two {
-            // 2..262144 shares onto 1..10000 of weight, the way runc and systemd do.
-            if shares > 0 { out.push(("cpu", "cpu.weight", "${1 + (std.num.clamp<u64>(shares, 2, 262144) - 2) * 9999 / 262142}")) }
+            if shares > 0 { out.push(("cpu", "cpu.weight", "${weight_of(shares)}")) }
             let quota = c.quota ?? 0
             if quota != 0 || c.period != .None { out.push(("cpu", "cpu.max", "${if quota > 0 { "$quota" } else { "max" }} ${c.period ?? 100000}")) }
         } else {
@@ -221,6 +220,33 @@ pub fn cgroup_writes(r: Resources, two: bool) -> Vec<(str, str, str)> {
     out
 }
 
+/// Version 1's 2..262144 shares as version 2's 1..10000 of weight, so that the usual 1024 become the
+/// usual 100. It is the curve that runc and crun use: 10^((l² + 125 l) / 612 - 7/34), with l = log2(shares).
+pub fn weight_of(shares: u64) -> u64 {
+    if shares <= 2 { return 1 }
+    if shares >= 262144 { return 10000 }
+    // The library has neither logarithms nor powers. Squaring a number in 1..2 tells one binary digit
+    // of its logarithm after the other.
+    let l: f64 = 0.0
+    let x = shares.to_f64()
+    while x >= 2.0 { x = x / 2.0; l = l + 1.0 }
+    let digit: f64 = 0.5
+    for _ in 0..40 {
+        x = x * x
+        if x >= 2.0 { x = x / 2.0; l = l + digit }
+        digit = digit / 2.0
+    }
+    // e^y by its series, for a y halved until it is small, then squared as often.
+    let y = ((l * l + 125.0 * l) / 612.0 - 7.0 / 34.0) * 2.302585092994046 / 64.0
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    for i in 1..14 { term = term * y / i.to_f64(); sum = sum + term }
+    for _ in 0..6 { sum = sum * sum }
+    // Rounded up, except for what is only the error of this arithmetic.
+    let whole = (sum - 0.000001).to_u64()
+    whole + 1
+}
+
 /// No limit is -1 in the spec and a word in the kernel's files.
 priv fn most(n: i64) -> str { if n < 0 { "max" } else { "$n" } }
 
@@ -252,6 +278,8 @@ pub fn limit_devices(path: str, rules: Vec<DeviceRule>) needs { System } fails {
         load_device_program(fd, device_program(rules))?
         return
     }
+    // A new group starts with what the one above it may use. On version 2 nothing is allowed unless a rule says so.
+    put_file("$CGROUPS/devices$path/devices.deny", "a")?
     for r in rules {
         let file = "$CGROUPS/devices$path/devices.${if r.allow { "allow" } else { "deny" }}"
         put_file(file, device_line(r))?
