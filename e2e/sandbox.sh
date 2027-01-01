@@ -113,5 +113,9 @@ timeout 20 "$V" exec layout sh -c '
 check "Git data is protected under any name" "$before" "$(cat "$L/.bare/config" "$L/meta/config" "$L/.git" "$L/apart/.git" | sha256sum)"
 check "a new bare repository is reported, and a pipe stops nothing" "2 0" "$(timeout 30 "$V" stop layout 2>"$BOX/said" >/dev/null; code=$?; echo "$(grep -cE 'careful: the sandbox made .*/(fresh|trap/.git)\.' "$BOX/said") $code")"
 "$V" rm -f layout >/dev/null
+printf 'FROM alpine\nHEALTHCHECK --interval=100ms CMD uname -r\n' | "$V" build -q -t checked - >/dev/null 2>&1
+id=$("$V" sandbox run -d --name checked --workspace none ${KERNEL:+--kernel "$KERNEL"} --memory 1g checked); sleep 1
+check "health checks are for containers only" "running none " "$("$V" ps --json | python3 -I -c 'import json, sys; print(*[c["status"] + " " + (c.get("health") or "none") for c in json.load(sys.stdin) if c["name"] == "checked"])') $(ls "$BLOODMAN_DATA/containers/$id" | grep health)"
+"$V" rm -f checked >/dev/null
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

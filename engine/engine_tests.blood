@@ -105,6 +105,9 @@ test "the health check of an image is filled in by the person's" {
     assert h.test_words == ["CMD-SHELL", "true"]
     assert (h.interval ?? 0) == 9
     assert (h.retries ?? 0) == 7
+    c.wishes.sandbox = .Some(SandboxWishes {})
+    assert check_of(c) is .None
+    c.wishes.sandbox = .None
     c.wishes.health = .Some(Healthcheck { test_words: ["NONE"] })
     assert check_of(c) is .None
 }

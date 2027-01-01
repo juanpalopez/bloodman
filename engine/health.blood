@@ -8,7 +8,9 @@ priv fn in_ms(span: Option<i64>, usual: i64) -> i64 {
 }
 
 /// The check that counts for `c`: what the person said, filled up with what the image says.
+/// Sandboxes have none: this runs beside the program, and theirs is in a machine of its own.
 pub fn check_of(c: Container) -> Option<Healthcheck> {
+    if c.wishes.sandbox is .Some(_) { return .None }
     let image = c.defaults.healthcheck.clone() ?? Healthcheck {}
     let own = c.wishes.health.clone() ?? Healthcheck {}
     let h = Healthcheck {

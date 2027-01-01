@@ -163,9 +163,11 @@ pub fn status_word(e: Engine, c: Container) -> str needs { System } {
     if std.os.target() is .MacOs { return if keeper_lives(c) { if c.started == "" { "created" } else { "running" } } else if c.exit is .None && c.started == "" { "created" } else { "exited" } }
     if (try read_record(e.setup, c.id)).ok() is .Some(r) {
         let s = status_of(e.setup, r)
-        return if s == "stopped" { "exited" } else { s }
+        if s != "stopped" { return s }
+        // With a restart rule, only the end of the keeper says that it does not start again.
+        return if c.wishes.restart != "" && keeper_lives(c) { "restarting" } else { "exited" }
     }
-    if c.wishes.restart != "" && c.exit is .Some(_) && keeper_lives(c) { return "restarting" }
+    if c.wishes.restart != "" && (c.exit is .Some(_) || c.started != "") && keeper_lives(c) { return "restarting" }
     if keeper_lives(c) || (c.started == "" && c.exit is .None) { "created" } else { "exited" }
 }
 
