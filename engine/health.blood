@@ -83,6 +83,16 @@ pub fn watch_health(e: Engine, c: Container, h: Healthcheck) needs { System } {
     }
 }
 
+/// Reads what there is, and keeps the first 4 KB in all. One turn ends, however fast the other side writes.
+priv fn keep_some(fd: i32, mut kept: std.bytes.Bytes) needs { System } {
+    let part = [0u8; 65536]
+    for _ in 0..64 {
+        let n = read_fd(fd, mut part)
+        if n == 0 { return }
+        if kept.len() < 4096 { kept.push_bytes(part[..std.num.min<u64>(n, 4096 - kept.len())]) }
+    }
+}
+
 priv fn check_once(e: Engine, c: Container, h: Healthcheck, patience: i64) -> bool needs { System } fails { Trouble } {
     if status_word(e, c) == "paused" { return true }
     let p = read_saved_spec(e.setup, c.id)?.process.clone() ?? Process {}
@@ -90,14 +100,22 @@ priv fn check_once(e: Engine, c: Container, h: Healthcheck, patience: i64) -> bo
     p.size = .None
     p.args = if h.test_words[0] == "CMD-SHELL" { ["/bin/sh", "-c", h.test_words[1].clone()] } else { h.test_words.slice(1, h.test_words.len()) }
     // What the last check printed helps to see why it failed.
-    let told = open_fd("${box_of(e, c.id)}/health.out", O_WRONLY | O_CREAT | O_TRUNC)?
+    let (said, told) = pipe_pair()?
+    defer close_fd(said)
+    never_wait(said)
     move_fd(told, 1)?
     move_fd(told, 2)?
     close_fd(told)
+    let kept: std.bytes.Bytes = std.bytes.Bytes.new()
+    defer { let _ = try save_text("${box_of(e, c.id)}/health.out", std.text.from_utf8_lossy(kept.view_of())) }
     let pid = exec_in(e.setup, c.id, p, ExecOptions {})?
     let clock = std.time.Timer.start()
     loop {
-        while reap_one(false) is .Some((who, code)) { if who == pid { return code == 0 } }
+        // Before the last look, so that what it said at its end is there too.
+        let over: Option<i32> = .None
+        while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } }
+        keep_some(said, mut kept)
+        if over is .Some(code) { return code == 0 }
         if clock.elapsed_ms().to_i64() > patience {
             let _ = signal_to(pid, SIGKILL)?
             let _ = wait_for(pid)?

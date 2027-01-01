@@ -117,5 +117,14 @@ printf 'FROM alpine\nHEALTHCHECK --interval=100ms CMD uname -r\n' | "$V" build -
 id=$("$V" sandbox run -d --name checked --workspace none ${KERNEL:+--kernel "$KERNEL"} --memory 1g checked); sleep 1
 check "health checks are for containers only" "running none " "$("$V" ps --json | python3 -I -c 'import json, sys; print(*[c["status"] + " " + (c.get("health") or "none") for c in json.load(sys.stdin) if c["name"] == "checked"])') $(ls "$BLOODMAN_DATA/containers/$id" | grep health)"
 "$V" rm -f checked >/dev/null
+# The file that says what a sandbox may do is in the directory that it shares.
+mkdir -p "$BOX/conf/sub"; echo "image: alpine
+x-bloodman: {workspace: .., allow: [example.com]}" >"$BOX/conf/sub/agent.yaml"
+ln -s sub/agent.yaml "$BOX/conf/link.yaml"; chown -R $OWNER:$OWNER "$BOX/conf"; before=$(sha256sum <"$BOX/conf/sub/agent.yaml")
+"$V" sandbox run -d --rm --name conf --share-git ${KERNEL:+--kernel "$KERNEL"} --memory 1g --file "$BOX/conf/sub/agent.yaml" >/dev/null
+timeout 20 "$V" exec conf sh -c "cd $BOX/conf; echo x >new; echo '# more' >>sub/agent.yaml; mv new sub/agent.yaml; mv sub other; echo made >made" >/dev/null 2>&1
+check "a sandbox cannot change the file that describes it" "$before made" "$(sha256sum <"$BOX/conf/sub/agent.yaml") $(cat "$BOX/conf/made")"
+check "and a link that it could change is refused" "1" "$("$V" sandbox run -d --workspace "$BOX/conf" ${KERNEL:+--kernel "$KERNEL"} --file "$BOX/conf/link.yaml" 2>&1 | grep -c 'is a link in the shared directory')"
+"$V" stop conf >/dev/null
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

@@ -3,9 +3,14 @@ namespace bloodman
 
 pub fn volume_dir(e: Engine, name: str) -> str { "${e.data}/volumes/$name" }
 
+priv fn project_file(e: Engine, name: str) -> str { "${e.data}/volume-projects/$name" }
+
+/// The Compose project that a volume was made for, or nothing.
+pub fn project_of_volume(e: Engine, name: str) -> str needs { System } { (std.sys.Fs.read_text(project_file(e, name)) ?? "").trim().clone() }
+
 /// The directory of a named volume. A new one starts with what the image has at `target`, as with Docker,
-/// so that a program finds the files and the owner it expects.
-pub fn ready_volume(e: Engine, name: str, rootfs: str, target: str) -> str needs { System } fails { Trouble } {
+/// so that a program finds the files and the owner it expects. `project` is that of the container, if any.
+pub fn ready_volume(e: Engine, name: str, rootfs: str, target: str, project: str) -> str needs { System } fails { Trouble } {
     let dir = volume_dir(e, name)
     if std.sys.Fs.exists(dir) ?? false { return dir }
     make_dirs("${e.data}/volumes")?
@@ -19,6 +24,10 @@ pub fn ready_volume(e: Engine, name: str, rootfs: str, target: str) -> str needs
         let t = run_tool(["cp", "-a", "/proc/${my_pid()}/fd/$there/.", "$fresh/"])?
         if t.code != 0 { std.sys.Fs.remove_tree(fresh) ?? (); fail trouble("fill the volume $name: ${t.err}") }
     }
+    if project != "" {
+        make_dirs("${e.data}/volume-projects")?
+        save_text(project_file(e, name), project)?
+    } else { std.sys.Fs.remove(project_file(e, name)) ?? () }
     if (try std.sys.Fs.rename(fresh, dir)).is_err() {
         std.sys.Fs.remove_tree(fresh) ?? ()
         if !(std.sys.Fs.exists(dir) ?? false) { fail trouble("cannot make the volume $name") }
@@ -44,12 +53,13 @@ pub fn remove_volume(e: Engine, name: str) needs { System } fails { Trouble } {
     let users = users_of(all_containers(e), name)
     if !users.is_empty() { fail trouble("the volume $name belongs to ${std.text.join(users, ", ")}; remove that first") }
     std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { kind, .. } => fail trouble("remove the volume $name: $kind") }
+    std.sys.Fs.remove(project_file(e, name)) ?? ()
     note_event(e.data, about_thing("volume", "destroy", name))
 }
 
 /// Removes the volumes that were made for `c` alone and so have no name that a person chose.
 pub fn remove_own_volumes(e: Engine, c: Container) needs { System } {
-    for v in c.wishes.volumes { let name = v.split(":")[0].clone(); if name.len() == 64 && !name.contains("/") { let _ = try remove_volume(e, name) } }
+    for name in c.wishes.own_volumes { let _ = try remove_volume(e, name) }
 }
 
 @derive(std.Json)
@@ -73,7 +83,7 @@ pub fn volume_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
                 check_id(n)?
                 let fresh = !(std.sys.Fs.exists(volume_dir(e, n)) ?? false)
                 make_dirs(volume_dir(e, n))?
-                if fresh { note_event(e.data, about_thing("volume", "create", n)) }
+                if fresh { std.sys.Fs.remove(project_file(e, n)) ?? (); note_event(e.data, about_thing("volume", "create", n)) }
                 out("$n\n")
             }
         }

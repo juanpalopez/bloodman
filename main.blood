@@ -171,7 +171,7 @@ pub fn main() -> u8 {
         let code = try { command(args, mut s)? } catch {
             Trouble { what } => {
                 log_error(s, what)
-                std.sys.Stdio.eprintln("bloodman: $what")
+                std.sys.Stdio.eprintln("bloodman: ${safe_text(what)}")
                 1
             }
         }
@@ -272,7 +272,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
             run_sealed(all_args(args))?
             show_as("bloodman exec")
             exec_by_name(e, more) catch { Trouble { what } => {
-                std.sys.Stdio.eprintln("bloodman: $what")
+                std.sys.Stdio.eprintln("bloodman: ${safe_text(what)}")
                 if failure_code(what) == 125 { 1 } else { failure_code(what) }
             } }
         }
@@ -290,7 +290,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
 
 /// Says what went wrong, and answers the code for a container that could not start.
 priv fn told_as_shell(done: Result<i32, Trouble>) -> i32 needs { System } {
-    match done { .Ok(n) => n, .Err(e) => { std.sys.Stdio.eprintln("bloodman: ${e.what}"); failure_code(e.what) } }
+    match done { .Ok(n) => n, .Err(e) => { std.sys.Stdio.eprintln("bloodman: ${safe_text(e.what)}"); failure_code(e.what) } }
 }
 
 /// `bloodman oci ...`, or any command when the program is called bloodman-runc: the command line of runc,

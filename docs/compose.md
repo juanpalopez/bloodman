@@ -35,7 +35,7 @@ bloodman compose logs -f site
 bloodman compose down
 ```
 
-`up` without `-d` stays and shows what the containers print. Ctrl-C ends them, and a second Ctrl-C ends them at once. `up` again makes only those containers anew whose settings or image have changed. `down` keeps the volumes, unless you give `-v`.
+`up` without `-d` stays and shows what the containers print. Ctrl-C ends them, and a second Ctrl-C ends them at once. `up` again makes only those containers anew whose settings or image have changed. `down` keeps the volumes, unless you give `-v`. It never deletes volumes or networks that were made for another project or by hand.
 
 All commands are listed under [Commands](commands.md#compose-commands).
 

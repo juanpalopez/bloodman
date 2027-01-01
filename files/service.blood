@@ -37,7 +37,11 @@ pub fn read_service(t: Tree, dir: str, home: str) -> Service fails { Trouble } {
             }
             "container_name" => s.given.push(("name", word_of(key, v)?)),
             "environment" => for w in pairs_of(key, v)? { s.given.push(("env", w.clone())) },
-            "labels" => for w in pairs_of(key, v)? { s.given.push(("label", if w.contains("=") { w.clone() } else { "$w=" })) },
+            "labels" => for w in pairs_of(key, v)? {
+                // They say which project a container belongs to.
+                if w.starts_with("com.docker.compose.") { fail trouble("labels: ${w.split("=")[0]} is one that only Compose itself sets") }
+                s.given.push(("label", if w.contains("=") { w.clone() } else { "$w=" }))
+            },
             "env_file" => for f in env_files(v)? { s.given.push(("env-file", from_dir(f, dir, home))) },
             "working_dir" => s.given.push(("workdir", word_of(key, v)?)),
             "user" => s.given.push(("user", word_of(key, v)?)),
@@ -341,5 +345,8 @@ pub fn words_of_run(args: Vec<str>, flags: str, values: str, short: str, sandbox
     let s = read_service(tree, full, std.sys.Env.var("HOME") ?? "/")?
     // What was written to be locked up must not run as an ordinary container by mistake.
     if s.sandbox && !sandbox { fail trouble("$file describes a sandbox; start it with bloodman sandbox run --file $file") }
-    with_service(w, s, flags, values)?
+    let all = with_service(w, s, flags, values)?
+    // A sandbox is kept from changing it.
+    if sandbox { all.options.insert("file", file.clone()) }
+    all
 }

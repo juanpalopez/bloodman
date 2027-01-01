@@ -88,6 +88,8 @@ bloodman sandbox run --file agent.yaml
 | `allow`, `keys` | `--allow`, `--key` |
 | `share_git`, `kernel` | `--share-git`, `--kernel` |
 
+If the file is in the directory that the sandbox shares, as in the example, the sandbox can read it but not change it. Otherwise it could open more hosts for itself the next time. This holds only for a sandbox started from that file. Another one that shares the same directory can change it, so read the file again after that, or keep it elsewhere.
+
 Of the other settings, a sandbox takes `image`, `command`, `container_name`, `environment`, `labels`, `user`, `working_dir`, `mem_limit`, `cpus`, `tty` and `stdin_open`. `bloodman run` refuses a file with `x-bloodman`, so what you meant for a sandbox never runs as an ordinary container.
 
 > [!WARNING]

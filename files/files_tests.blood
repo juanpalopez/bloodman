@@ -37,6 +37,19 @@ test "variables are filled in as Compose does" {
     for bad in ["$d{N:?say it}", "$d{E:?}", "$d{A", "$d{}", "$d 5", "$d{A!}"] { assert (try fill_text(bad, v)).is_err() }
 }
 
+test "variables that name each other do not grow without end" {
+    let d = "$$"
+    let text = "A0=0123456789\n"
+    for i in 1..30u64 { text.push("A$i=$d{A${i - 1}}$d{A${i - 1}}\n") }
+    assert (try read_env(text, "t", Map.new())).is_err()
+    let big: Map<str, str> = Map.new()
+    big.insert("B", std.text.join(["x" for _ in 0..600_000u64], ""))
+    assert fill_text("$d{B}", big)?.len() == 600_000
+    assert (try fill_text("$d{B}$d{B}", big)).is_err()
+    let missing: Vec<str> = []
+    assert (try fill_in(.List([.Word("$d{B}") for _ in 0..40u64]), big, mut missing)).is_err()
+}
+
 test "commands are split as in a shell" {
     assert shell_words("sh -c 'echo \"a b\"' x\\ y \"q\\\"r\" ''")? == ["sh", "-c", "echo \"a b\"", "x y", "q\"r", ""]
     assert shell_words("  ")?.is_empty()

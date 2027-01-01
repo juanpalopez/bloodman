@@ -163,7 +163,7 @@ priv fn health_wish(w: Words) -> Option<Healthcheck> fails { Trouble } {
 }
 
 /// Makes the container that the words of `run` ask for, and does not start it.
-pub fn make_container(e: Engine, w: Words) -> Container needs { System } fails { Trouble } {
+pub fn make_container(e: Engine, w: Words, taken: Vec<str> = []) -> Container needs { System } fails { Trouble } {
     if w.rest.is_empty() { fail trouble("run: which image?") }
     let name = w.get("name")
     if name != "" { check_id(name)? }
@@ -202,7 +202,13 @@ pub fn make_container(e: Engine, w: Words) -> Container needs { System } fails {
     if !wishes.publish.is_empty() && (network == "none" || network == "host") { fail trouble("--publish does not go with --network $network") }
     let image = image_to_run(e, w.rest[0])?
     wishes.publish = [choose_port(p)? for p in wishes.publish]
-    wishes.volumes = [if v.contains(":") { v.clone() } else { "${new_id()?}:$v" } for v in wishes.volumes]
+    let volumes: Vec<str> = []
+    for v in wishes.volumes {
+        let name = if v.contains(":") { v.split(":")[0].clone() } else { new_id()? }
+        if !v.contains(":") || taken.contains(name) { wishes.own_volumes.push(name.clone()) }
+        volumes.push(if v.contains(":") { v.clone() } else { "$name:$v" })
+    }
+    wishes.volumes = volumes
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
@@ -245,7 +251,7 @@ pub fn launch(e: Engine, mut c: Container, detach: bool) -> i32 needs { System }
     if !detach {
         return keep(e, mut c, true, -1) catch {
             Trouble { what } => {
-                std.sys.Stdio.eprintln("bloodman: $what")
+                std.sys.Stdio.eprintln("bloodman: ${safe_text(what)}")
                 failure_code(what)
             }
         }
@@ -319,7 +325,8 @@ pub fn print_rows(e: Engine, all: bool, quiet: bool) needs { System } {
         let health = if status == "running" { health_of(e, c) } else { "" }
         if health != "" { status = "$health" }
         if status == "exited" { status = "exited (${if c.exit is .Some(n) { "$n" } else { "?" }})" }
-        let command = std.text.join(if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }, " ").replace("\n", " ")
+        let command = std.text.join(if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }, " ")
+        command = one_line(command.replace("\n", " "))
         // By characters, so that none is cut in two.
         let short = std.text.from_utf8_lossy(std.bytes.of_str(command)[..std.num.min<u64>(command.len(), 24)])
         let id = c.id[..12].clone()

@@ -22,7 +22,7 @@ pub fn project_containers(e: Engine, project: str) -> Vec<Container> needs { Sys
     out
 }
 
-pub fn tell(text: str) needs { System } { std.sys.Stdio.eprintln(text) }
+pub fn tell(text: str) needs { System } { std.sys.Stdio.eprintln(safe_text(text)) }
 
 /// What to do with each container at the same time, and how deep the services are that go first.
 pub fn stop_together(e: Engine, plan: ProjectPlan, some: Vec<Container>, time: str) needs { System } fails { Trouble } {
@@ -62,13 +62,19 @@ pub fn remove_quietly(e: Engine, c: Container) needs { System } {
 pub fn ready_ground(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>) needs { System } fails { Trouble } {
     for n in plan.networks {
         if !some.any({ s => s.networks.any({ w => w.starts_with("name=${n.name},") }) }) { continue }
-        if has_net(e, n.name) { continue }
+        if has_net(e, n.name) {
+            if !n.external && !find_net(e, n.name)?.labels.contains("$LABEL.project=${plan.name}") { tell("bloodman: careful: the network ${n.name} was not made for the project ${plan.name}; if it should be shared, write external: true") }
+            continue
+        }
         if n.external { fail trouble("the network ${n.name} is external, and not there; make it with bloodman network create ${n.name}") }
         let _ = create_net(e, n.name, ["$LABEL.project=${plan.name}", "$LABEL.network=${n.key}"])?
         tell("network ${n.name}: made")
     }
     for v in plan.volumes {
-        if v.external && !(std.sys.Fs.exists(volume_dir(e, v.name)) ?? false) { fail trouble("the volume ${v.name} is external, and not there; make it with bloodman volume create ${v.name}") }
+        let there = std.sys.Fs.exists(volume_dir(e, v.name)) ?? false
+        let used = some.any({ s => s.words.any({ w => w.starts_with("--volume=${v.name}:") }) })
+        if there && used && !v.external && project_of_volume(e, v.name) != plan.name { tell("bloodman: careful: the volume ${v.name} was not made for the project ${plan.name}; if it should be shared, write external: true") }
+        if v.external && !there { fail trouble("the volume ${v.name} is external, and not there; make it with bloodman volume create ${v.name}") }
     }
 }
 
@@ -132,10 +138,10 @@ pub fn make_member(e: Engine, plan: ProjectPlan, s: PlannedService, name: str, l
     if old is .Some(o) {
         for i in 0..w.given.len() {
             if w.given[i].0 != "volume" || w.given[i].1.contains(":") { continue }
-            for v in o.wishes.volumes { if v.ends_with(":${w.given[i].1}") && v.split(":")[0].len() == 64 { w.given[i] = ("volume", v.clone()) } }
+            for v in o.wishes.volumes { if v.ends_with(":${w.given[i].1}") && o.wishes.own_volumes.contains(v.split(":")[0]) { w.given[i] = ("volume", v.clone()) } }
         }
     }
-    make_container(e, w)?
+    make_container(e, w, if old is .Some(o) { o.wishes.own_volumes.clone() } else { [] })?
 }
 
 /// How `up` was asked to go about it.
@@ -246,6 +252,7 @@ pub fn bring_down(e: Engine, plan: ProjectPlan, some: Vec<Container>, whole: boo
     if volumes && whole {
         for v in plan.volumes {
             if v.external || !(std.sys.Fs.exists(volume_dir(e, v.name)) ?? false) { continue }
+            if project_of_volume(e, v.name) != plan.name { tell("volume ${v.name}: stays; it was not made for this project"); continue }
             match try remove_volume(e, v.name) { .Ok(_) => tell("volume ${v.name}: removed"), .Err(x) => tell("volume ${v.name}: stays; ${x.what}") }
         }
     }

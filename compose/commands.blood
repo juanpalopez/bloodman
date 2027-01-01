@@ -161,7 +161,7 @@ priv fn show_config(p: Project, plan: ProjectPlan, w: Words) needs { System } fa
         listed = true
         for (_, s) in services.entries() { if !(s.at("profiles") is .Nothing) { for x in words_of("profiles", s.at("profiles"))? { if !lines.contains(x) { lines.push(x.clone()) } } } }
     }
-    if listed { for l in lines { out("$l\n") }; return }
+    if listed { for l in lines { out("${one_line(l)}\n") }; return }
     let some: Vec<(str, Tree)> = []
     for (name, s) in services.entries() {
         if !plan.services.any({ x => x.name == name }) { continue }

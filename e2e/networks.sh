@@ -41,6 +41,12 @@ check "a new volume has the image's files" "$("$V" run --rm alpine ls /etc/apk |
 check "and the owner" "1777 1777" "$("$V" run --rm alpine stat -c %a /tmp) $("$V" run --rm -v tmp:/tmp alpine stat -c %a /tmp)"
 check "volumes are listed and removed" "seeded tmp seeded" "$(echo $("$V" volume ls -q) $("$V" volume rm seeded))"
 
+long=$(printf 'n%.0s' $(seq 64)); "$V" run --rm -v "$long:/a" -v /b alpine true
+check "only volumes without a name go with the container" "$long tmp" "$(echo $("$V" volume ls -q))"
+"$V" run -d --rm --name loud --health-cmd 'head -c 9000000 /dev/zero | tr "\0" x' --health-interval 100ms alpine sleep 60 >/dev/null
+check "what a check prints is cut" "running:healthy 4096" "$(until_is running:healthy 'status loud') $(stat -c %s "$BLOODMAN_DATA"/containers/*/health.out)"
+"$V" stop -t 1 loud >/dev/null
+
 "$V" run -d --name sick --health-cmd 'test -e /well' --health-interval 200ms --health-retries 2 alpine sleep 60 >/dev/null
 check "starting, then unhealthy" "running:starting running:unhealthy" "$(status sick) $(until_is running:unhealthy 'status sick')"
 "$V" exec sick touch /well

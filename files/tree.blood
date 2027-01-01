@@ -85,14 +85,42 @@ priv fn merge_from(value: Tree, name: str, mut taken: Vec<(str, Tree)>) fails { 
     }
 }
 
+/// How long a value may get when its variables are filled in, and all of a file together. Otherwise a few
+/// lines that name each other twice would need all the memory there is.
+priv const MOST_IN_ONE: u64 = 1 << 20
+pub const MOST_IN_ALL: u64 = 1 << 24
+
+pub fn check_size(size: u64, most: u64) fails { Trouble } { if size > most { fail trouble("with its variables filled in, this is longer than ${most >> 20} MB") } }
+
+priv fn size_of(t: Tree) -> u64 {
+    let n: u64 = 0
+    match t {
+        .Nothing => {}
+        .Word(w) => { n = w.len() }
+        .List(all) => for x in all { n += size_of(x) },
+        .Map(all) => for (_, v) in all { n += size_of(v) },
+    }
+    n
+}
+
 /// The same tree with the variables in its words filled in, as Compose does it. Keys stay as they are.
 /// Names that lead nowhere are added to `missing`.
 pub fn fill_in(t: Tree, vars: Map<str, str>, mut missing: Vec<str>) -> Tree fails { Trouble } {
     match t {
         .Nothing => .Nothing,
         .Word(w) => .Word(expand_at(w, vars, 0, mut missing)?),
-        .List(all) => .List([fill_in(x, vars, mut missing)? for x in all]),
-        .Map(all) => .Map([(k.clone(), fill_in(v, vars, mut missing)?) for (k, v) in all]),
+        .List(all) => {
+            let out: Vec<Tree> = []
+            let size: u64 = 0
+            for x in all { let f = fill_in(x, vars, mut missing)?; size += size_of(f); check_size(size, MOST_IN_ALL)?; out.push(f) }
+            .List(out)
+        }
+        .Map(all) => {
+            let out: Vec<(str, Tree)> = []
+            let size: u64 = 0
+            for (k, v) in all { let f = fill_in(v, vars, mut missing)?; size += size_of(f); check_size(size, MOST_IN_ALL)?; out.push((k.clone(), f)) }
+            .Map(out)
+        }
     }
 }
 
@@ -112,6 +140,7 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<s
         while next < b.len() && b[next] != '$' { next += 1 }
         out.push(text[i..next])
         if next == b.len() { break }
+        check_size(out.len(), MOST_IN_ONE)?
         i = next + 1
         if i < b.len() && b[i] == '$' { out.push("$$"); i += 1; continue }
         let braced = i < b.len() && b[i] == '{'
@@ -142,6 +171,7 @@ priv fn expand_at(text: str, vars: Map<str, str>, depth: u64, mut missing: Vec<s
         else if op.starts_with("?") { if !there { fail trouble("the variable $name is missing${if op.len() > 1 { ": ${op[1..]}" } else { "" }}") }; out.push(value ?? "") }
         else { fail trouble("\"$text\" has a variable that cannot be read") }
     }
+    if text.contains("$$") { check_size(out.len(), MOST_IN_ONE)? }
     out
 }
 

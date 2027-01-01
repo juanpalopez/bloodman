@@ -84,6 +84,44 @@ pub fn find_git(root: str, at: str) -> GitPlaces needs { System } fails { Troubl
     g
 }
 
+/// All that a sandbox may not change in the directory it shares, which is read at `at`.
+pub fn places_to_keep(s: SandboxWishes, at: str) -> GitPlaces needs { System } fails { Trouble } {
+    if s.workspace == "" || s.read_only { return GitPlaces {} }
+    let g = if s.share_git { GitPlaces {} } else { find_git(s.workspace, at)? }
+    if s.file.starts_with("${s.workspace}/") {
+        let p = s.file[s.workspace.len() + 1..].clone()
+        if on_mac() || (std.sys.Fs.exists("$at/$p") ?? false) { g.lock(p) } else {
+            std.sys.Stdio.eprintln("bloodman: careful: ${one_line(s.file)}, which describes this sandbox, is gone. The sandbox could write a new one, so read it before you use it")
+        }
+    }
+    g
+}
+
+/// The real path of the file `word` that describes a sandbox, or nothing for the input. Refuses one that is
+/// found by way of a link in the shared directory `root`, which the sandbox could turn elsewhere.
+pub fn file_of_sandbox(word: str, root: str) -> str needs { System } fails { Trouble } {
+    if word == "" || word == "-" || root == "" { return "" }
+    let at = if word.starts_with("/") { "" } else { where_now() }
+    // The parts that are still to go, the next one last.
+    let todo = word.split("/")
+    todo.reverse()
+    let links: u64 = 0
+    while (try todo.pop()).ok() is .Some(part) {
+        if part == "" || part == "." { continue }
+        if part == ".." { at = parent(at); continue }
+        let full = "$at/$part"
+        let Ok(to) = try std.sys.Fs.read_link(full) else { at = full; continue }
+        if at == root || at.starts_with("$root/") { fail trouble(one_line("$full is a link in the shared directory, so the sandbox could turn it to another file; name the file itself, or keep it outside")) }
+        links += 1
+        if links > 40 { fail trouble(one_line("$word goes through too many links")) }
+        if to.starts_with("/") { at = "" }
+        let more = to.split("/")
+        more.reverse()
+        for m in more { todo.push(m.clone()) }
+    }
+    at
+}
+
 /// The start of a file that the sandbox may have made. Never waits, as a pipe would make it, and never
 /// reads without end.
 priv fn read_some(path: str) -> str needs { System } {
@@ -208,6 +246,9 @@ pub fn keep_warnings(e: Engine, c: Container, text: str) needs { System } {
 }
 
 pub fn kept_warnings(e: Engine, c: Container) -> str needs { System } { std.sys.Fs.read_text("${box_of(e, c.id)}/warnings") ?? "" }
+
+/// As `one_line` for each line of `text`.
+pub fn safe_text(text: str) -> str { std.text.join([one_line(l) for l in text.split("\n")], "\n") }
 
 /// Prints the warnings that were kept, once.
 pub fn tell_warnings(e: Engine, c: Container) needs { System } {

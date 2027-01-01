@@ -13,6 +13,8 @@ pub struct SandboxWishes {
     pub allow: Vec<str> = []
     pub keys: Vec<KeyRule> = []
     pub kernel: str = ""
+    /// The file that says all this, which the sandbox must not change when it is in the shared directory.
+    pub file: str = ""
     pub memory: i64 = 0
     pub cpus: u64 = 0
     /// The owner of the shared directory.
@@ -171,7 +173,7 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
     let _ = std.sys.Fs.copy_file_with(kernel.file, "$box/kernel", std.sys.CopyOptions {}) catch { std.sys.IoError { kind, .. } => fail trouble("copy ${kernel.file}: $kind") }
     chmod("$box/kernel", 0o644)?
     let shared = if s.workspace == "" { "" } else { mount_shared(e, s)? }
-    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace, shared)? }
+    let git = places_to_keep(s, shared)?
     for p in git.missing { std.sys.Stdio.eprintln("bloodman: careful: ${one_line("${s.workspace}/$p")} is named in Git's settings but missing, so the sandbox could make it, and Git would run what is there") }
     save_text("$box/git", std.text.join(git.locked, "\0"))?
     make_first_files("$box/first", kernel, GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS })?

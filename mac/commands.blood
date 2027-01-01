@@ -16,7 +16,7 @@ priv const MACHINE_HELP: str = """
 
 pub fn mac_main(args: Vec<str>) -> i32 needs { System } {
     mac_command(args) catch { Trouble { what } => {
-        std.sys.Stdio.eprintln("bloodman: $what")
+        std.sys.Stdio.eprintln("bloodman: ${safe_text(what)}")
         if !args.is_empty() && args[0] == "run" { failure_code(what) } else { 1 }
     } }
 }

@@ -91,7 +91,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         (std.num.min<i64>((fact("/proc/meminfo", "MemTotal") * 512).to_i64(), 4 << 30), std.num.min<u64>((std.sys.Fs.read_text("/proc/cpuinfo") ?? "").split("\nprocessor").len(), 4))
     }
     let s = SandboxWishes {
-        workspace: workspace.clone(), read_only, share_git: w.has("share-git"), allow: parse_allow(w.all("allow"))?, keys, kernel,
+        workspace: workspace.clone(), read_only, share_git: w.has("share-git"), file: if read_only { "" } else { file_of_sandbox(w.get("file"), workspace)? }, allow: parse_allow(w.all("allow"))?, keys, kernel,
         memory: if w.get("memory") != "" { parse_size(w.get("memory"))? } else { usual_memory },
         cpus: if w.get("cpus") != "" { number(w.get("cpus"), "CPU")? } else { usual_cpus },
     }

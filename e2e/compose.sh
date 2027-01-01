@@ -131,6 +131,23 @@ C -f bad.yaml up -d >/dev/null 2>"$BOX/why"; code=$?
 check "one that fails stops those that need it" "1 1" "$code $(grep -c 'depends on a: front-a-1 ended with code 1' "$BOX/why")"
 C -f bad.yaml down 2>/dev/null
 
+# Two projects that name the same volume and network.
+mkdir ../near; cd ../near || exit 1
+cat >compose.yaml <<'Y'
+services: {a: {image: alpine, volumes: ["v:/v"]}}
+volumes: {v: {name: common}}
+networks: {default: {name: shared}}
+Y
+C -p near up -d 2>/dev/null; C -p far up -d 2>"$BOX/why"
+check "what belongs to another project is told" "2" "$(grep -c 'was not made for the project far' "$BOX/why")"
+C -p near down 2>/dev/null; C -p far down -v 2>/dev/null
+check "and stays" "common" "$("$V" volume ls -q | grep common)"
+C -p near down -v 2>/dev/null; check "its own goes" "0" "$("$V" volume ls -q | grep -c common)"
+check "labels that only Compose sets" "1" "$(echo 'services: {a: {image: alpine, labels: {com.docker.compose.project: x}}}' | C -f - config 2>&1 | grep -c 'only Compose itself sets')"
+echo 'services: {a: {image: "x\e[31m"}, b: {image: alpine, "q\e[31m": 1}}' >odd.yaml
+check "no signs that change the terminal" "0" "$(C -f odd.yaml config --images 2>&1 | grep -c $'\033')"
+"$V" network rm shared >/dev/null 2>&1
+
 # One whose images are built.
 mkdir -p ../made/app; cd ../made || exit 1
 echo one >app/word; echo hush >key.txt
