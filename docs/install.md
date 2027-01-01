@@ -58,7 +58,7 @@ bloodman upgrade
 
 `bloodman upgrade --check` only says whether there is one. Bloodman never looks for new versions unless you ask.
 
-On Linux, this downloads the install script of the new release and runs it for the folder that your program is in. The script does [what it did the first time](#what-the-linux-script-does), and asks for your password through `sudo` if it needs root. If something fails before the new program is in place, you keep the old one. With `--no-packages` it installs no tools. On a Mac, it runs `brew update` and `brew upgrade juanpalopez/tap/bloodman`.
+On Linux, this downloads the install script of the new release and runs it for the folder that your program is in. The script does [what it did the first time](#what-the-linux-script-does), and asks for your password through `sudo` if it needs root. If something fails before the new program is in place, you keep the old one. With `bloodman upgrade --no-packages`, it installs no tools and leaves the AppArmor profile alone. Give this option at every upgrade if you want that, because Bloodman doesn't remember how you installed it. On a Mac, it runs `brew update` and `brew upgrade juanpalopez/tap/bloodman`.
 
 Containers keep running during an upgrade on Linux, and use the new version when you start them again. On a Mac, the next command starts the virtual machine for containers again with the new version, unless something runs in it. Then it keeps the old version until you run `bloodman machine stop`. This ends running containers, but keeps them and their files. `bloodman start NAME` starts one again.
 
