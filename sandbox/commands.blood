@@ -23,7 +23,7 @@ priv const SANDBOX_HELP: str = """
 
 pub fn sandbox_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let more = if args.is_empty() { [] } else { args.slice(1, args.len()) }
-    match if args.is_empty() { "help" } else { args[0].clone() } {
+    match if args.is_empty() || (!more.is_empty() && more[0] == "--help") { "help" } else { args[0].clone() } {
         "run" => run_sandbox(e, more)?,
         "allow" => {
             if more.len() < 2 { fail trouble("sandbox allow: give the sandbox's name and a host") }

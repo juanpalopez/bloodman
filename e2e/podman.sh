@@ -6,7 +6,9 @@ BOX=$(mktemp -d /tmp/bloodman-podman.XXXX); BAD=0; RAN=0
 BIN=$BOX/bloodman-runc; ln -s "$(realpath "$1")" "$BIN"; mkdir "$BOX/vol"
 A=docker.io/library/alpine
 p() { podman --root "$BOX/root" --runroot "$BOX/run" --cgroup-manager cgroupfs "$@"; }
-trap 'p rm -af -t 0 >/dev/null 2>&1; p system reset -f >/dev/null 2>&1; rm -rf "$BOX"' EXIT
+# Podman's helper leaves a file where it starts when a container runs out of memory.
+cd "$BOX"
+trap 'cd /; p rm -af -t 0 >/dev/null 2>&1; p system reset -f >/dev/null 2>&1; rm -rf "$BOX"' EXIT
 p pull -q $A >/dev/null || { echo "cannot pull alpine"; exit 2; }
 same() {
   local name=$1; shift; RAN=$((RAN+1)); local a b ra rb

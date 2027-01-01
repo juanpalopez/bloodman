@@ -185,6 +185,10 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
     }
     let more = top.rest.slice(1, top.rest.len())
+    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" {
+        out("$HELP\n")
+        return 0
+    }
     let e = open_engine(top.get("data"))?
     match top.rest[0] {
         "pull" => { pull_command(e, more)?; 0 }

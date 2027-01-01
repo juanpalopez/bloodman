@@ -10,6 +10,7 @@ engine() { case $1 in
   bloodman) shift; "$BM" "$@";;
   docker) shift; command docker -H "unix://$BOX/s" "$@";;
   podman) shift; command podman --root "$BOX/proot" --runroot "$BOX/prun" --cgroup-manager cgroupfs --runtime runc "$@";; esac; }
+cd "$BOX"
 trap 'engine podman rm -af -t 0 >/dev/null 2>&1; kill $DAEMON; wait $DAEMON 2>/dev/null; echo "data is in $BOX"' EXIT
 for _ in $(seq 100); do engine docker info >/dev/null 2>&1 && break; sleep 0.2; done
 for e in bloodman docker podman; do engine $e pull $A >/dev/null 2>&1 || { echo "$e cannot pull"; exit 2; }; done
