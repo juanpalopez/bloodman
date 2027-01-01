@@ -46,7 +46,7 @@ header nav{display:flex;gap:4px}
 header nav a{padding:10px 12px;text-decoration:none;font-weight:500;font-size:16px}
 header nav a:hover{text-decoration:underline}
 
-.hero{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:48px;align-items:center;padding-block:clamp(32px,5vw,64px) clamp(72px,9vw,112px)}
+.hero{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:48px;align-items:center;padding-block:clamp(24px,3vw,40px) clamp(48px,5vw,64px)}
 .hero .lead{color:var(--muted)}
 .drop{width:100%;max-width:430px;justify-self:end;display:block}
 .drop path{animation:settle 1s cubic-bezier(.2,.9,.25,1) backwards}
@@ -106,9 +106,8 @@ td,thead th{white-space:nowrap}td.best{font-weight:700}
 .ways span{color:#5d5c63;font-size:16px}
 .ways a:hover strong{text-decoration:underline;text-decoration-color:var(--crimson);text-decoration-thickness:2px}
 
-.film{text-align:center}
-.film p{margin-inline:auto}
-.screen{position:relative;display:block;margin-top:44px;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:var(--panel)}
+.film{background:linear-gradient(var(--obsidian) 50%,var(--panel) 50%)}
+.screen{position:relative;display:block;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:var(--panel)}
 .screen img,.screen iframe{display:block;width:100%;height:100%;border:0;object-fit:cover}
 .play{position:absolute;right:24px;bottom:24px;display:flex;align-items:center;gap:10px;background:var(--crimson);color:#fff;font-weight:600;border-radius:10px;padding:12px 18px}
 .screen:hover .play{background:#be1724}
@@ -126,7 +125,7 @@ footer p{max-width:80ch}
 }
 @media(max-width:600px){
   header .brand img{height:26px}header nav a{padding-inline:8px;font-size:15px}header{gap:8px}
-  header .wide{display:none}
+  header .wide,h1 br{display:none}
   .cmd{flex-direction:column;padding-left:18px}.copy{width:100%}
   .sand figure{display:none}
   .has{grid-template-columns:minmax(0,1fr);gap:24px}
@@ -174,6 +173,10 @@ footer p{max-width:80ch}
     </g>
   </g></svg>
 </div>
+
+<section class="film" id="watch" aria-label="The film"><div class="wrap">
+  <a class="screen" id="film" href="https://youtu.be/Yjv2i0uoOdg"><img src="home/video.jpg" width="1600" height="900" alt="A scene from the Bloodman film: an agent in a glass box with one shared directory"><span class="play"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path fill="currentColor" d="M0 0l14 8-14 8z"/></svg>Play the film</span></a>
+</div></section>
 
 <section class="sand band"><div class="wrap">
   <h2>How much of your machine can your coding agent reach?</h2>
@@ -247,12 +250,6 @@ bloodman exec -it shop sh</pre>
     <li><a href="guide/blood.html"><strong>For people who write Blood</strong><span>A container runtime whose source you can read</span></a></li>
   </ul>
 </div></section>
-
-<section class="film band"><div class="wrap">
-  <h2>Watch it in 70 seconds</h2>
-  <p class="lead quiet">This film was made in Blood too.</p>
-  <a class="screen" id="film" href="https://youtu.be/Yjv2i0uoOdg"><img src="home/video.jpg" width="1600" height="900" loading="lazy" alt="The end of the film: the Bloodman logo"><span class="play"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path fill="currentColor" d="M0 0l14 8-14 8z"/></svg>Play the film</span></a>
-</div></section>
 </main>
 
 <footer><div class="wrap">
@@ -301,7 +298,6 @@ bloodman exec -it shop sh</pre>
 
   // YouTube is only contacted once somebody presses play.
   $('film').onclick = e => {
-    if (location.hostname !== 'bloodman.dev') return;
     e.preventDefault();
     const f = document.createElement('iframe');
     f.src = 'https://www.youtube-nocookie.com/embed/Yjv2i0uoOdg?autoplay=1';
