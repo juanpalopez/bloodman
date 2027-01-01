@@ -57,6 +57,7 @@ secrets:
   key: {file: ./key.txt}
 Y
 C() { "$V" compose "$@"; }
+check "version" "$("$V" --version | awk '{print $NF}')" "$(C version --short)"
 ask() { curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18095/; }
 ids() { C ps -q "$@"; }
 check "config needs no start" "db setup web" "$(echo $(C config --services | sort))"

@@ -144,7 +144,7 @@ lifecycle() {
   "$B" run -d --name runs alpine sleep 1000 >/dev/null; older
   check "an update ends no container" "runs" "$("$B" ps 2>&1)"
   check "and a command that fails says what to do" "machine stop" "$("$B" run --rm alpine false 2>&1)"
-  "$B" rm -f runs >/dev/null 2>&1; "$B" machine shell sleep 1000 </dev/null & p=$!; sleep 1
+  "$B" rm -f runs >/dev/null 2>&1; "$B" ps >/dev/null 2>&1; "$B" machine shell sleep 1000 </dev/null & p=$!; sleep 1; older
   is "nor what runs in the machine itself" "" "$("$B" ps 2>&1 | grep updated)"
   kill $p; wait $p 2>/dev/null; sleep 1
   check "an idle machine starts again" "was updated" "$("$B" ps 2>&1)"

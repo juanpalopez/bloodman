@@ -155,6 +155,7 @@ Containers in a network of your own find each other by name, and containers outs
 | `port SERVICE PORT[/udp]` | Print where a port of the service is open out here |
 | `config [--json] [-q]` | Print the files put together. `--services`, `--volumes`, `--networks`, `--images` and `--profiles` list names. |
 | `ls [-a] [-q] [--json or --yaml]` | List the projects on this machine |
+| `version [--short]` | Print the version, which is that of Bloodman |
 
 ## Sandbox commands
 
