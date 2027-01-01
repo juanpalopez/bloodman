@@ -45,7 +45,7 @@ It was deleted and made again while the virtual machine ran. Run `bloodman machi
 
 ### `there is no such image, or it needs a login`
 
-Check the name and the tag. For a private image, run `docker login` and see [private registries](containers.md#use-images).
+Check the name and the tag. For a private image, use [`bloodman login`](build.md#push) first.
 
 ### `there is no image for linux/amd64`
 

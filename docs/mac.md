@@ -67,7 +67,8 @@ The machine for containers is only needed once for each image, to turn it into a
 - **`chown` has no effect in a shared directory.** Use a named volume for programs that insist on it, such as databases.
 - **`--network host`** is the network of the virtual machine, not of the Mac.
 - **`--device`**, `bloodman oci` and the use [under Docker](docker.md) are for Linux.
-- **Logins to registries** are read from `~/.docker/config.json`. Docker Desktop keeps them in the keychain instead, which Bloodman doesn't read, so its logins don't work here.
+- **Logins to registries** are kept on the Mac, in `~/.bloodman/logins.json`, and go to the virtual machine with each command. Docker Desktop keeps its own in the keychain, which Bloodman doesn't read.
+- **`bloodman build`** needs a directory that the virtual machine [can see](#your-files).
 - **Secrets on the command line** can be read by other users of the Mac while the command runs, as in `-e TOKEN=value`. Set the variable first and write `-e TOKEN`, which passes its value on without showing it.
 - **File change events** don't cross from the Mac into a container. Tools that watch files need to look for changes themselves, which many call polling.
 

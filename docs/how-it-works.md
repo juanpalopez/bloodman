@@ -65,6 +65,9 @@ A sandbox is a second QEMU beside that machine, started by the Mac program itsel
 | --- | --- |
 | `images/` | One file for each image name |
 | `layers/` | Unpacked layers, shared by images |
+| `configs/`, `blobs/` | What images say about themselves, and where each layer came from, for `push` |
+| `cache/`, `cache-mounts/` | The steps of builds that were done, and directories of `RUN --mount=type=cache` |
+| `logins.json` | Logins to registries, for its owner only |
 | `disks/` | Images turned into disks for sandboxes |
 | `containers/ID/` | The settings, log and changed files of each container. For sandboxes also `allow` and `proxy.log`. |
 | `volumes/` | Named volumes |
@@ -79,7 +82,8 @@ Only root can look into this directory.
 | `sys` | Linux calls |
 | `oci` | Reading `config.json`, and compiling the system call filter |
 | `runtime` | Creating, entering and ending containers, and cgroups |
-| `image` | Names, registries and unpacking |
+| `image` | Names, registries, logins, and packing and unpacking layers |
+| `build` | Reading Dockerfiles, copying files, and the steps of a build |
 | `engine` | The commands people use, the keeper and the network |
 | `sandbox` | The virtual machine, its disk, its first process and the proxy |
 | `mac` | The machine for containers on a Mac, and sandboxes there |
@@ -90,6 +94,7 @@ Only root can look into this directory.
 blood check --all-errors
 blood test
 sudo bash e2e/engine.sh out/bloodman
+sudo bash e2e/build.sh out/bloodman    # beside Docker, whose images it compares with
 sudo bash e2e/docker.sh out/bloodman   # also podman.sh, containerd.sh and systemd.sh
 sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
 bash e2e/mac.sh out/bloodman-macos-arm64   # on a Mac, with bloodman-linux-arm64 beside it

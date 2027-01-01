@@ -31,6 +31,7 @@ bloodman run --rm alpine echo hello
 | You want to | Use | Read |
 | --- | --- | --- |
 | Run an image from Docker Hub or another registry | `bloodman run` | [Containers](docs/containers.md) |
+| Build an image from a Dockerfile and push it | `bloodman build`, `bloodman push` | [Build and push](docs/build.md) |
 | Let an AI agent work on a project without giving it your machine | `bloodman sandbox run` | [Sandboxes](docs/sandboxes.md) |
 | Run Claude Code or another agent that way | `bloodman sandbox run --key anthropic` | [Run an AI agent](docs/agents.md) |
 | Let an agent start and use sandboxes itself | `bloodman mcp` | [Let an agent use Bloodman](docs/operate.md) |
