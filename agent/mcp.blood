@@ -336,6 +336,8 @@ priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str n
     if !image_allowed(l.images, image)? { fail trouble("the image $image is not allowed here. ${if l.images.is_empty() { "Use one of Docker Hub" } else { "Allowed: ${std.text.join(l.images, ", ")}" }}, or ask the person to start bloodman mcp with --image") }
     let free = disk_free(e.data)?
     if free < LEAST_FREE { fail trouble("only ${free >> 20} MB are free on the disk of Bloodman, and ${LEAST_FREE >> 20} have to stay. Remove a sandbox that is not needed, or ask the person to delete images with bloodman rmi") }
+    // A Mac's containers are in its Linux machine, and not among these.
+    if std.os.target() is .MacOs { if container_named(e, name) { fail trouble("the name $name is taken; choose another") } }
     for c in all_containers(e) { if c.name == name { fail trouble("the name $name is taken; choose another") } }
     if mine.len() >= l.most { fail trouble("there are ${mine.len()} sandboxes, and ${l.most} are allowed: ${std.text.join([c.name.clone() for c in mine], ", ")}. Use one of them, or remove one that is not needed") }
     let args: Vec<str> = ["sandbox", "run", "-d", "--name=$name", "--label=${l.label}", "--workspace=${l.workspace}"]
