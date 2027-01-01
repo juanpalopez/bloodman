@@ -4,7 +4,7 @@ namespace bloodman
 /// Every kind of task in it.
 linear enum Carry {
     Start { doors: Vec<(i32, u16)>, ip: u32, most: u64 }
-    /// Takes the connections of one port.
+    /// Takes the connections of one port while there are fewer than `most` tasks. Each port is one of them.
     Accept { l: cardio.Listener, w: cardio.Accept, to: std.sys.SocketAddr, most: u64 }
     /// Waits a little, after one could not be taken or while the house is full.
     Rest { l: cardio.Listener, nap: cardio.Sleep, to: std.sys.SocketAddr, most: u64 }
@@ -73,7 +73,7 @@ priv fn carry_step(move job: Carry, mut cx: cardio.Cx<Carry, ()>) -> cardio.Step
                 now = accepting(move l, .v4(std.sys.Ipv4Addr.from_bits(ip), inside), most)
             }
             .Accept { l, w, to, most } => {
-                if cx.live() >= most + 1 { cardio.accept_cancel(move w, mut cx); now = .Rest { l: move l, nap: cardio.sleep(std.time.millis(20)), to, most }; continue }
+                if cx.live() >= most { cardio.accept_cancel(move w, mut cx); now = .Rest { l: move l, nap: cardio.sleep(std.time.millis(20)), to, most }; continue }
                 match try cardio.accept_step(move w, mut cx) {
                     .Ok(.Wait(w)) => { return .Wait(.Accept { l: move l, w: move w, to, most }) }
                     .Ok(.Done(guest)) => {
@@ -121,6 +121,6 @@ pub fn carry_streams(doors: Vec<(i32, u16)>, ip: u32, most: u64) needs { System 
     // SIGPIPE: who hangs up while bytes are on their way must not end the connections of all others.
     ignore_signals([13], true)
     provide { std.sys.Poll.Live } {
-        cardio.run(Carry.Start { doors: doors.clone(), ip, most }, { move j, mut cx => carry_step(move j, mut cx) }, { move j, mut cx => carry_cancel(move j, mut cx) }) catch { _ => fail trouble("carry connections") }
+        cardio.run(Carry.Start { doors: doors.clone(), ip, most: most + doors.len() }, { move j, mut cx => carry_step(move j, mut cx) }, { move j, mut cx => carry_cancel(move j, mut cx) }) catch { _ => fail trouble("carry connections") }
     }
 }

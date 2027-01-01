@@ -547,6 +547,17 @@ pub fn move_fd(fd: i32, to: i32) needs { System } fails { Trouble } {
 /// Another number for the same open file, which programs started from here do not get.
 pub fn copy_fd(fd: i32) -> i32 needs { System } fails { Trouble } { told("copy descriptor $fd", try Linux.c_fcntl(fd, if on_mac() { 67 } else { 1030 }, 10))? }
 
+/// Closes every descriptor but `kept`. Input and output lead nowhere afterwards.
+pub fn close_all_but(kept: Vec<i32>) needs { System } fails { Trouble } {
+    let nothing = open_fd("/dev/null", O_RDWR)?
+    for fd in 0..3i32 { if !kept.contains(fd) { move_fd(nothing, fd)? } }
+    let all = std.sys.Fs.list("/proc/self/fd") catch { _ => fail trouble("list the open descriptors") }
+    for f in all {
+        let n = (std.num.parse_u64(f.name) ?? 0).to_i32()
+        if n > 2 && !kept.contains(n) { close_fd(n) }
+    }
+}
+
 /// Closes every descriptor from `first` up when the next program starts.
 pub fn close_on_exec_from(first: i32) needs { System } {
     if (try Linux.s_close_range(436, first.to_u64(), 0xffffffff, 4)).is_ok() { return }
