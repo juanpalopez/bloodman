@@ -29,7 +29,7 @@ button{font:inherit;color:inherit;cursor:pointer;text-align:left}
 code,pre{font-family:var(--mono);font-variant-ligatures:none}
 .wrap{width:min(1180px,100% - 40px);margin-inline:auto}
 
-/* The same as on the homepage, home/index.html. */
+/* The header and the footer are the same as on the homepage, home/index.html. */
 header{display:flex;align-items:center;gap:8px 28px;padding-block:20px}
 header img{display:block;height:30px;width:auto}
 header .brand{margin-right:auto}
@@ -97,8 +97,11 @@ mark{background:#4a2026;color:#ffd5da;border-radius:4px;box-shadow:0 0 0 3px #4a
 .cmd code{flex:1;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
 .cmd button{flex:none;min-height:44px;padding:0 14px;background:var(--slate);border:0;border-radius:8px;font-size:14px;font-weight:500}
 .cmd button:hover{background:var(--line)}
-footer{padding-block:28px 40px;color:var(--muted);font-size:14px}
-footer p{max-width:95ch}
+footer{margin-top:56px;border-top:1px solid var(--line);padding-block:40px 56px;font-size:15px;color:var(--muted)}
+footer .wrap{display:grid;gap:20px}
+footer nav{display:flex;flex-wrap:wrap;gap:4px 24px}
+footer nav a{padding-block:8px;color:var(--surface)}
+footer p{max-width:80ch}
 @media(max-width:600px){
   header .brand img{height:26px}header nav a{padding-inline:8px;font-size:15px}header{gap:8px}
   header .wide{display:none}
@@ -139,7 +142,11 @@ footer p{max-width:95ch}
   </div>
   <section class="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
 </main>
-<footer class="wrap"><p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. api.example.com is a small test server. Bloodman has had no outside security audit. Its <a href="https://github.com/juanpalopez/bloodman/blob/main/docs/security.md">security page</a> says what is missing.</p></footer>
+<footer><div class="wrap">
+  <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. api.example.com is a small test server. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
+  <nav aria-label="More"><a href="../docs.html">Docs</a><a href="../guide/commands.html">Commands</a><a href="../guide/security.html">Security and limits</a><a href="https://github.com/juanpalopez/bloodman">Source</a><a href="https://github.com/juanpalopez/bloodman/issues">Report a problem</a></nav>
+  <p>Apache 2.0 licensed. Not part of the Blood project.</p>
+</div></footer>
 
 <script src="scenarios.js"></script>
 <script src="recording.js"></script>
