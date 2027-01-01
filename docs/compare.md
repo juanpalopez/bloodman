@@ -47,7 +47,7 @@ We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
 
 ![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s.](images/compare-many.svg)
 
-Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Part of the gap is work that Bloodman doesn't do: Docker and Podman also handle events, health checks, plugins and names between containers. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
+Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle events, health checks, plugins and names between containers, which Bloodman doesn't. We haven't measured where the difference comes from. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
 
 ### In the place of runc
 
@@ -78,7 +78,7 @@ Of 65 everyday commands, 64 gave the same answer as Docker's. The missing one is
 On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon, 2.1 GHz), 15 GB and cgroup v1. Other machines give other numbers.
 
 - **Versions:** Docker 29.10.2, Podman 4.9.3, containerd 2.4.3, runc 1.5.3, gVisor release-20261231.0, sandbox-runtime 0.0.84, Bloodman 0.1.0.
-- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions. With crun, Podman may be quicker than shown.
+- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions, so Podman with crun is not measured.
 - **Everything ran as root,** except sandbox-runtime. Bloodman also works without root, but we haven't measured how fast.
 - **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
 - **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in three passes, Docker took 4.0, 3.8 and 3.6 times as long as Bloodman for a start.
