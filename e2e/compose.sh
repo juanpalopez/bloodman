@@ -26,7 +26,7 @@ services:
     extends: {file: parts/base.yaml, service: server}
     environment: [NAME=web]
     env_file: words.env
-    ports: ["127.0.0.1:18095:80"]
+    ports: ["127.0.0.1:18095:80", {target: 53, published: 18095, host_ip: 127.0.0.1, protocol: udp}]
     depends_on:
       db: {condition: service_healthy}
       setup: {condition: service_completed_successfully}
@@ -66,6 +66,7 @@ echo hello >page/index
 check "the order" "db setup web" "$(echo $(sed -n 's/^shop-\(.*\)-1: started/\1/p' "$BOX/up"))"
 sleep 0.3; ask >/dev/null; sleep 0.1  # The first answer was ready before the page was.
 check "web answers" "web hello" "$(ask)"
+check "where its ports are" "127.0.0.1:18095 127.0.0.1:18095 1" "$(C port web 80) $(C port web 53/udp) $(C port web 53 >/dev/null 2>&1; echo $?)"
 check "names between services" "web hello" "$(C exec db wget -T 3 -qO- http://web/)"
 check "another name, in one network only" "1" "$(C exec db wget -T 3 -qO- http://front/ >/dev/null 2>&1; echo $?)"
 check "a file of variables, and a secret" "from a file secret-word" "$(C exec web sh -c 'echo $WORD $(cat /run/secrets/key)')"

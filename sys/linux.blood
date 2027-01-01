@@ -92,6 +92,9 @@ pub extern service Linux {
     priv fn c_ioctl_n(fd: i32, request: u64, ...arg: u64) -> i32 fails { std.os.Errno } = "ioctl";
     priv fn c_ioctl_p(fd: i32, request: u64, ...@ptr mut arg: [u32]) -> i32 fails { std.os.Errno } = "ioctl";
     priv fn c_memfd(name: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "memfd_create";
+    priv fn c_setsockopt(fd: i32, level: i32, what: i32, @ptr value: [u32], len: u32) -> i32 fails { std.os.Errno } = "setsockopt";
+    priv fn c_bind(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "bind";
+    priv fn c_connect(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "connect";
     priv fn c_sendmsg(fd: i32, message: u64, flags: i32) -> i64 fails { std.os.Errno } = "sendmsg";
     priv fn c_recvmsg(fd: i32, message: u64, flags: i32) -> i64 fails { std.os.Errno } = "recvmsg";
 
@@ -593,6 +596,76 @@ pub fn receive_fd(sock: i32) -> i32 needs { System } {
     let _ = Linux.c_copy_out(mut head, block, 128)
     if std.bytes.load_u64_le(head, 40) < 20 || std.bytes.load_u32_le(head, 92) != 1 { return -1 }
     std.bytes.load_u32_le(head, 96).to_i32()
+}
+
+/// A UDP socket: one that hears what comes to `address` and `port`, or else one that talks with who is there.
+pub fn datagram_socket(address: u32, port: u16, hears: bool) -> i32 needs { System } fails { Trouble } {
+    let sock = std.os.into_raw(move std.sys.Net.socket(.V4, .Datagram) catch { std.sys.IoError { kind, .. } => fail trouble("make a socket: $kind") })
+    // A sockaddr_in, in network order.
+    let to = [0u8; 16]
+    to[0] = 2
+    to[2] = (port >> 8).to_u8()
+    to[3] = (port & 255).to_u8()
+    for i in 0..4u64 { to[4 + i] = ((address >> (24 - 8 * i).to_u32()) & 255).to_u8() }
+    let done = if hears { try Linux.c_bind(sock, to, 16) } else { try Linux.c_connect(sock, to, 16) }
+    if done is .Err(x) { close_fd(sock); fail trouble("port $port: ${why(x.code)}") }
+    // IP_PKTINFO tells which of this machine's addresses a datagram came to, to answer from the same one.
+    if hears { let _ = told("set up the port $port", try Linux.c_setsockopt(sock, 0, 8, [1], 4))? }
+    sock
+}
+
+/// Room for one datagram of any size: a msghdr (56 bytes), an iovec at 64, the control block at 80, an address
+/// at 112 and the datagram at 128.
+pub fn new_mail() -> u64 needs { System } fails { Trouble } {
+    let block = Linux.c_malloc(128 + 65536)
+    if block == 0 { fail trouble("out of memory") }
+    block
+}
+
+priv fn mail_head(block: u64, n: u64, asked: bool) -> [u8; 128] {
+    let head = [0u8; 128]
+    if asked {
+        std.bytes.store_u64_le_slice(mut head, 0, block + 112)
+        std.bytes.store_u64_le_slice(mut head, 8, 16)
+        std.bytes.store_u64_le_slice(mut head, 32, block + 80)
+        std.bytes.store_u64_le_slice(mut head, 40, 32)
+    }
+    std.bytes.store_u64_le_slice(mut head, 16, block + 64)
+    std.bytes.store_u64_le_slice(mut head, 24, 1)
+    std.bytes.store_u64_le_slice(mut head, 64, block + 128)
+    std.bytes.store_u64_le_slice(mut head, 72, n)
+    head
+}
+
+/// Takes the next datagram of a connected socket, and answers how long it is. Nothing when none is there.
+pub fn take_mail(block: u64, fd: i32) -> Option<u64> needs { System } {
+    let _ = Linux.c_copy_in(block, mail_head(block, 65536, false), 128)
+    let Ok(n) = try Linux.c_recvmsg(fd, block, 0) else { return .None }
+    .Some(n.to_u64())
+}
+
+/// The same for a socket that anyone may write to, with who did.
+pub fn take_mail_from(block: u64, fd: i32) -> Option<(u64, Asker)> needs { System } {
+    let _ = Linux.c_copy_in(block, mail_head(block, 65536, true), 128)
+    let Ok(n) = try Linux.c_recvmsg(fd, block, 0) else { return .None }
+    let head = [0u8; 128]
+    let _ = Linux.c_copy_out(mut head, block, 128)
+    // An in_pktinfo: the interface, the address here that stands for it, and the one that was written to.
+    let told_where = std.bytes.load_u64_le(head, 40) >= 28 && std.bytes.load_u32_le(head, 92) == 8
+    .Some((n.to_u64(), Asker { from: std.bytes.load_u64_le(head, 112), near: if told_where { std.bytes.load_u32_le(head, 100) } else { 0 } }))
+}
+
+/// Sends the datagram of `n` bytes that is there, to an asker or to who the socket is connected with. It may get lost.
+pub fn send_mail(block: u64, fd: i32, n: u64, to: Option<Asker>) needs { System } {
+    let head = mail_head(block, n, to is .Some(_))
+    if to is .Some(a) {
+        std.bytes.store_u64_le_slice(mut head, 80, 28)
+        std.bytes.store_u32_le_slice(mut head, 92, 8)
+        std.bytes.store_u32_le_slice(mut head, 100, a.near)
+        std.bytes.store_u64_le_slice(mut head, 112, a.from)
+    }
+    let _ = Linux.c_copy_in(block, head, 128)
+    let _ = try Linux.c_sendmsg(fd, block, 0x4000)
 }
 
 /// Opens `path` the way a process confined to the directory `root` would see it: no `..` and no

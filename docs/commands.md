@@ -69,7 +69,7 @@ In place of a name, `run`, `create`, `inspect`, `rmi` and `tag` take an image's 
 | `--name NAME` | A name to call it by |
 | `-e`, `--env K=V` | Set a variable. `-e K` alone passes on its value from your shell. |
 | `-v`, `--volume HERE:THERE[:ro]` | Share a directory, whose path starts with `/` or `.`, or a named volume. A new volume starts with what the image has at that place. `THERE` alone makes a volume without a name. |
-| `-p`, `--publish [ADDRESS:]HOST:INSIDE` | Open a TCP port. With the port inside alone, Bloodman picks a free one out here, and `ps` shows it. |
+| `-p`, `--publish [ADDRESS:]HOST:INSIDE[/udp]` | Open a TCP port, or a UDP port with `/udp`. With the port inside alone, Bloodman picks a free one out here, and `ps` shows it. |
 | `-w`, `--workdir DIR` | The directory to start in |
 | `-u`, `--user USER[:GROUP]` | The user to run as, by name or number |
 | `--entrypoint PROGRAM` | Replace the image's program. `""` removes it. |
@@ -152,7 +152,7 @@ Containers in a network of your own find each other by name, and containers outs
 | `build [--no-cache] [--pull] [-q] [--build-arg K=V] [SERVICE ...]` | Make the images of services that have `build:` |
 | `push [SERVICE ...]` | Send those to their registry, if the file names them |
 | `pull [SERVICE ...]` | Download the images of the others |
-| `port SERVICE PORT` | Print where a port of the service is open out here |
+| `port SERVICE PORT[/udp]` | Print where a port of the service is open out here |
 | `config [--json] [-q]` | Print the files put together. `--services`, `--volumes`, `--networks`, `--images` and `--profiles` list names. |
 | `ls [-a] [-q] [--json or --yaml]` | List the projects on this machine |
 

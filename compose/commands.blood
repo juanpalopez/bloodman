@@ -29,7 +29,7 @@ priv const COMPOSE_HELP: str = """
       build [--no-cache] [--pull] [-q] [--build-arg K=V] [SERVICE ...]
                                make the images of services that have build:
       push [SERVICE ...]       send them to their registry
-      pull [SERVICE ...], top [SERVICE ...], port SERVICE PORT
+      pull [SERVICE ...], top [SERVICE ...], port SERVICE PORT[/udp]
       config [--json] [-q] [--services|--volumes|--networks|--images|--profiles]
                                what the files say together; needs no root
       ls [-a] [-q]             the projects on this machine
@@ -322,7 +322,7 @@ pub fn compose_here(e: Engine, call: ComposeCall) -> i32 needs { System } fails 
             let c = member(e, plan, w.rest[0], w.get("index"))?
             for x in c.wishes.publish {
                 let p = parse_port(x)?
-                if "${p.inside}" == w.rest[1] { out("${if x.split(":").len() == 3 { x.split(":")[0].clone() } else { "0.0.0.0" }}:${p.outside}\n"); return 0 }
+                if "${p.inside}${if p.udp { "/udp" } else { "" }}" == w.rest[1].replace("/tcp", "") { out("${if x.split(":").len() == 3 { x.split(":")[0].clone() } else { "0.0.0.0" }}:${p.outside}\n"); return 0 }
             }
             fail trouble("${c.name} does not publish the port ${w.rest[1]}")
         }

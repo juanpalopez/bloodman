@@ -134,18 +134,19 @@ pub fn resolver_for(text: str, uplink: str) -> str {
     "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
 }
 
-pub struct Port { pub address: u32, pub outside: u16, pub inside: u16 }
+pub struct Port { pub address: u32, pub outside: u16, pub inside: u16, pub udp: bool = false }
 
-/// Reads `8080:80`, or `127.0.0.1:8080:80` for this machine only. Without a port out here, as in `80` or
+/// Reads `8080:80`, or `127.0.0.1:8080:80` for this machine only, both also with `/udp`. Without a port out here, as in `80` or
 /// `127.0.0.1::80`, that is zero, and `choose_port` finds one.
 pub fn parse_port(word: str) -> Port fails { Trouble } {
-    let w = if word.ends_with("/tcp") { word[..word.len() - 4].clone() } else { word.clone() }
+    let udp = word.ends_with("/udp")
+    let w = if udp || word.ends_with("/tcp") { word[..word.len() - 4].clone() } else { word.clone() }
     let p = w.split(":")
-    if p.len() == 1 && !w.contains("/") { return Port { address: 0, outside: 0, inside: port_number(w)? } }
-    if w.contains("/") || p.len() > 3 { fail trouble("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80; only TCP can be published") }
+    if p.len() == 1 && !w.contains("/") { return Port { address: 0, outside: 0, inside: port_number(w)?, udp } }
+    if w.contains("/") || p.len() > 3 { fail trouble("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80, and may end in /udp") }
     let address: u32 = 0
     if p.len() == 3 { address = address_bits(p[0])? }
-    Port { address, outside: if p.len() == 3 && p[1] == "" { 0 } else { port_number(p[p.len() - 2])? }, inside: port_number(p[p.len() - 1])? }
+    Port { address, outside: if p.len() == 3 && p[1] == "" { 0 } else { port_number(p[p.len() - 2])? }, inside: port_number(p[p.len() - 1])?, udp }
 }
 
 /// The same word with a free port out here where it named none.
@@ -158,7 +159,7 @@ pub fn choose_port(word: str) -> str needs { System } fails { Trouble } {
         let Ok(fd) = try listen_on(Port { outside: n, ..p }) else { continue }
         close_fd(fd)
         let parts = word.split(":")
-        return "${if parts.len() == 3 { "${parts[0]}:" } else { "" }}$n:${p.inside}"
+        return "${if parts.len() == 3 { "${parts[0]}:" } else { "" }}$n:${p.inside}${if p.udp { "/udp" } else { "" }}"
     }
     fail trouble("there is no free port for $word")
 }
@@ -174,8 +175,9 @@ pub fn address_bits(text: str) -> u32 fails { Trouble } {
     ip.bits()
 }
 
-/// Starts to listen, for `relay` to answer.
+/// Starts to listen, for `relay` or `carry_datagrams` to answer.
 pub fn listen_on(p: Port) -> i32 needs { System } fails { Trouble } {
+    if p.udp { return datagram_socket(p.address, p.outside, true) catch { Trouble { what } => fail trouble("listen on UDP $what") } }
     std.os.into_raw(move std.sys.Net.listen(.v4(std.sys.Ipv4Addr.from_bits(p.address), p.outside), std.sys.ListenOptions {}) catch {
         std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind${if p.outside < 1024 && in_user_ns() { "; without root, ports start at 1024 unless the setting net.ipv4.ip_unprivileged_port_start says otherwise" } else { "" }}"),
     })

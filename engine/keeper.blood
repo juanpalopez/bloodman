@@ -118,6 +118,7 @@ pub fn listen_unix(path: str) -> i32 needs { System } fails { Trouble } {
     std.os.into_raw(move std.sys.Unix.listen_with_mode(last_part(path), 64, 384) catch { std.sys.IoError { kind, .. } => fail trouble("listen at $path: $kind") })
 }
 
+priv fn end_all(pids: Vec<i32>) needs { System } { for p in pids { let _ = try signal_to(p, SIGKILL); let _ = try wait_for(p) } }
 priv fn close_all(fds: [i32]) needs { System } { for fd in fds { close_fd(fd) } }
 
 priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 needs { System } fails { Trouble } {
@@ -135,10 +136,12 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     // What a container leaves behind becomes this process's child, so its exit code can be had.
     let _ = control("adopt the container's process", 36, 1)?
     let doors: Vec<(i32, u16)> = []
+    let mailboxes: Vec<(i32, u16)> = []
     for p in w.publish {
         let port = parse_port(p)?
         // On a Mac this is the machine in the middle. Only the Mac knows who may reach the port there.
-        doors.push((listen_on(Port { address: if in_mac_machine() { 0 } else { port.address }, ..port })?, port.inside))
+        let door = listen_on(Port { address: if in_mac_machine() { 0 } else { port.address }, ..port })?
+        if port.udp { mailboxes.push((door, port.inside)) } else { doors.push((door, port.inside)) }
         if in_mac_machine() { open_on_mac(c.id, port)? }
     }
     if w.sandbox is .Some(s) {
@@ -146,6 +149,7 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
         lchown("$box/run/proxy", s.uid, s.gid)?
     }
     let to_close: Vec<i32> = [door for (door, _) in doors]
+    for (door, _) in mailboxes { to_close.push(door) }
     defer close_all(to_close)
     let log = open_fd("$box/log", O_WRONLY | O_CREAT | O_APPEND)?
     defer close_fd(log)
@@ -188,6 +192,23 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     c.started = now_text()
     save_container(e, c)?
     note_event(e.data, about_container(c, "start"))
+    let carriers: Vec<i32> = []
+    for i in 0..mailboxes.len() {
+        let helper = fork_now() catch { Trouble { what } => { end_all(carriers); fail trouble(what) } }
+        if helper == 0 {
+            let _ = try control("end with the container", 1, SIGKILL.to_u64())
+            for (door, _) in doors { close_fd(door) }
+            for k in 0..mailboxes.len() { if k != i { close_fd(mailboxes[k].0) } }
+            if ready >= 0 { close_fd(ready) }
+            let _ = try {
+                if e.net != "" { join_net(e.net)? }
+                carry_datagrams(mailboxes[i].0, address_bits(c.ip)?, mailboxes[i].1)?
+            }
+            exit_now(1)
+        }
+        carriers.push(helper)
+    }
+    defer end_all(carriers)
     std.sys.Fs.remove("$box/health") ?? ()
     let doctor: i32 = 0
     if check_of(c) is .Some(h) {

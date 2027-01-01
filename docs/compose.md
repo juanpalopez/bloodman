@@ -83,7 +83,7 @@ Everything in [Describe it in a file](files.md#what-can-be-in-it), and for a pro
 | `profiles`, `extends`, `scale`, `deploy.replicas`, `pull_policy` | As in Docker Compose |
 | `logging` | Left out, with a note. Bloodman keeps the output in its own log. |
 
-A service can't yet have UDP ports, fixed addresses, `shm_size`, `sysctls`, or the network of another container. At the top of a file, `include`, `internal` networks, IPv6 and other drivers don't work yet. Bloodman stops with a message when a file asks for one of these, and never skips it in silence.
+A service can't yet have fixed addresses, `shm_size`, `sysctls`, or the network of another container. At the top of a file, `include`, `internal` networks, IPv6 and other drivers don't work yet. Bloodman stops with a message when a file asks for one of these, and never skips it in silence.
 
 ## After a reboot
 

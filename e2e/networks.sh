@@ -34,6 +34,24 @@ check "a network in use stays" 1 "$("$V" network rm front >/dev/null 2>&1; echo 
 check "a name that is gone" "1" "$("$V" exec web wget -T 3 -qO- http://api/ >/dev/null 2>&1; echo $?)"
 "$V" run -d --name pub --network back -e NAME=pub -p 127.0.0.1:18092:80 alpine sh -c "$serve" >/dev/null; sleep 0.3
 check "published port" "from pub" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18092/)"
+# BusyBox's nc would answer only the first who asks.
+"$V" run -d --name post --network back -p 127.0.0.1:18093:53/udp -p 18094:53/udp -p 127.0.0.1:18093:80 perl:5-slim perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(Proto => "udp", LocalPort => 53) or die; while (1) { $s->send($t) if defined $s->recv($t, 70000) }' >/dev/null 2>&1; sleep 0.5
+check "UDP: many askers at once, big datagrams, and answers from the address that was asked" "60 60 60 True" "$(python3 -I -c '
+import os, socket, sys
+def ask(to, size, n=60):
+    all = [(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), os.urandom(size)) for _ in range(n)]
+    good = 0
+    for s, text in all: s.settimeout(3); s.connect(to)
+    for s, text in all: s.send(text)
+    for s, text in all:
+        try: good += s.recv(70000) == text
+        except OSError: pass
+    return good
+print(ask(("127.0.0.1", 18093), 20), ask(("127.0.0.9", 18094), 30), sum(ask(("127.0.0.1", 18093), 1400, 1) for _ in range(60)), ask(("127.0.0.1", 18093), 60000, 1) == 1)')"
+check "its port is shown" "127.0.0.1:18093:53/udp 18094:53/udp 127.0.0.1:18093:80" "$("$V" ps --json | python3 -I -c 'import json, sys; print(*[p for c in json.load(sys.stdin) if c["name"] == "post" for p in c["ports"]])')"
+check "a UDP port is taken only once" "125 1" "$("$V" run --rm -p 127.0.0.1:18093:53/udp alpine true >/dev/null 2>"$BLOODMAN_DATA/said"; echo $?) $(grep -c 'UDP port 18093' "$BLOODMAN_DATA/said")"
+"$V" rm -f post >/dev/null
+check "and is free again" 0 "$(ss -lun | grep -c ':1809[34] ')"
 "$V" rm -f web plain lone pub >/dev/null; "$V" network rm front back >/dev/null
 check "nothing left of networks" "0 0" "$(ls /sys/class/net | grep -c '^bloodman-') $(iptables-save 2>/dev/null | grep -c 'bloodman-')"
 

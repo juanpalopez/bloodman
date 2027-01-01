@@ -165,7 +165,7 @@ pub fn tell_names(e: Engine) needs { System } {
 /// Has the Mac listen on a port and pass on what comes, for the container `id`.
 pub fn open_on_mac(id: str, p: Port) needs { System } fails { Trouble } {
     let where = if p.address == 0 { "" } else { "${p.address >> 24}.${p.address >> 16 & 255}.${p.address >> 8 & 255}.${p.address & 255}" }
-    let _ = ask_mac("open $id ${p.outside} $where")?
+    let _ = ask_mac("open $id ${p.outside}${if p.udp { "/udp" } else { "" }} $where")?
 }
 pub fn close_on_mac(id: str) needs { System } {
     // All ports close with the machine, and its keeper may be gone already.

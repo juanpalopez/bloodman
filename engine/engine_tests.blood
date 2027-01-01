@@ -16,8 +16,11 @@ test "volumes and ports" {
     let p = parse_port("127.0.0.1:8080:80")?
     assert p.address == 0x7f000001
     assert p.outside == 8080
-    assert p.inside == 80
-    for bad in ["0", "80/udp", "0:80", "80:70000", "a:1:2", "53:53/udp"] { assert (try parse_port(bad)).is_err() }
+    assert p.inside == 80 && !p.udp
+    let q = parse_port("5353:53/udp")?
+    assert q.outside == 5353 && q.inside == 53 && q.udp
+    assert longest_silent([5, 3, 9]) == 1
+    for bad in ["0", "80/sctp", "0:80", "80:70000", "a:1:2", "53:53/udp/udp"] { assert (try parse_port(bad)).is_err() }
 }
 
 test "capabilities are added and dropped" {

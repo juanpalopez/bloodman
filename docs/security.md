@@ -45,7 +45,7 @@ On Linux, [it](operate.md) usually runs as root, and takes requests from an agen
 | Area | Not there yet |
 | --- | --- |
 | Commands | `save`, `load`, `cp` |
-| Network | UDP ports, IPv6, published ports for sandboxes |
+| Network | IPv6, published ports for sandboxes |
 | Platforms | There is no version for Windows or for Macs with Intel processors. ARM was only tested in the virtual machines on a Mac. |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |
 | Runtime | SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
