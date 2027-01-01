@@ -6,7 +6,7 @@
 Bloodman runs containers, and sandboxes for AI agents, on Linux and on a Mac. It is a single program written in [Blood](https://blood-lang.org), with no background service and no C code of its own.
 
 > [!WARNING]
-> Bloodman is at version 0.1.0 and has had **no security review**. It isn't ready for hostile code. [Security and limits](docs/security.md) says what is missing and untested.
+> Bloodman is at version 0.1.0 and has had **no outside security audit**. It isn't ready for hostile code. [Security and limits](docs/security.md) says what is missing and untested.
 
 ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](docs/images/sandbox.svg)
 
