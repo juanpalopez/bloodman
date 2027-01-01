@@ -205,8 +205,9 @@ pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
     let w = split_words(args, "", "time", "t=time", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
+        let old_git = known_git(e, c)
         stop_container(e, c, number(w.get("time", "10"), "second")?)?
-        warn_of_new_git(e, c)
+        warn_of_new_git(c, old_git)
         out("$word\n")
     }
 }

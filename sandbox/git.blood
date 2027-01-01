@@ -117,11 +117,16 @@ pub fn git_mounts(root: str, at: str, g: GitPlaces) -> Vec<Mount> {
     out
 }
 
+/// The Git data that was there before the sandbox. To be read before the container ends, because
+/// `--rm` deletes the list with everything else.
+pub fn known_git(e: Engine, c: Container) -> Vec<str> needs { System } {
+    (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
+}
+
 /// Warns of Git data that came to be in the sandbox, which Git would trust like any other.
-pub fn warn_of_new_git(e: Engine, c: Container) needs { System } {
+pub fn warn_of_new_git(c: Container, old: Vec<str>) needs { System } {
     let .Some(s) = c.wishes.sandbox else { return }
     if s.workspace == "" || s.read_only || s.share_git { return }
-    let old = (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
     let now = find_git(s.workspace) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
     for p in now.locked {
         if last_part(p) == ".git" && !old.contains(p) {

@@ -438,7 +438,7 @@ priv fn features() -> str {
     let options = "\"ro\",\"rw\",\"nosuid\",\"suid\",\"nodev\",\"dev\",\"noexec\",\"exec\",\"bind\",\"rbind\",\"remount\",\"noatime\",\"relatime\",\"strictatime\",\"private\",\"rprivate\",\"slave\",\"rslave\",\"shared\",\"rshared\",\"rro\",\"rnosuid\",\"rnodev\",\"rnoexec\""
     let ops = "\"SCMP_CMP_NE\",\"SCMP_CMP_LT\",\"SCMP_CMP_LE\",\"SCMP_CMP_EQ\",\"SCMP_CMP_GE\",\"SCMP_CMP_GT\",\"SCMP_CMP_MASKED_EQ\""
     let acts = "\"SCMP_ACT_KILL\",\"SCMP_ACT_KILL_PROCESS\",\"SCMP_ACT_KILL_THREAD\",\"SCMP_ACT_TRAP\",\"SCMP_ACT_ERRNO\",\"SCMP_ACT_TRACE\",\"SCMP_ACT_ALLOW\",\"SCMP_ACT_LOG\""
-    "{\"ociVersionMin\":\"1.0.0\",\"ociVersionMax\":\"1.3.0\",\"hooks\":[\"prestart\",\"createRuntime\",\"createContainer\",\"startContainer\",\"poststart\",\"poststop\"],\"mountOptions\":[$options],\"linux\":{\"namespaces\":$ns,\"capabilities\":[$caps],\"cgroup\":{\"v1\":true,\"v2\":true,\"systemd\":false,\"systemdUser\":false},\"seccomp\":{\"enabled\":true,\"actions\":[$acts],\"operators\":[$ops]},\"apparmor\":{\"enabled\":true},\"selinux\":{\"enabled\":false}}}"
+    "{\"ociVersionMin\":\"1.0.0\",\"ociVersionMax\":\"1.3.0\",\"hooks\":[\"prestart\",\"createRuntime\",\"createContainer\",\"startContainer\",\"poststart\",\"poststop\"],\"mountOptions\":[$options],\"linux\":{\"namespaces\":$ns,\"capabilities\":[$caps],\"cgroup\":{\"v1\":true,\"v2\":true,\"systemd\":true,\"systemdUser\":false},\"seccomp\":{\"enabled\":true,\"actions\":[$acts],\"operators\":[$ops]},\"apparmor\":{\"enabled\":true},\"selinux\":{\"enabled\":false}}}"
 }
 
 priv fn last_part(path: str) -> str {
