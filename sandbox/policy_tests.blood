@@ -49,3 +49,17 @@ test "keys are described without their value" {
     assert env.contains("GEM_BASE_URL=http://bloodman.internal:3128/gem")
     assert env.contains("GEM_KEY=kept-outside-the-sandbox")
 }
+
+test "the machine's filter refuses setuid files and nothing else" {
+    let code = compile_seccomp(machine_seccomp(), false)?
+    let x64: u32 = 0xc000003e
+    let refused: u32 = 0x00050001
+    // fchmodat, and openat with and without O_CREAT
+    assert run_filter(code, x64, 268, [0, 0, 0o4755]) == refused
+    assert run_filter(code, x64, 268, [0, 0, 0o2755]) == refused
+    assert run_filter(code, x64, 268, [0, 0, 0o1777]) == 0x7fff0000
+    assert run_filter(code, x64, 257, [0, 0, 0x41, 0o4755]) == refused
+    assert run_filter(code, x64, 257, [0, 0, 0x41, 0o644]) == 0x7fff0000
+    assert run_filter(code, x64, 257, [0, 0, 1, 0o4755]) == 0x7fff0000
+    assert run_filter(code, x64, 165, []) == refused
+}

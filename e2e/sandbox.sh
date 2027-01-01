@@ -47,6 +47,10 @@ check "log of what was refused" "deny" "$("$V" sandbox log box | awk '/example.c
 
 answer=$(in_box sh -c "$get -Y off --header 'x-api-key: wrong' --post-data hello \$MINE_BASE_URL/v1/messages")
 check "key added outside" '{"path": "/v1/messages", "key": "the-real-key", "host": "api.example.com", "sent": "hello"} last' "$(echo $answer)"
+refused=$(in_box sh -c "(printf 'TRACE /mine/x HTTP/1.1\r\nHost: x\r\n\r\n'; sleep 1) | nc bloodman.internal 3128" | head -1 | tr -d '\r')
+check "no request that is sent back with the key" "HTTP/1.1 405 Method Not Allowed" "$refused"
+in_box sh -c 'cp /bin/busybox tool; chmod 755 tool; chmod 4755 tool; chmod 2755 tool' 2>/dev/null
+check "no setuid files in the shared directory" "755" "$(stat -c %a "$BOX/work/tool")"
 check "key not inside" "0" "$(in_box sh -c 'cat /proc/*/environ /proc/*/cmdline /facts.json 2>/dev/null | grep -c "the-real-[k]ey"')"
 check "key not on the disk here" "" "$(grep -rl the-real-key "$BLOODMAN_DATA/containers" 2>/dev/null)"
 
@@ -94,5 +98,18 @@ check "a new repository is reported" "1" "$("$V" stop repo 2>&1 | grep -c 'caref
 "$V" start repo >/dev/null 2>&1
 check "commits are kept after a stop" "two" "$(at_repo git log -1 --format=%s 2>&1)"
 "$V" rm -f repo >/dev/null
+
+# Git data under other names: a worktree layout around a bare repository, and a Git directory elsewhere.
+L=$BOX/layout; mkdir -p "$L/apart"; git init -q --bare "$L/.bare"; echo 'gitdir: ./.bare' >"$L/.git"; git init -q --separate-git-dir="$L/meta" "$L/apart"
+mkdir "$L/tree"; mkdir -p "$L/.bare/worktrees/tree"; echo "gitdir: $L/.bare/worktrees/tree" >"$L/tree/.git"; echo ../.. >"$L/.bare/worktrees/tree/commondir"; echo ref: refs/heads/t >"$L/.bare/worktrees/tree/HEAD"
+chown -R 1000:1000 "$L"; before=$(cat "$L/.bare/config" "$L/meta/config" "$L/.git" "$L/apart/.git" | sha256sum)
+"$V" sandbox run -d --name layout --workspace "$L" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
+check "Git works there too" "inside" "$(timeout 20 "$V" exec -w "$L/apart" layout sh -c 'git config --global safe.directory "*"; git config user.name inside && git config user.name' 2>&1)"
+timeout 20 "$V" exec layout sh -c '
+  for d in .bare meta; do umount $d; echo "[core]" >>$d/config; mv $d $d.old; done; echo "gitdir: /tmp" >.git; echo "gitdir: /tmp" >apart/.git
+  git init -q --bare fresh; mkdir -p trap/.git; mkfifo trap/.git/config' >/dev/null 2>&1
+check "Git data is protected under any name" "$before" "$(cat "$L/.bare/config" "$L/meta/config" "$L/.git" "$L/apart/.git" | sha256sum)"
+check "a new bare repository is reported, and a pipe stops nothing" "2 0" "$(timeout 30 "$V" stop layout 2>"$BOX/said" >/dev/null; code=$?; echo "$(grep -cE 'careful: the sandbox made .*/(fresh|trap/.git)\.' "$BOX/said") $code")"
+"$V" rm -f layout >/dev/null
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

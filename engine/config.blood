@@ -1,6 +1,13 @@
 /// Turns an image and the wishes of a person into the OCI config of a container.
 namespace bloodman
 
+/// The number of a user or group. A larger one than the kernel knows would wrap around, in the worst case to root.
+pub fn owner_number(word: str, what: str) -> u32 fails { Trouble } {
+    let n = number(word, what)?
+    if n >= 0xffffffff { fail trouble("\"$word\" is too large for a $what number") }
+    n.to_u32()
+}
+
 /// A user as images and `--user` write it: a name or number, and after a colon a group.
 pub fn find_user(rootfs: str, word: str) -> User needs { System } fails { Trouble } {
     let parts = (if word == "" { "0" } else { word.clone() }).split(":")
@@ -11,23 +18,23 @@ pub fn find_user(rootfs: str, word: str) -> User needs { System } fails { Troubl
     let found = false
     for f in users {
         if f.len() >= 4 && (f[0] == parts[0] || f[2] == parts[0]) {
-            user.uid = number(f[2], "user")?.to_u32()
-            user.gid = number(f[3], "group")?.to_u32()
+            user.uid = owner_number(f[2], "user")?
+            user.gid = owner_number(f[3], "group")?
             name = f[0].clone()
             found = true
             break
         }
     }
-    if !found { user.uid = (std.num.parse_u64(parts[0]) catch { _ => fail trouble("the image has no user \"${parts[0]}\"") }).to_u32() }
+    if !found { user.uid = owner_number(parts[0], "user") catch { Trouble { .. } => fail trouble("the image has no user \"${parts[0]}\"") } }
     if parts.len() > 1 {
         let known = false
-        for f in groups { if f.len() >= 3 && f[0] == parts[1] { user.gid = number(f[2], "group")?.to_u32(); known = true; break } }
-        if !known { user.gid = (std.num.parse_u64(parts[1]) catch { _ => fail trouble("the image has no group \"${parts[1]}\"") }).to_u32() }
+        for f in groups { if f.len() >= 3 && f[0] == parts[1] { user.gid = owner_number(f[2], "group")?; known = true; break } }
+        if !known { user.gid = owner_number(parts[1], "group") catch { Trouble { .. } => fail trouble("the image has no group \"${parts[1]}\"") } }
         user.groups = [user.gid]
         return user
     }
     user.groups = [user.gid]
-    for f in groups { if f.len() >= 4 && f[3].split(",").contains(name) && f[2] != "${user.gid}" { user.groups.push(number(f[2], "group")?.to_u32()) } }
+    for f in groups { if f.len() >= 4 && f[3].split(",").contains(name) && f[2] != "${user.gid}" { user.groups.push(owner_number(f[2], "group")?) } }
     user
 }
 
