@@ -128,7 +128,12 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     code?
 }
 
-/// Starts the process that carries the connections to all TCP ports.
+/// How many processes carry the connections to one container's ports.
+priv const CARRIERS: u64 = 2
+/// Their user, which owns nothing. Not the one of sandboxes that share nothing.
+priv const CARRIER_USER: u32 = 65532
+
+/// Starts a process that carries the connections to all TCP ports.
 priv fn start_carrier(e: Engine, c: Container, doors: Vec<(i32, u16)>, most: u64) -> i32 needs { System } fails { Trouble } {
     let keeper = my_pid()
     let helper = fork_now()?
@@ -141,7 +146,7 @@ priv fn start_carrier(e: Engine, c: Container, doors: Vec<(i32, u16)>, most: u64
         // It only needs the sockets it has and new ones, so it gives up every right of root first, and its user
         // too, since root may signal and read what belongs to root. Nothing it starts could get them back.
         let _ = control("set no_new_privs", 38, 1)?
-        let other = try become(NOBODY, NOBODY, .Some([]))
+        let other = try become(CARRIER_USER, CARRIER_USER, .Some([]))
         // Without root that user may not exist here.
         if !in_user_ns() { other? }
         set_caps(0, 0, 0)?
@@ -233,8 +238,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
     let falls: u64 = 0
     let fallen = std.time.Timer.start()
     let crew: Vec<i32> = []
-    let crew_size = std.num.parse_u64(std.sys.Env.var("BLOODMAN_CARRIERS") ?? "2") ?? 2
-    if by_cardio { for _ in 0..crew_size { let one = start_carrier(e, c, doors, MOST_VISITORS / crew_size)?; crew.push(one); helpers.push(one) } }
+    if by_cardio { for _ in 0..CARRIERS { let one = start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)?; crew.push(one); helpers.push(one) } }
     for i in 0..mailboxes.len() {
         let helper = fork_now()?
         if helper == 0 {
@@ -332,8 +336,8 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
         }
         if over is .Some(code) { if quiet { for fd in [out, err] { if fd >= 0 { close_fd(fd) } }; return code } else { continue } }
         // The pause doubles each time, up to half a minute.
-        if by_cardio && over is .None && crew.len() < crew_size && fallen.elapsed_ms() >= std.num.min<u64>(50 << std.num.min<u64>(falls, 10), 30_000) {
-            if (try start_carrier(e, c, doors, MOST_VISITORS / crew_size)) is .Ok(one) { crew.push(one); helpers.push(one) } else { falls += 1; fallen = std.time.Timer.start() }
+        if by_cardio && over is .None && crew.len() < CARRIERS && fallen.elapsed_ms() >= std.num.min<u64>(50 << std.num.min<u64>(falls, 10), 30_000) {
+            if (try start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)) is .Ok(one) { crew.push(one); helpers.push(one) } else { falls += 1; fallen = std.time.Timer.start() }
         }
         while reap_one(false) is .Some((who, code)) { 
             if who == pid { over = .Some(code); continue }
