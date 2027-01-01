@@ -52,6 +52,11 @@ jobs:
         run: |
           lscpu | grep 'Model name'; uname -r; free -m | head -2
           python3 -I e2e/rivals/bench.py --bloodman /usr/local/bin/bloodman --kernel "$KERNEL" --tools "bloodman${SBX:-},cf-container,cf-shell" --out sandboxes.json
+      - name: Where the time of a command goes
+        if: always()
+        run: |
+          sudo apt-get install -y -qq strace
+          python3 -I e2e/rivals/where.py --bloodman /usr/local/bin/bloodman --kernel "$KERNEL"
       - if: always()
         run: python3 -c 'import json; print(json.dumps(json.load(open("sandboxes.json"))))'
       - if: always()
