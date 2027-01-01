@@ -77,7 +77,7 @@ gh attestation verify bloodman-linux-x86_64.tar.gz -R juanpalopez/bloodman
 | Container networks | `ip` and `iptables` |
 | Sandboxes | QEMU for your processor, `qemu-img`, `mkfs.ext4`, `xz`, and a kernel with its modules |
 | Fast sandboxes | `/dev/kvm`, which means a real machine or nested virtualization |
-| Building | Blood 0.0.29 and musl |
+| Building | Blood 0.0.30 and musl |
 
 On Windows, use a Linux virtual machine. On ARM64 Linux, Bloodman has had far less testing than on x86-64.
 
@@ -86,7 +86,7 @@ On Windows, use a Linux virtual machine. On ARM64 Linux, Bloodman has had far le
 On Linux, install musl (`sudo apt install musl-dev` on Debian or Ubuntu) and Blood, get the source, and build:
 
 ```bash
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.29
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 
 git clone https://github.com/juanpalopez/bloodman
