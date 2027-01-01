@@ -111,8 +111,10 @@ Bloodman saves the name of the variable and never the key, so the variable must 
 System directories such as `/`, `/etc` and `/usr` can't be shared as a whole.
 
 > [!CAUTION]
-> What a program writes in your project runs with your rights if you run it later. Before you build, commit or open an editor there, look at what changed, including `.git/hooks` and package scripts.
+> What a program writes in your project runs with your rights if you run it later. That includes the scripts in `.git/hooks` and commands set in `.git/config`, which Git can start even for `git status`. Nothing in version 0.1.0 prevents this. For a Git project, [share a copy](agents.md#make-a-copy-of-the-project).
 
 ## Size it
 
 `--memory` is half of your machine's memory by default, and at most 4 GB. `--cpus` is all of them, and at most 4. The disk can grow to 64 GB and takes only the space it uses.
+
+Reading and writing many small files is slower in the shared directory than on the sandbox's own disk. Keep caches and build output outside the shared directory where you can.

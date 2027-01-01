@@ -5,12 +5,22 @@ This page sets up Claude Code in a [sandbox](sandboxes.md). Any agent works the 
 > [!NOTE]
 > Tested with version 0.1.0: installing Claude Code 2.1.358 this way, starting it, and its requests reaching Anthropic's API through the proxy. That test used a made-up key, so a full session with a real key is still to be tried.
 
-## Start the sandbox
+## Make a copy of the project
 
-From the project the agent should work on:
+An agent can change everything in the directory it gets, including `.git`. A script it leaves in `.git/hooks`, or a command in `.git/config`, would run on your machine the next time you use Git there. So give it a copy, and keep your own:
 
 ```bash
-cd ~/my-project
+git clone --no-hardlinks ~/my-project ~/my-project-agent
+```
+
+`--no-hardlinks` matters. Without it, both copies share files on the disk.
+
+## Start the sandbox
+
+From the copy:
+
+```bash
+cd ~/my-project-agent
 export ANTHROPIC_API_KEY=...
 sudo -E bloodman sandbox run -d --name agent --allow dev --key anthropic --memory 4g node:22
 ```
@@ -53,20 +63,23 @@ sudo bloodman sandbox allow agent docs.example.net
 
 ## When it is done
 
-Look at the changes from outside, before you run anything in the project:
+Ask the agent to commit its work. Then fetch it into your own project and read it there:
 
 ```bash
-git status
-git diff
-ls -la .git/hooks
+cd ~/my-project
+git fetch ~/my-project-agent
+git diff HEAD FETCH_HEAD
+git merge FETCH_HEAD
 ```
 
-Then keep the sandbox for next time with `bloodman stop agent`, or delete it with `bloodman rm -f agent`. Your project stays either way.
+Fetching brings the commits, not the copy's hooks or settings. Don't run Git or anything else on your machine inside the copy, not even `git status`. Read scripts and package files in the diff with care, because they run when you build.
+
+Keep the sandbox for next time with `bloodman stop agent`, or delete it with `bloodman rm -f agent`. Both directories stay either way.
 
 ## What can still go wrong
 
 The sandbox limits what an agent can touch, not what it does with what it has.
 
-- It can change or delete everything in the shared directory. Commit your work first.
+- It can change or delete everything in the shared directory. With a copy, that isn't your own project.
 - It can send anything it can read to any host you allow. GitHub is in `dev`, and anyone can have an account there. For secret code, allow single hosts instead of `dev`.
 - It can spend money on your API key. Use a key with a spending limit.

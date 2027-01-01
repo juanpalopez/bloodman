@@ -11,7 +11,7 @@ SITE = Path(__file__).resolve().parent
 DOCS = SITE.parent
 NAV = [
     ("Start", ["index", "install", "containers", "sandboxes", "agents"]),
-    ("Go further", ["docker", "oci", "how-it-works"]),
+    ("Go further", ["docker", "oci", "how-it-works", "compare"]),
     ("Look up", ["commands", "security", "troubleshooting"]),
 ]
 HOME_TITLE = "Containers, and sandboxes for AI agents"

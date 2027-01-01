@@ -11,7 +11,7 @@
 
 ## What a sandbox doesn't protect
 
-- **The shared directory.** The program can change everything in it, including `.git/hooks` and scripts you may run later. Look at the changes first, or share it with `:ro`.
+- **The shared directory.** The program can change everything in it, including `.git/hooks`, `.git/config` and scripts you may run later. We tested this: a planted Git hook is not stopped. [Share a copy](agents.md#make-a-copy-of-the-project), or share it with `:ro`.
 - **What it can read, it can send.** Any allowed host can receive it.
 - **A host is a name.** The proxy trusts the name a program asks for, and doesn't look inside encrypted traffic. Through an allowed host that serves many sites, such as a CDN, a program may reach others.
 - **Logins made inside.** Only `--key` keeps a secret out.

@@ -22,6 +22,8 @@ hello
 | Use it as the runtime underneath Docker | `bloodman-runc` | [Use it under Docker](docker.md) |
 | Start a container from an OCI bundle | `bloodman oci run` | [OCI runtime](oci.md) |
 
+[How it compares](compare.md) sets its sandboxes beside others.
+
 ## Container or sandbox?
 
 Both start from the same images. They differ in what stands between the program and your machine.
@@ -29,7 +31,6 @@ Both start from the same images. They differ in what stands between the program 
 | | Container | Sandbox |
 | --- | --- | --- |
 | Kernel | Yours, shared | Its own, in a virtual machine |
-| Starts in | Well under a second | 4 to 5 seconds without `/dev/kvm`; not measured with it |
 | Your files | Only the volumes you name | One directory, by default the current one |
 | Network | Open, unless you turn it off | Closed, except for hosts you allow |
 | API keys | Visible inside if you pass them | Can stay outside, added by a proxy |
