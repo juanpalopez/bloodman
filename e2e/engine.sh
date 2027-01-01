@@ -1,0 +1,58 @@
+#!/bin/bash
+# Runs containers with Bloodman's own engine and checks what they do.
+# usage: e2e/engine.sh out/bloodman    (as root, with access to Docker Hub)
+V=$(realpath "$1")
+export BLOODMAN_DATA=${BLOODMAN_DATA:-$(mktemp -d /tmp/bloodman-engine.XXXX)}
+pass=0; all=0
+check() { # name, what it should be, what it is
+  all=$((all + 1))
+  if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok    $1"; else echo "FAIL  $1"; echo "  want: $2"; echo "  got:  $3"; fi
+}
+"$V" pull alpine 2>/dev/null >/dev/null || { echo "cannot pull alpine"; exit 1; }
+
+check "output" "hello" "$("$V" run --rm alpine echo hello 2>&1)"
+"$V" run --rm alpine sh -c 'echo out; echo err >&2; exit 7' >/tmp/o.$$ 2>/tmp/e.$$
+check "exit code" 7 $?
+check "both streams" "out err" "$(cat /tmp/o.$$) $(cat /tmp/e.$$)"; rm -f /tmp/o.$$ /tmp/e.$$
+check "input" "typed" "$(echo typed | "$V" run --rm -i alpine cat)"
+check "no input unless asked" "" "$(echo typed | "$V" run --rm alpine cat)"
+check "missing program" 127 "$("$V" run --rm alpine nothere >/dev/null 2>&1; echo $?)"
+check "environment and directory" "b /usr" "$("$V" run --rm -e A=b -w /usr alpine sh -c 'echo $A $PWD')"
+check "user by name" "uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)" "$("$V" run --rm -u nobody alpine id)"
+check "no power for other users" "CapEff:	0000000000000000" "$("$V" run --rm -u nobody alpine grep CapEff /proc/self/status)"
+check "its own processes only" 1 "$("$V" run --rm alpine sh -c 'echo $$')"
+check "memory limit" 67108864 "$("$V" run --rm -m 64m alpine sh -c 'cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null')"
+check "read-only root" "Read-only file system" "$("$V" run --rm --read-only alpine touch /x 2>&1 | sed 's/.*: //')"
+check "terminal" "/dev/pts/0" "$(script -qec "$V run --rm -it alpine tty" /dev/null </dev/null | tr -d '\r')"
+
+mkdir -p "$BLOODMAN_DATA/share"; echo shared >"$BLOODMAN_DATA/share/f"
+check "volume" "shared" "$("$V" run --rm -v "$BLOODMAN_DATA/share:/s" alpine cat /s/f)"
+check "read-only volume" "Read-only file system" "$("$V" run --rm -v "$BLOODMAN_DATA/share:/s:ro" alpine touch /s/g 2>&1 | sed 's/.*: //')"
+check "named volume keeps files" "kept" "$("$V" run --rm -v box:/b alpine sh -c 'echo kept >/b/f'; "$V" run --rm -v box:/b alpine cat /b/f)"
+check "changes stay in the container" "" "$("$V" run --rm alpine touch /new; "$V" run --rm alpine ls /new 2>/dev/null)"
+
+"$V" run -d --name web -p 127.0.0.1:18080:80 alpine sh -c 'echo started; while true; do printf "HTTP/1.0 200 OK\r\n\r\nweb works" | nc -l -p 80; done' >/dev/null
+sleep 0.5
+check "published port" "web works" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18080/)"
+ip=$("$V" inspect web | sed -n 's/.*"ip": "\(.*\)".*/\1/p')
+check "from another container" "web works" "$("$V" run --rm alpine sh -c "wget -qO- http://$ip/")"
+check "no network" "1" "$("$V" run --rm --network none alpine sh -c 'ls /sys/class/net | wc -l')"
+check "ps" "web running" "$("$V" ps | awk 'NR == 2 { for (i = 1; i <= NF; i++) if ($i == "running") print $NF, $i }')"
+check "logs" "started" "$("$V" logs web | head -1)"
+check "exec" "x root" "$("$V" exec -e X=x web sh -c 'echo $X $(whoami)')"
+check "exec exit code" 5 "$("$V" exec web sh -c 'exit 5'; echo $?)"
+check "exec input" "typed" "$(echo typed | "$V" exec -i web cat)"
+check "same name twice" 1 "$("$V" run --name web alpine true >/dev/null 2>&1; echo $?)"
+check "rm needs force" 1 "$("$V" rm web >/dev/null 2>&1; echo $?)"
+"$V" exec web touch /mark
+check "stop" "web" "$("$V" stop -t 1 web)"
+check "status after stop" "exited (137)" "$("$V" ps -a | grep -o 'exited ([0-9?]*)')"
+"$V" start web >/dev/null
+check "start keeps files" "/mark" "$("$V" exec web ls /mark)"
+check "rm --force" "web" "$("$V" rm -f web)"
+
+for i in 1 2 3 4 5 6; do "$V" run --rm alpine echo "$i" & done >"$BLOODMAN_DATA/many"; wait
+check "six at once" "1 2 3 4 5 6" "$(sort "$BLOODMAN_DATA/many" | tr '\n' ' ' | sed 's/ $//')"
+check "nothing left" "0 0 0" "$(ls "$BLOODMAN_DATA/containers" | wc -l) $(grep -c "$BLOODMAN_DATA" /proc/mounts) $(ls /sys/class/net | grep -c ^vs)"
+echo; echo "$pass of $all passed"
+[ "$pass" = "$all" ]

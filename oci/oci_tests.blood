@@ -1,0 +1,34 @@
+namespace bloodman
+
+priv const X86: u32 = 0xc000003e
+
+test "the filter answers as its rules say" {
+    let s = Seccomp {
+        default_action: "SCMP_ACT_ALLOW",
+        syscalls: [
+            SyscallRule { names: ["mkdir"], action: "SCMP_ACT_ERRNO", errno: .Some(13) },
+            SyscallRule { names: ["personality"], action: "SCMP_ACT_ERRNO", errno: .Some(1), args: [SyscallArg { index: 0, value: 8, op: "SCMP_CMP_EQ" }] },
+        ],
+    }
+    let code = compile_seccomp(s, false)?
+    assert run_filter(code, X86, 83, []) == 0x5000d
+    assert run_filter(code, X86, 84, []) == 0x7fff0000
+    assert run_filter(code, X86, 135, [8]) == 0x50001
+    assert run_filter(code, X86, 135, [9]) == 0x7fff0000
+    // Another architecture numbers its calls differently, so none may pass.
+    assert run_filter(code, 0x40000003, 84, []) != 0x7fff0000
+}
+
+test "the usual filter stops new namespaces and lets threads start" {
+    let code = compile_seccomp(usual_seccomp(), false)?
+    assert run_filter(code, X86, 56, [0x10000000]) == 0x50001
+    assert run_filter(code, X86, 56, [0x3d0f00]) == 0x7fff0000
+    assert run_filter(code, X86, 435, []) == 0x50026
+    assert run_filter(code, X86, 165, []) == 0x50001
+    assert run_filter(code, X86, 0, []) == 0x7fff0000
+}
+
+test "a null field means the same as none" {
+    assert without_nulls("{\"a\": null, \"b\": [1, null], \"c\": {\"d\": null}}")? == "{\"b\":[1,null],\"c\":{}}"
+    assert parse_spec("{\"ociVersion\": \"1.0.2\", \"hooks\": null, \"linux\": {\"namespaces\": null}}")?.hooks is .None
+}

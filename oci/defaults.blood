@@ -1,0 +1,84 @@
+/// The config of an ordinary container: what it may do unless someone says otherwise.
+namespace bloodman
+
+/// The capabilities Docker gives by default.
+pub const USUAL_CAPS: [str; 14] = [
+    "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FSETID", "CAP_FOWNER", "CAP_MKNOD", "CAP_NET_RAW", "CAP_SETGID", "CAP_SETUID",
+    "CAP_SETFCAP", "CAP_SETPCAP", "CAP_NET_BIND_SERVICE", "CAP_SYS_CHROOT", "CAP_KILL", "CAP_AUDIT_WRITE",
+]
+
+pub fn usual_caps() -> Caps {
+    let all: Vec<str> = [c.clone() for c in USUAL_CAPS]
+    Caps { bounding: all.clone(), effective: all.clone(), permitted: all }
+}
+
+priv fn mounted(kind: str, destination: str, options: str) -> Mount {
+    Mount { destination: destination.clone(), kind: kind.clone(), source: kind.clone(), options: options.split(",") }
+}
+
+pub fn usual_mounts() -> Vec<Mount> {
+    [
+        mounted("proc", "/proc", "nosuid,noexec,nodev"),
+        mounted("tmpfs", "/dev", "nosuid,strictatime,mode=755,size=65536k"),
+        mounted("devpts", "/dev/pts", "nosuid,noexec,newinstance,ptmxmode=0666,mode=0620,gid=5"),
+        mounted("sysfs", "/sys", "nosuid,noexec,nodev,ro"),
+        mounted("cgroup", "/sys/fs/cgroup", "nosuid,noexec,nodev,ro"),
+        mounted("mqueue", "/dev/mqueue", "nosuid,noexec,nodev"),
+        mounted("tmpfs", "/dev/shm", "nosuid,noexec,nodev,mode=1777,size=65536k"),
+    ]
+}
+
+/// Files of the kernel that tell too much about the machine.
+pub fn usual_masked() -> Vec<str> {
+    [
+        "/proc/acpi", "/proc/asound", "/proc/interrupts", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug",
+        "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/devices/virtual/powercap", "/sys/firmware",
+    ]
+}
+
+pub fn usual_read_only() -> Vec<str> { ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"] }
+
+/// System calls that reach parts of the kernel no ordinary program needs, and where many escapes began.
+/// It names what is refused, not what is allowed, so it is weaker than Docker's own profile.
+pub fn usual_seccomp() -> Seccomp {
+    let refused: Vec<str> = [
+        "acct", "add_key", "bpf", "clock_adjtime", "clock_settime", "create_module", "delete_module", "finit_module",
+        "fsconfig", "fsmount", "fsopen", "fspick", "get_kernel_syms", "get_mempolicy", "init_module", "io_uring_enter",
+        "io_uring_register", "io_uring_setup", "ioperm", "iopl", "kcmp", "kexec_file_load", "kexec_load", "keyctl", "lookup_dcookie",
+        "mbind", "mount", "mount_setattr", "move_mount", "move_pages", "name_to_handle_at", "nfsservctl", "open_by_handle_at",
+        "open_tree", "perf_event_open", "pivot_root", "process_vm_readv", "process_vm_writev", "ptrace", "query_module",
+        "quotactl", "quotactl_fd", "reboot", "request_key", "set_mempolicy", "setns", "settimeofday", "stime", "swapoff",
+        "swapon", "_sysctl", "sysfs", "umount2", "unshare", "uselib", "userfaultfd", "ustat", "vhangup",
+    ]
+    let namespaces = SyscallArg { index: 0, value: 0x7e020000, value_two: 0, op: "SCMP_CMP_MASKED_EQ" }
+    Seccomp {
+        default_action: "SCMP_ACT_ALLOW"
+        syscalls: [
+            SyscallRule { names: refused, action: "SCMP_ACT_ERRNO", errno: .Some(1) },
+            // `clone` may not make namespaces. `clone3` hides its flags from the filter, and programs
+            // that are told it is missing fall back to `clone`.
+            SyscallRule { names: ["clone"], action: "SCMP_ACT_ALLOW", args: [namespaces] },
+            SyscallRule { names: ["clone"], action: "SCMP_ACT_ERRNO", errno: .Some(1), args: [SyscallArg { index: 0, value: 0, op: "SCMP_CMP_GE" }] },
+            SyscallRule { names: ["clone3"], action: "SCMP_ACT_ERRNO", errno: .Some(38) },
+        ]
+    }
+}
+
+pub fn example_spec() -> Spec {
+    Spec {
+        process: .Some(Process {
+            terminal: true, args: ["sh"], env: ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TERM=xterm"],
+            capabilities: .Some(usual_caps()), no_new_privileges: true,
+        })
+        root: .Some(Root { path: "rootfs", readonly: true })
+        hostname: "bloodman"
+        mounts: usual_mounts()
+        linux: LinuxPart {
+            namespaces: [Namespace { kind: k.clone() } for k in ["pid", "network", "ipc", "uts", "mount", "cgroup"]]
+            resources: .Some(Resources { devices: [DeviceRule { allow: false, access: "rwm" }] })
+            seccomp: .Some(usual_seccomp())
+            masked: usual_masked()
+            read_only: usual_read_only()
+        }
+    }
+}

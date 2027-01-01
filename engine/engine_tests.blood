@@ -1,0 +1,51 @@
+namespace bloodman
+
+test "sizes and CPUs" {
+    assert parse_size("512m")? == 536870912
+    assert parse_size("2GB")? == 2147483648
+    assert parse_size("100")? == 100
+    assert parse_cpus("1.5")? == 150000
+    for bad in ["", "0", "x", "-1m", "99999999999g"] { assert (try parse_size(bad)).is_err() }
+    for bad in ["", "0", "1.2.3", "x"] { assert (try parse_cpus(bad)).is_err() }
+}
+
+test "volumes and ports" {
+    assert parse_volume("/a:/b:ro")?.read_only
+    assert !parse_volume("box:/b")?.read_only
+    for bad in ["/a", "/a:b", "/a:/", "/a:/b:x", "a/b:/c", ":/b"] { assert (try parse_volume(bad)).is_err() }
+    let p = parse_port("127.0.0.1:8080:80")?
+    assert p.address == 0x7f000001
+    assert p.outside == 8080
+    assert p.inside == 80
+    for bad in ["80", "0:80", "80:70000", "a:1:2", "53:53/udp"] { assert (try parse_port(bad)).is_err() }
+}
+
+test "capabilities are added and dropped" {
+    assert choose_caps([], [])?.len() == USUAL_CAPS.len()
+    assert choose_caps(["net_admin"], ["ALL"])? == ["CAP_NET_ADMIN"]
+    assert !choose_caps(["ALL"], ["SYS_ADMIN"])?.contains("CAP_SYS_ADMIN")
+    assert (try choose_caps(["NOTHING"], [])).is_err()
+}
+
+test "a later variable replaces an earlier one" {
+    let env: Vec<str> = ["A=1", "B=2"]
+    add_env(mut env, "A=3")
+    assert env == ["B=2", "A=3"]
+}
+
+test "name servers that only this machine can ask are left out" {
+    assert resolver_for("nameserver 127.0.0.53\nsearch x\n", "") == "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
+    assert resolver_for("nameserver 127.0.0.53\n", "nameserver 9.9.9.9\n") == "nameserver 9.9.9.9\n"
+    assert resolver_for("nameserver 127.0.0.1\nnameserver 10.0.0.2\n", "") == "nameserver 10.0.0.2\n"
+}
+
+test "options may be joined, and a command keeps its own" {
+    let w = split_words(["-itv", "/a:/b", "-e", "A=1", "--env=B=2", "img", "-x", "--rm"], "interactive tty rm", "volume env", "i=interactive t=tty v=volume e=env", 1)?
+    assert w.has("tty")
+    assert w.has("interactive")
+    assert !w.has("rm")
+    assert w.all("env") == ["A=1", "B=2"]
+    assert w.get("volume") == "/a:/b"
+    assert w.rest == ["img", "-x", "--rm"]
+    for bad in ["--nope", "-z", "-e"] { assert (try split_words([bad.clone()], "tty", "env", "t=tty e=env", 1)).is_err() }
+}

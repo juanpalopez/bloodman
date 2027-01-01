@@ -1,0 +1,19 @@
+Package {
+    name: "bloodman"
+    version: "0.1.0"
+    toolchain: "0.0.29"
+    entry: "bloodman.main"
+    deps: []
+    ffi: Ffi {
+        // The calls a container is made of. They are declared in sys/linux.blood.
+        symbols: [
+            "fork", "_exit", "waitpid", "kill", "getpid", "setsid",
+            "unshare", "setns", "mount", "umount2", "pivot_root", "chroot", "chdir", "fchdir",
+            "sethostname", "setdomainname", "umask",
+            "setresuid", "setresgid", "setgroups", "capset", "prctl", "setrlimit",
+            "mknod", "mkdirat", "rmdir", "chmod", "lchown", "fchown", "symlink", "link", "sync", "ftruncate", "reboot", "flock", "shutdown", "lsetxattr", "getcwd",
+            "open", "openat", "close", "read", "write", "dup3", "fcntl", "socketpair", "pipe2", "poll", "ioctl",
+            "memfd_create", "sendmsg", "recvmsg", "malloc", "free", "memcpy", "syscall"
+        ]
+    }
+}

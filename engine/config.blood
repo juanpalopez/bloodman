@@ -1,0 +1,180 @@
+/// Turns an image and the wishes of a person into the OCI config of a container.
+namespace bloodman
+
+/// A user as images and `--user` write it: a name or number, and after a colon a group.
+pub fn find_user(rootfs: str, word: str) -> User needs { System } fails { Trouble } {
+    let parts = (if word == "" { "0" } else { word.clone() }).split(":")
+    let users = read_list(rootfs, "etc/passwd")
+    let groups = read_list(rootfs, "etc/group")
+    let user = User {}
+    let name = parts[0].clone()
+    let found = false
+    for f in users {
+        if f.len() >= 4 && (f[0] == parts[0] || f[2] == parts[0]) {
+            user.uid = number(f[2], "user")?.to_u32()
+            user.gid = number(f[3], "group")?.to_u32()
+            name = f[0].clone()
+            found = true
+            break
+        }
+    }
+    if !found { user.uid = (std.num.parse_u64(parts[0]) catch { _ => fail trouble("the image has no user \"${parts[0]}\"") }).to_u32() }
+    if parts.len() > 1 {
+        let known = false
+        for f in groups { if f.len() >= 3 && f[0] == parts[1] { user.gid = number(f[2], "group")?.to_u32(); known = true; break } }
+        if !known { user.gid = (std.num.parse_u64(parts[1]) catch { _ => fail trouble("the image has no group \"${parts[1]}\"") }).to_u32() }
+        user.groups = [user.gid]
+        return user
+    }
+    user.groups = [user.gid]
+    for f in groups { if f.len() >= 4 && f[3].split(",").contains(name) && f[2] != "${user.gid}" { user.groups.push(number(f[2], "group")?.to_u32()) } }
+    user
+}
+
+/// The lines of a file such as /etc/passwd. Links in the image cannot lead out of it.
+priv fn read_list(rootfs: str, path: str) -> Vec<Vec<str>> needs { System } {
+    let root = open_fd(rootfs, O_PATH) catch { Trouble { .. } => return [] }
+    defer close_fd(root)
+    let fd = open_inside(root, path, O_RDONLY | O_NONBLOCK) catch { std.os.Errno { .. } => return [] }
+    defer close_fd(fd)
+    let text: std.bytes.Bytes = std.bytes.Bytes.new()
+    let part = [0u8; 16384]
+    loop {
+        let n = read_fd(fd, mut part)
+        if n == 0 || text.len() > 1 << 20 { break }
+        text.push_bytes(part[..n])
+    }
+    [l.split(":") for l in std.text.from_utf8_lossy(text.view_of()).split("\n") if l != ""]
+}
+
+/// Reads `512m`, `2g` or a number of bytes.
+pub fn parse_size(word: str) -> i64 fails { Trouble } {
+    let low = word.lower()
+    let unit: u64 = 1
+    if low.ends_with("b") { low = low[..low.len() - 1].clone() }
+    for (letter, size) in [("k", 1u64 << 10), ("m", 1u64 << 20), ("g", 1u64 << 30)] {
+        if low.ends_with(letter) { unit = size; low = low[..low.len() - 1].clone(); break }
+    }
+    let n = number(low, "size")?
+    if n == 0 || n > 1 << 30 && unit > 1 << 20 { fail trouble("\"$word\" is not a sensible size") }
+    (n * unit).to_i64()
+}
+
+/// `0.5` as the microseconds of each 100 milliseconds.
+pub fn parse_cpus(word: str) -> i64 fails { Trouble } {
+    let parts = word.split(".")
+    let whole = number(parts[0], "cpu")?
+    let rest: u64 = 0
+    if parts.len() > 1 {
+        let digits = "${parts[1]}00000"[..5].clone()
+        rest = number(digits, "cpu")?
+    }
+    if parts.len() > 2 || whole > 100_000 || whole * 100_000 + rest < 1000 { fail trouble("\"$word\" is not a number of CPUs") }
+    (whole * 100_000 + rest).to_i64()
+}
+
+pub struct Volume { pub source: str, pub target: str, pub read_only: bool }
+
+/// Reads `/here:/there`, `name:/there`, either with `:ro`.
+pub fn parse_volume(word: str) -> Volume fails { Trouble } {
+    let p = word.split(":")
+    let bad = p.len() < 2 || p.len() > 3 || p[0] == "" || !p[1].starts_with("/") || p[1] == "/"
+    if bad || (p.len() == 3 && p[2] != "ro" && p[2] != "rw") { fail trouble("\"$word\" should look like /here:/there or name:/there, with :ro to keep it from being changed") }
+    if !p[0].starts_with("/") && !p[0].starts_with(".") { check_id(p[0])? }
+    Volume { source: p[0].clone(), target: p[1].clone(), read_only: p.len() == 3 && p[2] == "ro" }
+}
+
+priv fn full_caps(names: Vec<str>) -> Vec<str> {
+    [if n.upper().starts_with("CAP_") || n.upper() == "ALL" { n.upper() } else { "CAP_${n.upper()}" } for n in names]
+}
+
+/// The capabilities left after `--cap-add` and `--cap-drop`.
+pub fn choose_caps(add: Vec<str>, drop: Vec<str>) -> Vec<str> fails { Trouble } {
+    let more = full_caps(add)
+    let less = full_caps(drop)
+    let out: Vec<str> = []
+    for c in CAPS {
+        let name = "CAP_$c"
+        let usual = false
+        for u in USUAL_CAPS { if u == name { usual = true } }
+        if (usual && !less.contains("ALL") && !less.contains(name)) || more.contains(name) || (more.contains("ALL") && !less.contains(name)) { out.push(name) }
+    }
+    for n in joined(more, less) {
+        let known = n == "ALL"
+        for c in CAPS { if n == "CAP_$c" { known = true } }
+        if !known { fail trouble("there is no capability $n") }
+    }
+    out
+}
+
+pub fn bound(source: str, target: str, read_only: bool) -> Mount {
+    let options: Vec<str> = ["rbind", "rprivate"]
+    if read_only { options.push("rro") }
+    Mount { destination: target.clone(), kind: "bind", source: source.clone(), options }
+}
+
+/// The config for `c`, whose files are mounted at `rootfs` already.
+pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System } fails { Trouble } {
+    let w = c.wishes
+    let args: Vec<str> = []
+    if w.entrypoint is .Some(own) { args = joined(own, w.command) } else {
+        args = joined(c.defaults.entrypoint, if w.command.is_empty() { c.defaults.cmd.clone() } else { w.command.clone() })
+    }
+    if args.is_empty() { fail trouble("the image names no command, so say which one to run") }
+    let user = find_user(rootfs, if w.user != "" { w.user.clone() } else { c.defaults.user.clone() })?
+    let env: Vec<str> = []
+    for v in ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOSTNAME=${w.hostname}"] { add_env(mut env, v) }
+    if w.tty { add_env(mut env, "TERM=xterm") }
+    for v in c.defaults.env { add_env(mut env, v) }
+    for v in w.env { add_env(mut env, v) }
+    let cwd = if w.cwd != "" { w.cwd.clone() } else if c.defaults.cwd != "" { c.defaults.cwd.clone() } else { "/" }
+    if !cwd.starts_with("/") { fail trouble("the working directory \"$cwd\" is not an absolute path") }
+    let caps = choose_caps(w.cap_add, w.cap_drop)?
+    let plain = user.uid != 0
+    let process = Process {
+        terminal: w.tty, args, env, cwd, user, no_new_privileges: w.no_new_privileges,
+        // Another user than root starts without them, and gets them back only from a setuid program.
+        capabilities: .Some(Caps { bounding: caps.clone(), effective: if plain { [] } else { caps.clone() }, permitted: if plain { [] } else { caps.clone() } }),
+    }
+
+    let box = box_of(e, c.id)
+    let mounts = usual_mounts()
+    for f in ["resolv.conf", "hosts", "hostname"] { mounts.push(bound("$box/$f", "/etc/$f", false)) }
+    for v in w.volumes {
+        let vol = parse_volume(v)?
+        let source = vol.source.clone()
+        if !source.starts_with("/") { source = "${e.data}/volumes/$source"; make_dirs(source)? }
+        if !(std.sys.Fs.exists(source) ?? false) { fail trouble("$source, which should show as ${vol.target}, does not exist") }
+        mounts.push(bound(source, vol.target, vol.read_only))
+    }
+
+    let kinds: Vec<str> = ["pid", "ipc", "uts", "mount", "cgroup"]
+    if w.network != "host" { kinds.push("network") }
+    Spec {
+        process: .Some(process), root: .Some(Root { path: rootfs.clone(), readonly: w.read_only }), hostname: w.hostname.clone(), mounts,
+        linux: LinuxPart {
+            namespaces: [Namespace { kind: k.clone() } for k in kinds], cgroup: "/bloodman/${c.id}",
+            resources: .Some(Resources {
+                devices: [DeviceRule { allow: false, access: "rwm" }], memory: .Some(Memory { limit: w.memory, swap: w.memory }),
+                cpu: if w.cpus == "" { .None } else { .Some(Cpu { quota: .Some(parse_cpus(w.cpus)?), period: .Some(100_000) }) },
+                pids: .Some(Pids { limit: .Some(w.pids) }),
+            }),
+            sysctl: if w.network == "host" { Map.new() } else { ports_for_all() },
+            seccomp: .Some(usual_seccomp()), masked: usual_masked(), read_only: usual_read_only(),
+        },
+    }
+}
+
+/// Lets any user in the container listen on ports below 1024, as Docker does.
+priv fn ports_for_all() -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    m.insert("net.ipv4.ip_unprivileged_port_start", "0")
+    m
+}
+
+/// Adds `NAME=value` in place of an older value of the same name.
+pub fn add_env(mut env: Vec<str>, line: str) {
+    let name = line.split("=")[0].clone()
+    env = [v.clone() for v in env if v.split("=")[0] != name]
+    env.push(line.clone())
+}

@@ -1,0 +1,118 @@
+/// The containers people make with `bloodman run`: what is kept of each, and where.
+namespace bloodman
+
+/// What the command line asked for.
+@derive(std.Json)
+pub struct Wishes {
+    pub command: Vec<str> = []
+    /// Set when `--entrypoint` was given, which also drops the image's own command.
+    pub entrypoint: Option<Vec<str>> = .None
+    pub env: Vec<str> = []
+    pub cwd: str = ""
+    pub user: str = ""
+    pub hostname: str = ""
+    pub volumes: Vec<str> = []
+    pub publish: Vec<str> = []
+    /// `bridge`, `none` or `host`.
+    pub network: str = "bridge"
+    pub memory: Option<i64> = .None
+    pub cpus: str = ""
+    pub pids: i64 = 2048
+    pub cap_add: Vec<str> = []
+    pub cap_drop: Vec<str> = []
+    pub read_only: bool = false
+    pub no_new_privileges: bool = false
+    pub tty: bool = false
+    pub interactive: bool = false
+    pub remove: bool = false
+    /// Set for a sandbox, which is a container around a virtual machine.
+    pub sandbox: Option<SandboxWishes> = .None
+}
+
+@derive(std.Json)
+pub struct Container {
+    pub id: str = ""
+    pub name: str = ""
+    pub image: str = ""
+    pub image_id: str = ""
+    pub layers: Vec<str> = []
+    pub defaults: ImageDefaults = ImageDefaults {}
+    pub created: str = ""
+    pub wishes: Wishes = Wishes {}
+    pub ip: str = ""
+    /// The process that watches over the container, and when it began.
+    pub keeper: i32 = 0
+    pub keeper_began: u64 = 0
+    pub started: str = ""
+    pub exit: Option<i32> = .None
+    pub finished: str = ""
+}
+
+pub struct Engine {
+    /// Where images and containers live.
+    pub data: str
+    pub setup: Setup
+}
+
+pub fn now_text() -> str needs { System } { std.time.format_rfc3339(std.sys.Clock.wall()) }
+
+pub fn box_of(e: Engine, id: str) -> str { "${e.data}/containers/$id" }
+
+pub fn save_container(e: Engine, c: Container) needs { System } fails { Trouble } { save_text("${box_of(e, c.id)}/container.json", std.json.encode(c))? }
+
+pub fn read_container(e: Engine, id: str) -> Option<Container> needs { System } {
+    (try std.json.decode<Container>(std.sys.Fs.read_text("${box_of(e, id)}/container.json") ?? "")).ok()
+}
+
+/// All containers, oldest first.
+pub fn all_containers(e: Engine) -> Vec<Container> needs { System } {
+    let out: Vec<Container> = []
+    for d in std.sys.Fs.list("${e.data}/containers") ?? [] { if read_container(e, d.name) is .Some(c) { out.push(c.clone()) } }
+    out.sort_by { a, b => a.created.cmp(b.created) }
+    out
+}
+
+/// The container with this name, or the only one whose ID starts so.
+pub fn find_container(e: Engine, word: str) -> Container needs { System } fails { Trouble } {
+    let close: Vec<Container> = []
+    for c in all_containers(e) {
+        if c.name == word || c.id == word { return c.clone() }
+        if word != "" && c.id.starts_with(word) { close.push(c.clone()) }
+    }
+    if close.len() == 1 { return close[0].clone() }
+    fail trouble(if close.is_empty() { "there is no container $word" } else { "more than one container starts with $word" })
+}
+
+pub fn keeper_lives(c: Container) -> bool needs { System } {
+    if process_facts(c.keeper) is .Some((state, began)) { began == c.keeper_began && state != "Z" } else { false }
+}
+
+/// `created`, `running`, `paused` or `exited`.
+pub fn status_word(e: Engine, c: Container) -> str needs { System } {
+    if (try read_record(e.setup, c.id)).ok() is .Some(r) {
+        let s = status_of(e.setup, r)
+        return if s == "stopped" { "exited" } else { s }
+    }
+    if keeper_lives(c) || c.started == "" { "created" } else { "exited" }
+}
+
+pub fn runs_now(e: Engine, c: Container) -> bool needs { System } {
+    let s = status_word(e, c)
+    s == "running" || s == "paused"
+}
+
+/// A number for a new container that nobody can guess or has used.
+pub fn new_id() -> str needs { System } fails { Trouble } {
+    let fd = open_fd("/dev/urandom", O_RDONLY)?
+    defer close_fd(fd)
+    let b = [0u8; 16]
+    if read_fd(fd, mut b) != 16 { fail trouble("/dev/urandom gave too little") }
+    std.enc.hex_str(b)
+}
+
+/// Keeps other `bloodman` commands out until the answer is closed.
+pub fn take_lock(e: Engine) -> i32 needs { System } fails { Trouble } {
+    let fd = open_fd("${e.data}/lock", O_RDWR | O_CREAT)?
+    lock_fd(fd)?
+    fd
+}

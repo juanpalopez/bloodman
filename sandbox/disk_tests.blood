@@ -1,0 +1,35 @@
+namespace bloodman
+
+test "modules are loaded after what they need" {
+    let dep = "kernel/fs/9p/9p.ko.zst: kernel/net/9p/9pnet.ko.zst kernel/fs/netfs/netfs.ko.zst\nkernel/net/9p/9pnet_virtio.ko.zst: kernel/net/9p/9pnet.ko.zst\nkernel/net/9p/9pnet.ko.zst:\nkernel/fs/netfs/netfs.ko.zst:\n"
+    let plan = plan_modules(dep, ["9p", "9pnet-virtio", "absent"])
+    assert plan == ["kernel/fs/netfs/netfs.ko.zst", "kernel/net/9p/9pnet.ko.zst", "kernel/fs/9p/9p.ko.zst", "kernel/net/9p/9pnet_virtio.ko.zst"]
+}
+
+test "an archive for the kernel has its fields where they belong" {
+    let out = std.bytes.Bytes.new()
+    add_to_archive(mut out, "init", 0o100755, b"hello")
+    let text = std.text.from_utf8_lossy(out.view_of())
+    assert text.starts_with("07070100000006000081ed")
+    assert text[54..62] == "00000005"
+    assert text[94..102] == "00000005"
+    assert text[110..114] == "init"
+    // The name ends at a multiple of four, and so does the file.
+    assert text[116..121] == "hello"
+    assert out.len() == 124
+}
+
+test "frames come out whole however they arrive" {
+    let f = Frames { fd: -1 }
+    f.buf = [0x4fu8, 2, 0, 0, 0, 0x61]
+    assert f.next() is .None
+    f.buf.push(0x62)
+    f.buf.push(0x43)
+    let .Some((letter, body)) = f.next() else { assert false; return }
+    assert letter == 0x4f
+    assert body == [0x61u8, 0x62]
+    assert f.next() is .None
+    // A length nobody would send ends the conversation instead of waiting for it.
+    let g = Frames { fd: -1, buf: [0x4fu8, 255, 255, 255, 255] }
+    assert g.next() is .Some(_)
+}

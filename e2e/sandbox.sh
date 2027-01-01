@@ -1,0 +1,71 @@
+#!/bin/bash
+# Starts a real sandbox and checks what it can and cannot reach.
+# usage: [KERNEL=FILE] e2e/sandbox.sh out/bloodman    (as root; the build has to be a static one)
+V=$(realpath "$1"); HERE=$(dirname "$(realpath "$0")")
+BOX=$(mktemp -d /tmp/bloodman-sandbox.XXXX); chmod 755 "$BOX"
+export BLOODMAN_DATA=$BOX/data
+pass=0; all=0
+check() { # name, what it should be, what it is
+  all=$((all + 1))
+  if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok    $1"; else echo "FAIL  $1"; echo "  want: $2"; echo "  got:  ${3:0:600}"; fi
+}
+in_box() { timeout 20 "$V" exec box "$@"; }
+
+# A server on this machine, and curl told to find api.example.com there.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=api.example.com -addext subjectAltName=DNS:api.example.com -keyout "$BOX/key" -out "$BOX/cert" 2>/dev/null
+python3 "$HERE/server.py" 18090 18443 "$BOX/cert" "$BOX/key" & SERVER=$!
+trap 'kill $SERVER' EXIT
+mkdir "$BOX/home" "$BOX/work" "$BOX/other"; echo secret >"$BOX/other/file"; echo from-outside >"$BOX/work/note"; chown 1000:1000 "$BOX/work"
+printf 'connect-to = "::127.0.0.1:18443"\ncacert = "%s"\nnoproxy = "*"\n' "$BOX/cert" >"$BOX/home/.curlrc"
+ip=$(hostname -I | tr ' ' '\n' | grep -m1 '^[0-9.]*$')
+
+"$V" pull alpine >/dev/null 2>&1 || { echo "cannot pull alpine"; exit 1; }
+env -u HTTPS_PROXY -u https_proxy KEY_FOR_TEST=the-real-key HOME=$BOX/home "$V" sandbox run -d --name box --workspace "$BOX/work" --allow "$ip:18090" \
+  --key "mine=api.example.com,x-api-key,KEY_FOR_TEST" ${KERNEL:+--kernel "$KERNEL"} --memory 1g --cpus 2 alpine >/dev/null || exit 1
+
+check "a kernel of its own" "yes" "$([ "$(in_box cat /proc/sys/kernel/random/boot_id)" != "$(cat /proc/sys/kernel/random/boot_id)" ] && echo yes)"
+check "shared directory" "from-outside" "$(in_box cat "$BOX/work/note")"
+check "starts in the shared directory" "$BOX/work" "$(in_box pwd)"
+in_box sh -c 'echo made-inside >made'
+check "files come out as the owner's" "made-inside 1000" "$(cat "$BOX/work/made") $(stat -c %u "$BOX/work/made")"
+check "nothing else of the machine shows" "no" "$(in_box sh -c "cat $BOX/other/file 2>/dev/null || echo no")"
+check "exit code and both streams" "out 5 err" "$(echo $(in_box sh -c 'echo out; echo err >&2; exit 5' 2>"$BOX/err"; echo "$? $(cat "$BOX/err")"))"
+head -c 8000000 /dev/urandom >"$BOX/big"
+check "8 MB through and back" "$(sha256sum <"$BOX/big")" "$(timeout 20 "$V" exec -i box cat <"$BOX/big" | sha256sum)"
+check "terminal" "/dev/pts/0 30 90" "$(timeout 20 script -qec "stty rows 30 cols 90; $V exec -it box sh -c 'sleep 1; echo \$(tty) \$(stty size)'" /dev/null </dev/null | tr -d '\r')"
+
+get="wget -T 5 -qO-"
+check "allowed host" "plain /a?b $ip:18090" "$(in_box $get "http://$ip:18090/a?b")"
+check "allowed host through a tunnel" "plain /t x" "$(in_box sh -c "(printf 'CONNECT $ip:18090 HTTP/1.1\r\n\r\n'; sleep 1; printf 'GET /t HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n') | nc bloodman.internal 3128" | tail -1)"
+check "other host refused" "403" "$(in_box $get http://example.com/ 2>&1 | grep -o 403)"
+check "other port refused" "403" "$(in_box $get "http://$ip:18443/" 2>&1 | grep -o 403)"
+check "no way around the proxy" "none none none" "$(in_box sh -c "for to in '$ip 18090' '10.0.2.2 18090' '10.0.2.2 22'; do nc -w 3 \$to </dev/null >/dev/null 2>&1 && echo open || echo none; done" | tr '\n' ' ' | sed 's/ $//')"
+check "no name service" "none" "$(in_box sh -c 'timeout 5 nslookup example.com 10.0.2.3 >/dev/null 2>&1 && echo open || echo none')"
+"$V" sandbox allow box example.net
+check "allowed later" "allow" "$(in_box $get http://example.net/ >/dev/null 2>&1; "$V" sandbox log box | awk '/example.net/ { print $2 }')"
+check "log of what was refused" "deny" "$("$V" sandbox log box | awk '/example.com:80/ { print $2 }')"
+
+answer=$(in_box sh -c "$get -Y off --header 'x-api-key: wrong' --post-data hello \$MINE_BASE_URL/v1/messages")
+check "key added outside" '{"path": "/v1/messages", "key": "the-real-key", "host": "api.example.com", "sent": "hello"} last' "$(echo $answer)"
+check "key not inside" "0" "$(in_box sh -c 'cat /proc/*/environ /proc/*/cmdline /facts.json 2>/dev/null | grep -c "the-real-[k]ey"')"
+check "key not on the disk here" "" "$(grep -rl the-real-key "$BLOODMAN_DATA/containers" 2>/dev/null)"
+
+qemu=$(pgrep -P "$("$V" inspect box | sed -n 's/.*"keeper": \([0-9]*\).*/\1/p')" qemu)
+check "QEMU is confined" "CapEff: 0000000000000000 NoNewPrivs: 1 Seccomp: 2 uid 1000 net lo" "$(echo $(grep -E 'CapEff|NoNewPrivs|Seccomp:' /proc/$qemu/status) uid $(stat -c %u /proc/$qemu) net $(nsenter -t $qemu -n ls /sys/class/net 2>/dev/null | head -1 | sed 's/.*/lo/'))"
+
+"$V" exec box sleep 4321 & cli=$!; sleep 1; kill -9 $cli; wait $cli 2>/dev/null; sleep 1
+check "a command ends with its caller" "0" "$(in_box sh -c 'ps | grep -c "[s]leep 4321"')"
+
+# A container inside the sandbox, where the kernel has cgroup v2.
+in_box sh -c 'mkdir -p /b/rootfs/bin && cp /bin/busybox /b/rootfs/bin/ && cp -r /lib /b/rootfs/ && cd /b && bloodman oci spec &&
+  sed -i "s/\"terminal\": true/\"terminal\": false/; s#\"sh\"#\"/bin/busybox\", \"sh\", \"-c\", \"echo \$\$; busybox cat /sys/fs/cgroup/pids.max; busybox mknod /dev/shm/k c 1 11 2>/dev/null; busybox head -c1 /dev/shm/k 2>\&1 | busybox tail -c 24\"#; s#\"pids\": {[^}]*}#\"pids\": {\"limit\": 77}#" config.json'
+check "a container in the sandbox" "1" "$(in_box bloodman oci run -b /b inner 2>&1 | head -1)"
+
+in_box sh -c 'echo kept >/root/file'
+check "stop" "box" "$("$V" stop box)"
+check "start needs the key again" "1" "$("$V" start box >/dev/null 2>&1; echo $?)"
+KEY_FOR_TEST=x "$V" start box >/dev/null
+check "files are kept" "kept" "$(in_box cat /root/file)"
+check "remove" "box 0 0" "$("$V" rm -f box) $([ -d "/proc/$qemu" ] && echo 1 || echo 0) $(ls "$BLOODMAN_DATA/containers" | wc -l)"
+echo; echo "$pass of $all passed"
+[ "$pass" = "$all" ]

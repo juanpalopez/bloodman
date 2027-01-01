@@ -1,0 +1,228 @@
+/// The inside of a sandbox: the first program of the virtual machine. It readies the file system
+/// and the network, and then runs the commands that come over the serial lines.
+namespace bloodman
+
+pub fn guest_main() needs { System } {
+    try { set_up_guest()? } catch { Trouble { what } => std.sys.Stdio.eprintln("sandbox: $what") }
+    // Time for the words to reach the log.
+    std.time.sleep(std.time.millis(200))
+    restart_machine()
+}
+
+priv fn set_up_guest() needs { System } fails { Trouble } {
+    mount("dev", "/dev", "devtmpfs", MS_NOSUID, "mode=755")?
+    mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "")?
+    mount("sys", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "")?
+    let text = std.sys.Fs.read_text("/facts.json") catch { _ => fail trouble("there is no /facts.json") }
+    let facts = std.json.decode<GuestFacts>(text) catch { _ => fail trouble("/facts.json is damaged") }
+    for m in facts.modules {
+        // Only the first few are needed, and a mount that misses one says so.
+        load_module(m) catch { Trouble { what } => std.sys.Stdio.eprintln("sandbox: $what") }
+    }
+    for _ in 0..200 {
+        if std.sys.Fs.exists("/dev/vda") ?? false { break }
+        std.time.sleep(std.time.millis(50))
+    }
+    mount("/dev/vda", "/new", "ext4", MS_NOATIME, "")?
+    for d in ["dev", "proc", "sys", "run", "tmp", "etc", "usr/local/bin"] { make_dirs("/new/$d")? }
+    for d in ["dev", "proc", "sys"] { mount("/$d", "/new/$d", "", MS_MOVE, "")? }
+    let program = std.sys.Fs.read("/init") catch { _ => fail trouble("read /init") }
+    std.sys.Fs.write_atomic("/new/usr/local/bin/bloodman", program) catch { std.sys.IoError { kind, .. } => fail trouble("put bloodman into the sandbox: $kind") }
+    chmod("/new/usr/local/bin/bloodman", 0o755)?
+    chdir("/new")?
+    move_root()?
+
+    chmod("/tmp", 0o1777)?
+    mount("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=755")?
+    for d in ["/dev/pts", "/dev/shm", "/dev/mqueue"] { make_dirs(d)? }
+    mount("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=0620,gid=5")?
+    mount("tmpfs", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777")?
+    mount("cgroup2", "/sys/fs/cgroup", "cgroup2", MS_NOSUID | MS_NODEV | MS_NOEXEC, "")?
+    for (to, at) in [("/proc/self/fd", "/dev/fd"), ("/proc/self/fd/0", "/dev/stdin"), ("/proc/self/fd/1", "/dev/stdout"), ("/proc/self/fd/2", "/dev/stderr")] {
+        if !(std.sys.Fs.exists(at) ?? false) { symlink(to, at)? }
+    }
+    if facts.workspace != "" {
+        make_dirs(facts.workspace)?
+        mount("workspace", facts.workspace, "9p", MS_NOSUID | MS_NODEV, "trans=virtio,version=9p2000.L,msize=512000,cache=mmap,access=any")?
+    }
+    set_names(facts.hostname, "")?
+    save_text("/etc/hostname", "${facts.hostname}\n")?
+    save_text("/etc/hosts", "127.0.0.1\tlocalhost ${facts.hostname}\n::1\tlocalhost\n$PROXY_ADDRESS\t$PROXY_HOST\n")?
+    raise_loopback()?
+    set_address("eth0", address_bits("10.0.2.15")?, 0xffffff00)?
+
+    let lines = find_lines()
+    if lines.is_empty() { fail trouble("there are no lines to the machine") }
+    let workers: Vec<(i32, str)> = []
+    for l in lines { workers.push((start_worker(l)?, l.clone())) }
+    say(1, "sandbox ready")
+    loop {
+        if reap_one(true) is .Some((pid, _)) {
+            for i in 0..workers.len() { if workers[i].0 == pid { workers[i] = (start_worker(workers[i].1)?, workers[i].1.clone()) } }
+        }
+    }
+}
+
+/// The device files of the serial lines named `bloodman.N`.
+priv fn find_lines() -> Vec<str> needs { System } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list("/sys/class/virtio-ports") ?? [] {
+        if (std.sys.Fs.read_text("/sys/class/virtio-ports/${d.name}/name") ?? "").starts_with("bloodman.") { out.push("/dev/${d.name}") }
+    }
+    out
+}
+
+priv fn start_worker(line: str) -> i32 needs { System } fails { Trouble } {
+    let pid = fork_now()?
+    if pid == 0 {
+        try { serve_line(line)? } catch { Trouble { what } => std.sys.Stdio.eprintln("sandbox: $line: $what") }
+        std.time.sleep(std.time.millis(500))
+        exit_now(1)
+    }
+    pid
+}
+
+/// Carries out the requests that come over a line, one after the other. The line stays open,
+/// because closing it could drop a request that is already on its way.
+priv fn serve_line(line: str) needs { System } fails { Trouble } {
+    let fd = open_fd(line, O_RDWR)?
+    defer close_fd(fd)
+    let f = Frames { fd }
+    while true {
+        if wait_fd([fd], [1], -1)[0] & 1 == 0 || !f.fill() {
+            // Nobody is there. What the last caller left half sent means nothing any more.
+            f.buf = []
+            f.at = 0
+            std.time.sleep(std.time.millis(50))
+            continue
+        }
+        while f.next() is .Some((letter, body)) {
+            if letter == 'Q' {
+                unmount_quiet("/")
+                restart_machine()
+            }
+            if letter != 'R' { continue }
+            let r = std.json.decode<Request>(std.text.from_utf8_lossy(body)) catch { _ => { let _ = send_frame(fd, 'F', b"the request is damaged"); continue } }
+            // The request can arrive before the news that its caller has.
+            for _ in 0..200 {
+                if wait_fd([fd], [1], 0)[0] & 16 == 0 { break }
+                std.time.sleep(std.time.millis(10))
+            }
+            let _ = send_frame(fd, 'H', std.bytes.of_str(r.nonce))
+            run_request(mut f, r) catch { Trouble { what } => { let _ = send_frame(fd, 'F', std.bytes.of_str(what)) } }
+        }
+    }
+}
+
+priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble } {
+    let user = find_user("/", r.user)?
+    let env = r.env.clone()
+    if env_value(env, "HOME") == .None { env.push("HOME=${home_of(user.uid)}") }
+    if r.args.is_empty() { fail trouble("no command") }
+    let input: i32 = -1
+    let out: i32 = -1
+    let err: i32 = -1
+    let theirs: Vec<i32> = []
+    if r.tty {
+        let (master, number) = new_terminal("/dev/pts")?
+        let side = open_fd("/dev/pts/$number", O_RDWR | O_NOCTTY)?
+        give_fd(side, user.uid, 5)
+        input = master
+        out = master
+        theirs = [side, side, side]
+    } else {
+        let (in_read, in_write) = pipe_pair()?
+        let (out_read, out_write) = pipe_pair()?
+        let (err_read, err_write) = pipe_pair()?
+        for p in [in_read, out_write, err_write] { give_fd(p, user.uid, user.gid) }
+        input = in_write
+        out = out_read
+        err = err_read
+        theirs = [in_read, out_write, err_write]
+    }
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            new_session()
+            for i in 0..3 { move_fd(theirs[i], i.to_i32())? }
+            if r.tty { take_terminal(0)? }
+            set_umask(18)
+            become(user.uid, user.gid, .Some(user.groups.clone()))?
+            make_dirs(r.cwd) ?? ()
+            chdir(r.cwd)?
+            let program = find_program(r.args[0], env)?
+            exec_now(program, r.args, env)?
+        } catch {
+            Trouble { what } => {
+                say(2, "bloodman: $what")
+                exit_now(if what.contains("not found") || what.contains("no such file") { 127 } else { 126 })
+            }
+        }
+        exit_now(127)
+    }
+    if r.tty { close_fd(theirs[0]) } else { for p in theirs { close_fd(p) } }
+    // One process passes on what the command prints, so that input never waits for output.
+    let printer = fork_now()?
+    if printer == 0 {
+        // The command would never see its input end while this process holds the other side of it.
+        if !r.tty { close_fd(input) }
+        pass_output(f.fd, out, err)
+        exit_now(0)
+    }
+    if !r.tty { close_fd(out); close_fd(err) }
+    let code: Option<i32> = .None
+    let printed = false
+    let grace: i32 = 0
+    loop {
+        while reap_one(false) is .Some((who, how)) {
+            if who == pid { code = .Some(how) }
+            if who == printer { printed = true }
+        }
+        if code is .Some(n) {
+            // A program left in the background may keep the output open, which nobody waits for long.
+            if printed || grace > 50 {
+                if !printed { let _ = signal_to(printer, SIGKILL)?; let _ = try wait_for(printer) }
+                let _ = send_frame(f.fd, 'C', [n.to_u8()])
+                break
+            }
+            grace += 1
+        }
+        while f.next() is .Some((letter, body)) {
+            match letter {
+                'I' => if input >= 0 { let _ = write_fd(input, body) },
+                'E' => if r.tty { } else { close_fd(input); input = -1 },
+                'W' => {
+                    let w = std.text.from_utf8_lossy(body).split(" ")
+                    if w.len() == 2 && r.tty { set_terminal_size(input, (std.num.parse_u64(w[0]) ?? 24).to_u32(), (std.num.parse_u64(w[1]) ?? 80).to_u32()) }
+                }
+                _ => {}
+            }
+        }
+        let has = wait_fd([f.fd], [1], if code is .None { 20 } else { 5 })[0]
+        if has & 1 != 0 { if !f.fill() { has = 16 } }
+        if has & 17 == 16 && code is .None {
+            // The person is gone, and with them the command, as when a terminal is closed.
+            let _ = signal_to(-pid, 1)?
+            std.time.sleep(std.time.millis(100))
+            let _ = try signal_to(-pid, SIGKILL)
+            let _ = try signal_to(printer, SIGKILL)
+            let _ = try wait_for(pid)
+            let _ = try wait_for(printer)
+            break
+        }
+    }
+    if input >= 0 { close_fd(input) }
+}
+
+priv fn pass_output(line: i32, out: i32, err: i32) needs { System } {
+    let part = [0u8; 32768]
+    let fds: Vec<i32> = [out, err]
+    while fds[0] >= 0 || fds[1] >= 0 {
+        let has = wait_fd(fds, [1, 1], -1)
+        for (i, letter) in [(0u64, 0x4fu8), (1u64, 0x58u8)] {
+            if has[i] == 0 { continue }
+            let n = read_fd(fds[i], mut part)
+            if n == 0 { fds[i] = -1 } else { let _ = send_frame(line, letter, part[..n]) }
+        }
+    }
+}

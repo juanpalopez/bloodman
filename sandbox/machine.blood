@@ -1,0 +1,127 @@
+/// The virtual machine around a sandbox. QEMU itself runs in a container of Bloodman: without a
+/// network, without capabilities, as the owner of the shared directory, and with only the files it
+/// needs. So even a way out of the virtual machine ends in a place with little in it.
+namespace bloodman
+
+@derive(std.Json)
+pub struct SandboxWishes {
+    /// The directory of the person that shows in the sandbox at the same path, or nothing.
+    pub workspace: str = ""
+    pub read_only: bool = false
+    pub allow: Vec<str> = []
+    pub keys: Vec<KeyRule> = []
+    pub kernel: str = ""
+    pub memory: i64 = 0
+    pub cpus: u64 = 0
+    /// The owner of the shared directory.
+    pub uid: u32 = 0
+    pub gid: u32 = 0
+}
+
+/// Memory for QEMU itself, on top of what the sandbox has.
+priv const SPARE: i64 = 512 << 20
+
+pub fn qemu_name() -> str needs { System } { if is_arm() { "qemu-system-aarch64" } else { "qemu-system-x86_64" } }
+
+/// The command line of the virtual machine. All paths are those of its container.
+pub fn qemu_arguments(s: SandboxWishes, arm: bool, kvm: bool) -> Vec<str> {
+    let text: str = "qemu-system-${if arm { "aarch64" } else { "x86_64" }} -nodefaults -no-user-config -display none -no-reboot -serial stdio"
+    text.push(" -machine ${if arm { "virt,gic-version=max" } else { "q35,usb=off,vmport=off" }}")
+    text.push(if kvm { " -accel kvm -cpu host" } else { " -accel tcg,thread=multi -cpu max" })
+    text.push(" -smp ${s.cpus} -m ${s.memory >> 20}")
+    // Its container gives no privileges and no way to gain any, so QEMU need not forbid that itself,
+    // which would also stop it from starting the program that joins a connection to the proxy.
+    text.push(" -sandbox on,obsolete=deny,resourcecontrol=deny")
+    text.push(" -kernel /vm/kernel -initrd /vm/first")
+    text.push(" -drive file=/vm/disk,if=virtio,format=qcow2,discard=unmap,cache=writeback -device virtio-rng-pci -device virtio-balloon-pci")
+    // The network reaches exactly one address, and behind it waits the proxy.
+    text.push(" -device virtio-net-pci,netdev=n,romfile= -device virtio-serial-pci,max_ports=${SESSIONS + 1}")
+    if s.workspace != "" {
+        text.push(" -fsdev local,id=w,path=/vm/workspace,security_model=none,multidevs=remap${if s.read_only { ",readonly=on" } else { "" }} -device virtio-9p-pci,fsdev=w,mount_tag=workspace")
+    }
+    for i in 0..SESSIONS { text.push(" -chardev socket,id=c$i,path=/vm/run/line$i,server=on,wait=off -device virtserialport,chardev=c$i,name=bloodman.$i") }
+    let out = text.split(" ")
+    for more in [
+        "-netdev", "user,id=n,restrict=on,ipv6=off,guestfwd=tcp:$PROXY_ADDRESS:$PROXY_PORT-cmd:/vm/bloodman join-proxy /vm/run/proxy",
+        "-append", "console=${if arm { "ttyAMA0" } else { "ttyS0" }} quiet loglevel=3 panic=-1 rdinit=/init",
+    ] { out.push(more.clone()) }
+    out
+}
+
+/// Readies the files of a sandbox and the config of the container around its virtual machine.
+pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { System } fails { Trouble } {
+    let box = box_of(e, c.id)
+    let kernel = find_kernel(s.kernel)?
+    for d in ["run", "root", "root/vm", "root/etc"] { make_dirs("$box/$d")? }
+    let old = std.sys.Fs.list("$box/run") ?? []
+    for f in old { std.sys.Fs.remove("$box/run/${f.name}") ?? () }
+    lchown("$box/run", s.uid, s.gid)?
+    chmod("$box/run", 0o700)?
+    // Distributions keep their kernels readable by root only, and QEMU does not run as root.
+    let _ = std.sys.Fs.copy_file_with(kernel.file, "$box/kernel", std.sys.CopyOptions {}) catch { std.sys.IoError { kind, .. } => fail trouble("copy ${kernel.file}: $kind") }
+    chmod("$box/kernel", 0o644)?
+    make_first_files("$box/first", kernel, GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), sessions: SESSIONS })?
+    let own = std.sys.Fs.read("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("read this program: $kind") }
+    std.sys.Fs.write_atomic("$box/bloodman", own) catch { std.sys.IoError { kind, .. } => fail trouble("copy this program: $kind") }
+    chmod("$box/bloodman", 0o755)?
+    let base = base_disk(e, c.image_id, c.layers)?
+    chmod(base, 0o644)?
+    if !(std.sys.Fs.exists("$box/disk") ?? false) {
+        let _ = must_run("qemu-img create -q -u -f qcow2 -F raw -b /vm/base $box/disk 64G".split(" "))?
+        lchown("$box/disk", s.uid, s.gid)?
+    }
+
+    let mounts = usual_mounts()
+    for m in [
+        bound("/usr", "/usr", true), bound("$box/kernel", "/vm/kernel", true), bound("$box/first", "/vm/first", true), bound("$box/bloodman", "/vm/bloodman", true),
+        bound(base, "/vm/base", true), bound("$box/disk", "/vm/disk", false), bound("$box/run", "/vm/run", false),
+    ] { mounts.push(m.clone()) }
+    if s.workspace != "" { mounts.push(bound(s.workspace, "/vm/workspace", s.read_only)) }
+    // Where the libraries are: links into /usr on most machines, directories of their own on others.
+    for d in ["lib", "lib64", "bin"] {
+        if (try std.sys.Fs.read_link("/$d")).ok() is .Some(to) { if !(std.sys.Fs.exists("$box/root/$d") ?? false) { symlink(to, "$box/root/$d")? } }
+        else if std.sys.Fs.exists("/$d") ?? false { mounts.push(bound("/$d", "/$d", true)) }
+    }
+    for f in ["/etc/ld.so.cache", "/etc/ld-musl-x86_64.path", "/etc/ld-musl-aarch64.path"] { if std.sys.Fs.exists(f) ?? false { mounts.push(bound(f, f, true)) } }
+
+    let kvm = std.sys.Fs.exists("/dev/kvm") ?? false
+    if !kvm { std.sys.Stdio.eprintln("bloodman: this machine has no /dev/kvm, so the sandbox runs on a slow emulated processor") }
+    let rules: Vec<DeviceRule> = [DeviceRule { allow: false, access: "rwm" }]
+    let devices: Vec<Device> = []
+    if kvm {
+        rules.push(DeviceRule { allow: true, kind: "c", major: .Some(10), minor: .Some(232), access: "rw" })
+        devices.push(Device { path: "/dev/kvm", kind: "c", major: 10, minor: 232, mode: .Some(0o600), uid: .Some(s.uid), gid: .Some(s.gid) })
+    }
+    Spec {
+        process: .Some(Process {
+            args: qemu_arguments(s, is_arm(), kvm), env: ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/"], user: User { uid: s.uid, gid: s.gid }, no_new_privileges: true,
+            capabilities: .Some(Caps {}),
+        }),
+        root: .Some(Root { path: "$box/root", readonly: true }), hostname: "bloodman", mounts,
+        linux: LinuxPart {
+            namespaces: [Namespace { kind: k.clone() } for k in ["pid", "ipc", "uts", "mount", "cgroup", "network"]], cgroup: "/bloodman/${c.id}", devices,
+            resources: .Some(Resources { devices: rules, memory: .Some(Memory { limit: .Some(s.memory + SPARE) }), pids: .Some(Pids { limit: .Some(1024) }) }),
+            seccomp: .Some(usual_seccomp()), masked: usual_masked(), read_only: usual_read_only(),
+        },
+    }
+}
+
+/// What a command in the sandbox of `c` starts with.
+pub fn request_for(c: Container, s: SandboxWishes, args: Vec<str>, more_env: Vec<str>, cwd: str, user: str, tty: bool) -> Request {
+    let env: Vec<str> = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+    if tty { env.push("TERM=xterm-256color") }
+    for v in c.defaults.env { add_env(mut env, v) }
+    for v in sandbox_env(s.keys) { add_env(mut env, v) }
+    if s.workspace != "" {
+        // git distrusts a directory that belongs to another user, as the shared one does in there.
+        for v in ["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=${s.workspace}"] { add_env(mut env, v) }
+    }
+    for v in joined(c.wishes.env, more_env) { add_env(mut env, v) }
+    let places: Vec<str> = [cwd.clone(), c.wishes.cwd.clone(), s.workspace.clone(), c.defaults.cwd.clone(), "/"]
+    let place = ""
+    for p in places { if place == "" { place = p.clone() } }
+    let users: Vec<str> = [user.clone(), c.wishes.user.clone(), c.defaults.user.clone()]
+    let who = ""
+    for u in users { if who == "" { who = u.clone() } }
+    Request { args: args.clone(), env, cwd: place, user: who, tty }
+}

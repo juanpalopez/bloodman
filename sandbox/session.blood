@@ -1,0 +1,152 @@
+/// How the machine talks to a sandbox: a few serial lines into the virtual machine, each for one
+/// command at a time. What goes over them are frames: a letter, a length in four bytes, and that
+/// many bytes.
+///   to the sandbox:   R request (JSON), I input, E end of input, W window size, S signal, Q shut down
+///   from the sandbox: H the request's nonce, O output, X errors, C exit code, F failure in words
+namespace bloodman
+
+pub const SESSIONS: u64 = 12
+
+@derive(std.Json)
+pub struct Request {
+    /// Comes back first, so that what is left of an earlier command is not taken for this one's.
+    pub nonce: str = ""
+    pub args: Vec<str> = []
+    pub env: Vec<str> = []
+    pub cwd: str = ""
+    pub user: str = ""
+    pub tty: bool = false
+}
+
+pub struct Frames {
+    pub fd: i32
+    pub buf: Vec<u8> = []
+    pub at: u64 = 0
+}
+
+pub fn send_frame(fd: i32, letter: u8, body: [u8]) -> bool needs { System } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(letter)
+    for s in [0u64, 8, 16, 24] { b.push_byte((body.len() >> s & 255).to_u8()) }
+    b.push_bytes(body)
+    write_fd(fd, b.view_of())
+}
+
+/// Reads what is there. False when the other side is gone.
+pub fn Frames.fill(mut f: Frames) -> bool needs { System } {
+    let part = [0u8; 32768]
+    let n = read_fd(f.fd, mut part)
+    if f.at > 0 { f.buf = f.buf[f.at..].to_vec(); f.at = 0 }
+    f.buf.push_bytes(part[..n])
+    n > 0
+}
+
+/// The next whole frame that has been read. A length nobody sends is given as an empty `F`.
+pub fn Frames.next(mut f: Frames) -> Option<(u8, Vec<u8>)> {
+    if f.buf.len() - f.at < 5 { return .None }
+    let len = std.bytes.load_u32_le(f.buf[f.at..f.at + 5], 1).to_u64()
+    if len > 1 << 24 { f.at = f.buf.len(); return .Some(('F', [])) }
+    if f.buf.len() - f.at < 5 + len { return .None }
+    let letter = f.buf[f.at]
+    let body = f.buf[f.at + 5..f.at + 5 + len].to_vec()
+    f.at += 5 + len
+    .Some((letter, body))
+}
+
+/// A line into the sandbox that no other command uses, and the lock that says so.
+priv fn open_line(e: Engine, c: Container) -> (i32, i32) needs { System } fails { Trouble } {
+    let dir = "${box_of(e, c.id)}/run"
+    for _ in 0..300 {
+        for i in 0..SESSIONS {
+            let lock = open_fd("${box_of(e, c.id)}/line$i.lock", O_RDWR | O_CREAT)?
+            if !try_lock_fd(lock) { close_fd(lock); continue }
+            let mark = [0u8; 1]
+            // Someone was cut off in the middle. The other end needs a moment to notice.
+            if read_fd(lock, mut mark) > 0 { std.time.sleep(std.time.millis(400)) }
+            if (try connect_to("$dir/line$i")).ok() is .Some(fd) {
+                cut_file(lock)
+                let _ = write_fd(lock, b"x")
+                return (fd, lock)
+            }
+            close_fd(lock)
+            break
+        }
+        if !runs_now(e, c) { fail trouble("the sandbox does not run; see bloodman logs ${c.id[..12]}") }
+        std.time.sleep(std.time.millis(50))
+    }
+    fail trouble("the sandbox has no free line; $SESSIONS commands can run in it at the same time")
+}
+
+/// Runs a command in a sandbox with this terminal or these pipes, and answers its exit code.
+pub fn run_inside(e: Engine, c: Container, r: Request, input: bool) -> i32 needs { System } fails { Trouble } {
+    let (line, lock) = open_line(e, c)?
+    defer close_fd(lock)
+    defer close_fd(line)
+    let nonce = new_id()?
+    let _ = send_frame(line, 'R', std.bytes.of_str(std.json.encode(Request { nonce: nonce.clone(), ..r.clone() })))
+    let saved: Option<[u32; 16]> = if r.tty { raw_terminal(0) } else { .None }
+    defer restore_terminal(0, saved)
+    // One process sends and this one receives, so that neither can block the other.
+    let sender = fork_now()?
+    if sender == 0 {
+        // It must not outlive this process, because the command ends when the line closes.
+        let _ = try control("end with the parent", 1, 9)
+        send_input(line, r.tty, input)
+        exit_now(0)
+    }
+    defer { let _ = try signal_to(sender, SIGKILL); let _ = try wait_for(sender) }
+    let f = Frames { fd: line }
+    let begun = false
+    loop {
+        if !f.fill() { fail trouble("the sandbox ended; see bloodman logs ${c.id[..12]}") }
+        if !begun {
+            let at = (try std.text.from_utf8_lossy(f.buf).find(nonce)).ok()
+            if at == .None { continue }
+            // From here on everything belongs to this command.
+            for i in 0..f.buf.len() - 31 { if f.buf[i..i + 32] == std.bytes.of_str(nonce) { f.at = i + 32; break } }
+            begun = true
+        }
+        while f.next() is .Some((letter, body)) {
+            match letter {
+                'O' => { let _ = write_fd(1, body) }
+                'X' => { let _ = write_fd(2, body) }
+                'C' => {
+                    cut_file(lock)
+                    return if body.is_empty() { 255 } else { body[0].to_i32() }
+                }
+                _ => fail trouble(std.text.from_utf8_lossy(body)),
+            }
+        }
+    }
+}
+
+priv fn send_input(line: i32, tty: bool, input: bool) needs { System } {
+    let open = input
+    if !open { let _ = send_frame(line, 'E', b"") }
+    let size: Option<(u32, u32)> = .None
+    let part = [0u8; 32768]
+    loop {
+        if tty {
+            let now = terminal_size(0)
+            if now != size {
+                size = now
+                if now is .Some((rows, cols)) { let _ = send_frame(line, 'W', std.bytes.of_str("$rows $cols")) }
+            }
+        }
+        if !open && !tty { return }
+        if wait_fd([if open { 0 } else { -1 }], [1], 300)[0] == 0 { continue }
+        let n = read_fd(0, mut part)
+        if n == 0 { open = false; let _ = send_frame(line, 'E', b"") } else if !send_frame(line, 'I', part[..n]) { return }
+    }
+}
+
+/// Asks the sandbox to write its disk and end. False when nobody in it answers.
+pub fn ask_to_end(e: Engine, c: Container) -> bool needs { System } {
+    let (line, lock) = open_line(e, c) catch { Trouble { .. } => return false }
+    let _ = send_frame(line, 'Q', b"")
+    // The lines close when the virtual machine is gone.
+    let has = wait_fd([line], [1], 10_000)
+    close_fd(line)
+    close_fd(lock)
+    has[0] != 0
+}

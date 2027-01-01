@@ -1,0 +1,136 @@
+/// Connects containers to the machine: a bridge that all share, a cable from it to each, and a
+/// small relay for every published port.
+namespace bloodman
+
+priv const BRIDGE: str = "bloodman0"
+/// The first two parts of every container's address. The bridge itself ends in .0.1.
+priv const SUBNET: str = "10.213"
+
+priv fn cable(id: str) -> str { "bm${id[..10]}" }
+
+/// The first address no container has. Hold the lock until the container is saved with it.
+pub fn free_address(taken: Vec<str>) -> str fails { Trouble } {
+    for n in 2..65535u64 {
+        if n % 256 == 0 || n % 256 == 255 { continue }
+        let ip = "$SUBNET.${n / 256}.${n % 256}"
+        if !taken.contains(ip) { return ip }
+    }
+    fail trouble("all addresses for containers are in use")
+}
+
+priv fn make_bridge() needs { System } fails { Trouble } {
+    if !(std.sys.Fs.exists("/sys/class/net/$BRIDGE") ?? false) {
+        let _ = must_run(["ip", "link", "add", BRIDGE.clone(), "type", "bridge"])?
+        let _ = must_run(["ip", "addr", "add", "$SUBNET.0.1/16", "dev", BRIDGE.clone()])?
+        let _ = must_run(["ip", "link", "set", BRIDGE.clone(), "up"])?
+    }
+    put_file("/proc/sys/net/ipv4/ip_forward", "1")?
+    for rule in [
+        "nat POSTROUTING -s $SUBNET.0.0/16 ! -o $BRIDGE -j MASQUERADE",
+        "filter FORWARD -i $BRIDGE ! -o $BRIDGE -j ACCEPT",
+        "filter FORWARD -i $BRIDGE -o $BRIDGE -j ACCEPT",
+        "filter FORWARD -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+    ] {
+        let words = rule.split(" ")
+        let rest = words.slice(1, words.len())
+        if run_tool(joined("iptables -w -t ${words[0]} -C".split(" "), rest))?.code != 0 { let _ = must_run(joined("iptables -w -t ${words[0]} -I".split(" "), rest))? }
+    }
+}
+
+/// Gives the container whose first process is `pid` the address `ip`.
+pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System } fails { Trouble } {
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    make_bridge()?
+    let name = cable(id)
+    let _ = must_run("ip link add $name type veth peer name eth0 netns $pid".split(" "))?
+    let _ = must_run("ip link set $name master $BRIDGE up".split(" "))?
+    let ns = open_fd("/proc/$pid/ns/net", O_RDONLY)?
+    defer close_fd(ns)
+    let (read_err, err) = pipe_pair()?
+    let helper = fork_now()?
+    if helper == 0 {
+        let code: i32 = 1
+        try {
+            setns(ns, CLONE_NEWNET, "net")?
+            let _ = must_run("ip -batch -".split(" "), "addr add $ip/16 dev eth0\nlink set eth0 up\nroute add default via $SUBNET.0.1\n")?
+            code = 0
+        } catch { Trouble { what } => say(err, what) }
+        exit_now(code)
+    }
+    close_fd(err)
+    let said = hear(read_err)
+    close_fd(read_err)
+    if wait_for(helper)? != 0 { fail trouble("connect the container to the network: $said") }
+}
+
+/// Takes the cable away, in case the end of the container did not.
+pub fn disconnect_container(id: str) needs { System } {
+    let name = cable(id)
+    if std.sys.Fs.exists("/sys/class/net/$name") ?? false { let _ = try run_tool("ip link del $name".split(" ")) }
+}
+
+/// The name servers of the machine, without those that answer only on the machine itself.
+pub fn resolver_for(text: str, uplink: str) -> str {
+    let good = [l.clone() for l in text.split("\n") if !l.starts_with("nameserver 127.") && !l.starts_with("nameserver ::1")]
+    for l in good { if l.starts_with("nameserver ") { return std.text.join(good, "\n") } }
+    if uplink.contains("nameserver ") { return uplink.clone() }
+    "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
+}
+
+pub struct Port { pub address: u32, pub outside: u16, pub inside: u16 }
+
+/// Reads `8080:80`, or `127.0.0.1:8080:80` for this machine only.
+pub fn parse_port(word: str) -> Port fails { Trouble } {
+    let w = if word.ends_with("/tcp") { word[..word.len() - 4].clone() } else { word.clone() }
+    let p = w.split(":")
+    if w.contains("/") || p.len() < 2 || p.len() > 3 { fail trouble("\"$word\" should look like 8080:80 or 127.0.0.1:8080:80; only TCP can be published") }
+    let address: u32 = 0
+    if p.len() == 3 { address = address_bits(p[0])? }
+    Port { address, outside: port_number(p[p.len() - 2])?, inside: port_number(p[p.len() - 1])? }
+}
+
+pub fn port_number(text: str) -> u16 fails { Trouble } {
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 || n > 65535 { fail trouble("\"$text\" is not a port") }
+    n.to_u16()
+}
+
+pub fn address_bits(text: str) -> u32 fails { Trouble } {
+    let ip = std.sys.Ipv4Addr.parse_bytes(std.bytes.of_str(text)) catch { _ => fail trouble("\"$text\" is not an IPv4 address") }
+    ip.bits()
+}
+
+/// Starts to listen, for `relay` to answer.
+pub fn listen_on(p: Port) -> i32 needs { System } fails { Trouble } {
+    std.os.into_raw(move std.sys.Net.listen(.v4(std.sys.Ipv4Addr.from_bits(p.address), p.outside), std.sys.ListenOptions {}) catch {
+        std.sys.IoError { kind, .. } => fail trouble("listen on port ${p.outside}: $kind"),
+    })
+}
+
+pub fn dial(address: u32, port: u16) -> i32 needs { System } fails { Trouble } {
+    std.os.into_raw(move std.sys.Net.connect(.v4(std.sys.Ipv4Addr.from_bits(address), port), .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch {
+        std.sys.IoError { kind, .. } => fail trouble("connect to port $port: $kind"),
+    })
+}
+
+/// Copies bytes both ways until both sides are done.
+pub fn relay(a_in: i32, a_out: i32, b: i32) needs { System } {
+    let part = [0u8; 65536]
+    let from_a = true
+    let from_b = true
+    while from_a || from_b {
+        let has = wait_fd([if from_a { a_in } else { -1 }, if from_b { b } else { -1 }], [1, 1], -1)
+        if has[0] != 0 {
+            let n = read_fd(a_in, mut part)
+            if n == 0 || !write_fd(b, part[..n]) { from_a = false; end_writing(b) }
+        }
+        if has[1] != 0 {
+            let n = read_fd(b, mut part)
+            if n == 0 || !write_fd(a_out, part[..n]) {
+                from_b = false
+                end_writing(a_out)
+            }
+        }
+    }
+}

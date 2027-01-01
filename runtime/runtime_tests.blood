@@ -1,0 +1,36 @@
+namespace bloodman
+
+test "mount options become flags" {
+    let p = plan_mount(["nosuid", "noexec", "mode=755", "size=1m"])
+    assert p.flags & (MS_NOSUID | MS_NOEXEC) == MS_NOSUID | MS_NOEXEC
+    assert p.data == "mode=755,size=1m"
+    assert plan_mount(["rbind", "ro"]).flags & (MS_BIND | MS_REC) == MS_BIND | MS_REC
+}
+
+test "limits are written in the words of both kinds of cgroup" {
+    let r = Resources { memory: .Some(Memory { limit: .Some(1048576) }), pids: .Some(Pids { limit: .Some(-1) }) }
+    let two = cgroup_writes(r, true)
+    assert two.any({ w => w.1 == "memory.max" && w.2 == "1048576" })
+    assert two.any({ w => w.1 == "pids.max" && w.2 == "max" })
+    assert cgroup_writes(r, false).any({ w => w.1 == "memory.limit_in_bytes" && w.2 == "1048576" })
+}
+
+test "IDs cannot name another place" {
+    for bad in ["", ".", "..", "a/b", "a b", "ä"] { assert (try check_id(bad)).is_err() }
+    check_id("web-1_x.y")?
+}
+
+test "signals by name and number" {
+    assert signal_number("SIGKILL")? == 9
+    assert signal_number("TERM")? == 15
+    assert signal_number("10")? == 10
+    for bad in ["0", "65", "NOPE", ""] { assert (try signal_number(bad)).is_err() }
+}
+
+test "a device program ends with a refusal" {
+    let b = device_program([DeviceRule { allow: false, access: "rwm" }, DeviceRule { allow: true, kind: "c", major: .Some(1), minor: .Some(3), access: "rwm" }])
+    assert b.len() % 8 == 0
+    let n = b.len()
+    assert b.view_of()[n - 8] == 0x95
+    assert std.bytes.load_u32_le(b.view_of(), n - 12) == 0
+}

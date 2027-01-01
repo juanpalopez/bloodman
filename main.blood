@@ -1,0 +1,422 @@
+/// Bloodman: an OCI container runtime. This file reads the command line.
+namespace bloodman
+
+pub const VERSION: str = "0.1.0"
+
+priv const HELP: str = """
+    Bloodman runs containers and sandboxes for AI agents.
+
+    usage: bloodman [--data DIR] COMMAND ...
+
+    Images:
+      pull IMAGE ...           download from Docker Hub or another registry
+      images, rmi IMAGE ...
+
+    Containers:
+      run [OPTIONS] IMAGE [COMMAND ...]
+          -d, -i, -t, --rm, --name NAME, -e K=V, -v HERE:THERE[:ro], -p HOST:INSIDE
+          -w DIR, -u USER[:GROUP], --entrypoint PROGRAM, --hostname NAME
+          --network bridge|none|host, --memory 512m, --cpus 1.5, --pids-limit N
+          --cap-add C, --cap-drop C, --read-only, --security-opt no-new-privileges
+      create (the same, without starting it), start NAME ...
+      ps [-a] [-q], logs [-f] NAME, inspect NAME
+      exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME COMMAND ...
+      stop [-t SECONDS] NAME ..., kill [-s SIGNAL] NAME ..., rm [-f] NAME ...
+      pause NAME ..., unpause NAME ...
+
+    Sandboxes for AI agents, each in a virtual machine of its own:
+      sandbox run [OPTIONS] IMAGE [COMMAND ...], sandbox allow, sandbox log; see bloodman sandbox help
+
+    For Docker, containerd and Podman:
+      oci COMMAND ...          the command line of runc; see bloodman oci --help
+    """
+
+priv const OCI_HELP: str = """
+    The commands of an OCI runtime, the same as those of runc.
+
+    usage: bloodman oci [--root DIR] [--log FILE] [--log-format text|json] COMMAND ...
+
+      create [--bundle DIR] [--pid-file FILE] [--console-socket PATH] ID
+      start ID                 run the program of a created container
+      run [--bundle DIR] [--detach] ID
+      exec [--process FILE] [--tty] [--detach] [--env K=V] [--cwd DIR] [--user UID[:GID]] ID COMMAND ...
+      state ID                 print what is known of a container, as JSON
+      list [--format json] [--quiet]
+      kill [--all] ID [SIGNAL]
+      delete [--force] ID
+      pause ID, resume ID
+      ps [--format json] ID    the processes in a container
+      update --resources FILE ID
+      spec [--bundle DIR]      write an example config.json
+      features                 what this runtime can do, as JSON
+    """
+
+/// The words of a command, split into options and the rest.
+pub struct Words {
+    pub options: Map<str, str> = Map.new()
+    /// Every option with a value in turn, because some may come more than once.
+    pub given: Vec<(str, str)> = []
+    pub rest: Vec<str> = []
+}
+
+/// Splits `args`. `flags` are the options that take no value and `short` has pairs such as `d=detach`.
+/// With `stop_at` words that are no options, the remaining ones belong to the container's command.
+pub fn split_words(args: Vec<str>, flags: str, values: str, short: str, stop_at: u64) -> Words fails { Trouble } {
+    let w = Words {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if w.rest.len() >= stop_at || !a.starts_with("-") || a == "-" {
+            w.rest.push(move a)
+            continue
+        }
+        if a == "--" {
+            while i < args.len() { w.rest.push(args[i].clone()); i += 1 }
+            break
+        }
+        let name = a.replace("--", "")
+        let value: Option<str> = .None
+        if a.starts_with("--") {
+            name = a[2..].clone()
+            let eq = name.find("=") ?? name.len()
+            if eq < name.len() {
+                value = .Some(name[eq + 1..].clone())
+                name = name[..eq].clone()
+            }
+        } else {
+            name = a[1..].clone()
+            let long = long_name(short, name)
+            if long == "" && name.len() > 1 {
+                // Several flags in one, such as -it, where the last may want a value, such as -itv.
+                for c in 0..name.len() - 1 {
+                    let one = long_name(short, name[c..c + 1])
+                    if !flags.split(" ").contains(one) { fail trouble("unknown option $a") }
+                    w.options.insert(move one, "true")
+                }
+                long = long_name(short, name[name.len() - 1..])
+            }
+            if long == "" { fail trouble("unknown option $a") }
+            name = long
+        }
+        if flags.split(" ").contains(name) {
+            w.options.insert(move name, value ?? "true")
+            continue
+        }
+        if !values.split(" ").contains(name) { fail trouble("unknown option $a") }
+        if value is .None {
+            if i >= args.len() { fail trouble("the option $a needs a value") }
+            value = .Some(args[i].clone())
+            i += 1
+        }
+        w.given.push((name.clone(), value.clone() ?? ""))
+        w.options.insert(move name, value ?? "")
+    }
+    w
+}
+
+/// What `-x` stands for, from pairs such as `d=detach`.
+priv fn long_name(short: str, letter: str) -> str {
+    for pair in short.split(" ") { if pair.starts_with("${letter}=") { return pair[letter.len() + 1..].clone() } }
+    ""
+}
+
+/// Every value given for the option `name`.
+pub fn Words.all(w: Words, name: str) -> Vec<str> { [v.clone() for (n, v) in w.given if n == name] }
+
+pub fn Words.has(w: Words, name: str) -> bool { (w.options.lookup(name) ?? "false") != "false" }
+pub fn Words.get(w: Words, name: str, fallback: str = "") -> str { w.options.lookup(name) ?? fallback.clone() }
+
+pub fn Words.id(w: Words) -> str fails { Trouble } {
+    if w.rest.is_empty() { fail trouble("which container? its ID is missing") }
+    w.rest[0].clone()
+}
+
+pub fn main() -> u8 {
+    provide { System } {
+        if my_pid() == 1 && std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()) == "/init" { guest_main(); return 1 }
+        let args = std.os.args()
+        let s = Setup {}
+        let code = try { command(args, mut s)? } catch {
+            Trouble { what } => {
+                log_error(s, what)
+                std.sys.Stdio.eprintln("bloodman: $what")
+                1
+            }
+        }
+        code.to_u8()
+    }
+}
+
+/// containerd reads the reason of a failure from the log file, and shows it to the person.
+priv fn log_error(s: Setup, what: str) needs { System } {
+    if s.log == "" { return }
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    let text: std.bytes.Bytes = std.bytes.Bytes.new()
+    if s.log_json {
+        text.push_str("{\"level\":\"error\",\"msg\":")
+        std.json.push_str(mut text, what)
+        text.push_str(",\"time\":\"$now\"}\n")
+    } else {
+        text.push_str("$now error: $what\n")
+    }
+    let fd = open_fd(s.log, O_WRONLY | O_CREAT | 0x400) catch { Trouble { .. } => return }
+    let _ = write_fd(fd, text.view_of())
+    close_fd(fd)
+}
+
+priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Trouble } {
+    let called = last_part(std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()))
+    if called == "bloodman-runc" { return oci_command(args, joined([called.clone()], args), mut s)? }
+    if !args.is_empty() && args[0] == "oci" { return oci_command(args.slice(1, args.len()), all_args(args), mut s)? }
+    if args.len() == 2 && args[0] == "join-proxy" { join_proxy(args[1])?; return 0 }
+    if args.len() == 1 && args[0] == "ready" { return 0 }
+    let top = split_words(args, "help version", "data", "h=help v=version", 1)?
+    if top.has("version") {
+        out("bloodman version $VERSION\n")
+        return 0
+    }
+    if top.has("help") || top.rest.is_empty() || top.rest[0] == "help" {
+        out("$HELP\n")
+        return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
+    }
+    let more = top.rest.slice(1, top.rest.len())
+    let e = open_engine(top.get("data"))?
+    match top.rest[0] {
+        "pull" => { pull_command(e, more)?; 0 }
+        "images" => { images_command(e, more)?; 0 }
+        "rmi" => { remove_image_command(e, more)?; 0 }
+        "run" => { run_sealed(all_args(args))?; run_command(e, more, false)? }
+        "create" => run_command(e, more, true)?,
+        "start" => { run_sealed(all_args(args))?; start_command(e, more)?; 0 }
+        "ps" => { ps_command(e, more)?; 0 }
+        "logs" => { logs_command(e, more)?; 0 }
+        "exec" => { run_sealed(all_args(args))?; exec_by_name(e, more)? }
+        "stop" => { stop_command(e, more)?; 0 }
+        "kill" => { kill_command(e, more)?; 0 }
+        "rm" => { remove_command(e, more)?; 0 }
+        "inspect" => { inspect_command(e, more)?; 0 }
+        "sandbox" => { run_sealed(all_args(args))?; sandbox_command(e, more)? }
+        "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)? }; 0 }
+        "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)? }; 0 }
+        _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman --help"),
+    }
+}
+
+/// `bloodman oci ...`, or any command when the program is called bloodman-runc: the command line of runc,
+/// for Docker, containerd and Podman.
+priv fn oci_command(args: Vec<str>, sealed: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Trouble } {
+    let top = split_words(args, "debug systemd-cgroup help version", "root log log-format criu rootless", "h=help v=version", 1)?
+    s.root = top.get("root", "/run/bloodman")
+    s.log = top.get("log")
+    s.log_json = top.get("log-format") == "json"
+    s.systemd = top.has("systemd-cgroup")
+    if top.has("version") {
+        out("bloodman version $VERSION\nspec: 1.3.0\n")
+        return 0
+    }
+    if top.has("help") || top.rest.is_empty() {
+        out("$OCI_HELP\n")
+        return if top.has("help") { 0 } else { 1 }
+    }
+    let more = top.rest.slice(1, top.rest.len())
+    match top.rest[0] {
+        "create" => { run_sealed(sealed)?; let _ = create(s, create_options(more)?)?; 0 }
+        "start" => { start(s, split_words(more, "", "", "", 99)?.id()?)?; 0 }
+        "run" => { run_sealed(sealed)?; run_bundle(s, more)? }
+        "exec" => { run_sealed(sealed)?; exec_command(s, more)? }
+        "state" => {
+            let id = split_words(more, "", "", "", 99)?.id()?
+            let r = read_record(s, id)?
+            out("${std.json.format_pretty(state_json(s, r, read_saved_spec(s, id)?, status_of(s, r))) ?? ""}\n")
+            0
+        }
+        "list" => { list(s, more)?; 0 }
+        "kill" => {
+            let w = split_words(more, "all", "", "a=all", 99)?
+            kill(s, w.id()?, signal_number(if w.rest.len() > 1 { w.rest[1] } else { "TERM" })?, w.has("all"))?
+            0
+        }
+        "delete" => {
+            let w = split_words(more, "force", "", "f=force", 99)?
+            delete(s, w.id()?, w.has("force"))?
+            0
+        }
+        "pause" => { pause(s, split_words(more, "", "", "", 99)?.id()?, true)?; 0 }
+        "resume" => { pause(s, split_words(more, "", "", "", 99)?.id()?, false)?; 0 }
+        "ps" => processes(s, more)?,
+        "update" => {
+            let w = split_words(more, "", "resources", "r=resources", 99)?
+            let file = w.get("resources")
+            if file == "" { fail trouble("update: --resources is missing") }
+            update(s, w.id()?, read_input(file)?)?
+            0
+        }
+        "spec" => {
+            let w = split_words(more, "", "bundle", "b=bundle", 99)?
+            let path = std.path.join(w.get("bundle", "."), "config.json")
+            if std.sys.Fs.exists(path) ?? false { fail trouble("$path exists already") }
+            std.sys.write_text(path, "${std.json.format_pretty(std.json.encode(example_spec())) ?? ""}\n") catch {
+                std.sys.IoError { kind, .. } => fail trouble("write $path: $kind"),
+            }
+            0
+        }
+        "features" => { out("${features()}\n"); 0 }
+        _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman oci --help"),
+    }
+}
+
+pub fn out(text: str) needs { System } { let _ = write_fd(1, std.bytes.of_str(text)) }
+
+priv fn all_args(args: Vec<str>) -> Vec<str> {
+    let full: Vec<str> = ["bloodman"]
+    for a in args { full.push(a.clone()) }
+    full
+}
+
+pub fn read_input(file: str) -> str needs { System } fails { Trouble } {
+    if file == "-" {
+        let bytes = std.sys.Stdio.read_all_bytes(1 << 26) catch { _ => fail trouble("read the input") }
+        return bytes.to_str() catch { _ => fail trouble("the input is not text") }
+    }
+    std.sys.Fs.read_text(file) catch { _ => fail trouble("cannot read $file") }
+}
+
+priv fn create_options(args: Vec<str>) -> CreateOptions fails { Trouble } {
+    let w = split_words(args, "no-pivot no-new-keyring detach keep", "bundle pid-file console-socket preserve-fds pidfd-socket", "b=bundle d=detach", 99)?
+    CreateOptions {
+        id: w.id()?, bundle: w.get("bundle", "."), pid_file: w.get("pid-file"), console_socket: w.get("console-socket"),
+        no_pivot: w.has("no-pivot"), new_keyring: !w.has("no-new-keyring"),
+        keep_fds: (std.num.parse_u64(w.get("preserve-fds", "0")) ?? 0).to_i32(),
+    }
+}
+
+priv fn run_bundle(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let o = create_options(args)?
+    let detach = args.contains("-d") || args.contains("--detach")
+    if detach {
+        let _ = create(s, o)?
+        start(s, o.id)?
+        return 0
+    }
+    let text = std.sys.Fs.read_text(std.path.join(o.bundle, "config.json")) catch { _ => fail trouble("there is no readable config.json in ${o.bundle}") }
+    let tty = (parse_spec(text)?.process.clone() ?? Process {}).terminal && o.console_socket == ""
+    let done = try run_attached(tty) { socket =>
+        try {
+            let r = create(s, CreateOptions { console_socket: if socket == "" { o.console_socket.clone() } else { socket.clone() }, ..o.clone() })?
+            start(s, o.id)?
+            r.pid
+        }
+    }
+    if !args.contains("--keep") { let _ = try delete(s, o.id, true) }
+    done?
+}
+
+/// As people use it: a name or the start of an ID, and no input unless asked for.
+priv fn exec_by_name(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let all = args.clone()
+    for i in 0..all.len() {
+        // The first word that is neither an option nor the value of one names the container.
+        let before = i > 0 && "-e -u -w --env --user --workdir".split(" ").contains(all[i - 1])
+        if all[i].starts_with("-") || before { continue }
+        let c = find_container(e, all[i])?
+        if c.wishes.sandbox is .Some(s) { return exec_sandbox(e, c, s, all)? }
+        all[i] = c.id.clone()
+        let early = all.slice(0, i)
+        let input = false
+        for a in early { if a == "--interactive" || (a.starts_with("-") && !a.starts_with("--") && a.contains("i")) { input = true } }
+        if !input {
+            let nothing = open_fd("/dev/null", O_RDONLY)?
+            move_fd(nothing, 0)?
+            close_fd(nothing)
+        }
+        break
+    }
+    exec_command(e.setup, all)?
+}
+
+pub fn exec_command(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let w = split_words(
+        args, "tty detach interactive no-new-privs ignore-paused",
+        "process pid-file console-socket cwd workdir env user preserve-fds additional-gids apparmor process-label cap cgroup pidfd-socket",
+        "p=process t=tty d=detach e=env u=user i=interactive w=workdir", 1,
+    )?
+    let id = w.id()?
+    let p = if w.get("process") != "" { parse_process(read_input(w.get("process"))?)? } else {
+        // Without a file, the process is like the container's first one, but for what is said here.
+        let own = read_saved_spec(s, id)?.process.clone() ?? Process {}
+        own.args = w.rest.slice(1, w.rest.len())
+        own.terminal = w.has("tty")
+        own.size = .None
+        for e in w.all("env") { own.env.push(e.clone()) }
+        if w.get("cwd") != "" { own.cwd = w.get("cwd") }
+        if w.get("workdir") != "" { own.cwd = w.get("workdir") }
+        if w.get("user") != "" { own.user = find_user(read_record(s, id)?.rootfs, w.get("user"))? }
+        if w.has("no-new-privs") { own.no_new_privileges = true }
+        own
+    }
+    let o = ExecOptions {
+        pid_file: w.get("pid-file"), console_socket: w.get("console-socket"), detach: w.has("detach"),
+        keep_fds: number(w.get("preserve-fds", "0"), "count")?.to_i32(), ignore_paused: w.has("ignore-paused"),
+    }
+    if o.detach {
+        let _ = exec_in(s, id, p, o)?
+        return 0
+    }
+    run_attached(p.terminal && o.console_socket == "") { socket =>
+        try exec_in(s, id, p, ExecOptions { console_socket: if socket == "" { o.console_socket.clone() } else { socket.clone() }, ..o.clone() })
+    }?
+}
+
+pub fn number(word: str, what: str) -> u64 fails { Trouble } { std.num.parse_u64(word) catch { _ => fail trouble("\"$word\" is not a $what number") } }
+
+priv fn list(s: Setup, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "quiet", "format", "q=quiet f=format", 99)?
+    let all = all_records(s)
+    if w.has("quiet") {
+        for r in all { out("${r.id}\n") }
+        return
+    }
+    if w.get("format") == "json" {
+        out("[${std.text.join([state_json(s, r, read_saved_spec(s, r.id) ?? Spec {}, status_of(s, r)) for r in all], ",")}]\n")
+        return
+    }
+    out("${pad("ID", 24)}${pad("PID", 10)}${pad("STATUS", 10)}BUNDLE\n")
+    for r in all { out("${pad(r.id, 24)}${pad("${r.pid}", 10)}${pad(status_of(s, r), 10)}${r.bundle}\n") }
+}
+
+/// `text` with spaces after it up to `width`, and always one.
+pub fn pad(text: str, width: u64) -> str {
+    let all = text.clone()
+    all.push(" ")
+    while all.len() < width { all.push(" ") }
+    all
+}
+
+priv fn processes(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let w = split_words(args, "", "format", "f=format", 1)?
+    let pids = pids_of(s, w.id()?)?
+    if w.get("format") == "json" {
+        out("[${std.text.join(["$p" for p in pids], ",")}]\n")
+        return 0
+    }
+    if pids.is_empty() { return 0 }
+    let argv: Vec<str> = ["ps", "-o", "pid,user,stat,start,time,args", "-p", std.text.join(["$p" for p in pids], ",")]
+    let env = [e.to_str() ?? "" for e in std.os.environ_bytes()]
+    exec_now(find_program("ps", env)?, argv, env)?
+    0
+}
+
+priv fn features() -> str {
+    let ns = "[\"cgroup\",\"ipc\",\"mount\",\"network\",\"pid\",\"time\",\"user\",\"uts\"]"
+    let caps = std.text.join(["\"CAP_$c\"" for c in CAPS], ",")
+    let options = "\"ro\",\"rw\",\"nosuid\",\"suid\",\"nodev\",\"dev\",\"noexec\",\"exec\",\"bind\",\"rbind\",\"remount\",\"noatime\",\"relatime\",\"strictatime\",\"private\",\"rprivate\",\"slave\",\"rslave\",\"shared\",\"rshared\",\"rro\",\"rnosuid\",\"rnodev\",\"rnoexec\""
+    let ops = "\"SCMP_CMP_NE\",\"SCMP_CMP_LT\",\"SCMP_CMP_LE\",\"SCMP_CMP_EQ\",\"SCMP_CMP_GE\",\"SCMP_CMP_GT\",\"SCMP_CMP_MASKED_EQ\""
+    let acts = "\"SCMP_ACT_KILL\",\"SCMP_ACT_KILL_PROCESS\",\"SCMP_ACT_KILL_THREAD\",\"SCMP_ACT_TRAP\",\"SCMP_ACT_ERRNO\",\"SCMP_ACT_TRACE\",\"SCMP_ACT_ALLOW\",\"SCMP_ACT_LOG\""
+    "{\"ociVersionMin\":\"1.0.0\",\"ociVersionMax\":\"1.3.0\",\"hooks\":[\"prestart\",\"createRuntime\",\"createContainer\",\"startContainer\",\"poststart\",\"poststop\"],\"mountOptions\":[$options],\"linux\":{\"namespaces\":$ns,\"capabilities\":[$caps],\"cgroup\":{\"v1\":true,\"v2\":true,\"systemd\":false,\"systemdUser\":false},\"seccomp\":{\"enabled\":true,\"actions\":[$acts],\"operators\":[$ops]},\"apparmor\":{\"enabled\":true},\"selinux\":{\"enabled\":false}}}"
+}
+
+priv fn last_part(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}

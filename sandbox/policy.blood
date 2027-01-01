@@ -1,0 +1,137 @@
+/// What a sandbox may reach: the allowlist, and the keys that are added for it on the way out.
+namespace bloodman
+
+/// Where the proxy answers inside every sandbox.
+pub const PROXY_HOST: str = "bloodman.internal"
+pub const PROXY_ADDRESS: str = "10.0.2.100"
+pub const PROXY_PORT: str = "3128"
+
+/// `--allow dev`: where the usual package managers and GitHub live.
+priv const DEV: [str; 19] = [
+    "github.com", "*.github.com", "*.githubusercontent.com", "registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
+    "crates.io", "index.crates.io", "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "deb.debian.org", "security.debian.org",
+    "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+]
+
+/// A key that stays on the machine. The proxy adds it to what the sandbox sends to `/name/...`.
+@derive(std.Json)
+pub struct KeyRule {
+    pub name: str = ""
+    pub host: str = ""
+    pub header: str = ""
+    /// What stands before the key, such as `Bearer `.
+    pub prefix: str = ""
+    /// The variable of this machine that holds it. Only its name is ever saved.
+    pub variable: str = ""
+    /// What the API's path starts with, for the address the sandbox is given.
+    pub path: str = ""
+}
+
+/// Reads `anthropic`, `openai`, or `NAME=HOST,HEADER,VARIABLE`.
+pub fn parse_key(word: str) -> KeyRule fails { Trouble } {
+    if word == "anthropic" { return KeyRule { name: "anthropic", host: "api.anthropic.com", header: "x-api-key", variable: "ANTHROPIC_API_KEY" } }
+    if word == "openai" { return KeyRule { name: "openai", host: "api.openai.com", header: "Authorization", prefix: "Bearer ", variable: "OPENAI_API_KEY", path: "/v1" } }
+    let bad = trouble("--key is anthropic, openai, or NAME=HOST,HEADER,VARIABLE, where the header may be \"Authorization: Bearer\"")
+    let halves = word.split("=")
+    if halves.len() != 2 { fail bad }
+    let p = halves[1].split(",")
+    if p.len() != 3 || !plain_word(halves[0]) || !plain_host(p[0]) || !plain_word(p[2]) { fail bad }
+    let header = p[1].split(":")
+    if !plain_word(header[0]) || header.len() > 2 { fail bad }
+    KeyRule {
+        name: halves[0].lower(), host: p[0].lower(), header: header[0].clone(), variable: p[2].clone(),
+        prefix: if header.len() == 2 { "${header[1].trim()} " } else { "" },
+    }
+}
+
+priv fn plain_word(s: str) -> bool {
+    for c in std.bytes.of_str(s) { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { return false } }
+    s != ""
+}
+
+pub fn plain_host(s: str) -> bool {
+    for c in std.bytes.of_str(s) { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') { return false } }
+    s != "" && s.len() < 254 && !s.starts_with("-") && !s.starts_with(".")
+}
+
+/// The allowlist for the words given with `--allow`, one rule to a line.
+pub fn parse_allow(words: Vec<str>) -> Vec<str> fails { Trouble } {
+    let out: Vec<str> = []
+    for w in words {
+        if w == "dev" { for h in DEV { out.push(h.clone()) }; continue }
+        let p = w.split(":")
+        let host = if p[0].starts_with("*.") { p[0][2..].clone() } else { p[0].clone() }
+        if p.len() > 2 || !plain_host(host) { fail trouble("--allow \"$w\" should be dev, a host such as example.com or *.example.com, or a host and a port") }
+        if p.len() == 2 { let _ = port_number(p[1])? }
+        out.push(w.lower())
+    }
+    out
+}
+
+/// Whether one of `rules` names this host and port. Without a port a rule means 443 and 80.
+pub fn is_allowed(rules: Vec<str>, host: str, port: u16) -> bool {
+    let name = host.lower()
+    if name.ends_with(".") { name = name[..name.len() - 1].clone() }
+    for r in rules {
+        let p = r.trim().split(":")
+        let port_fits = if p.len() == 2 { p[1] == "$port" } else { port == 443 || port == 80 }
+        if !port_fits || p[0] == "" { continue }
+        if p[0] == name || (p[0].starts_with("*.") && name.ends_with(p[0][1..]) && name.len() > p[0].len() - 1) { return true }
+    }
+    false
+}
+
+/// Whether an address belongs to this machine or a network near it. A name on the allowlist must
+/// not lead there, because its owner decides where it points.
+pub fn is_near(ip: u32) -> bool {
+    let a = ip >> 24
+    let ab = ip >> 16
+    a == 0 || a == 10 || a == 127 || a >= 224 || ab == 0xa9fe || ab == 0xc0a8 || (ip >> 20) == 0xac1 || (ip >> 22) == 0x191 || (ip >> 8) == 0xc00000 || (ip >> 17) == 0x6309
+}
+
+/// The first part of an HTTP request.
+pub struct Head {
+    pub method: str
+    pub target: str
+    pub headers: Vec<(str, str)>
+}
+
+pub fn parse_head(text: str) -> Head fails { Trouble } {
+    let lines = text.replace("\r\n", "\n").split("\n")
+    let w = lines[0].split(" ")
+    if w.len() != 3 || !w[2].starts_with("HTTP/1.") || !plain_word(w[0]) { fail trouble("not an HTTP request") }
+    for c in std.bytes.of_str(w[1]) { if c <= ' ' || c >= 127 { fail trouble("not an HTTP request") } }
+    let headers: Vec<(str, str)> = []
+    for l in lines.slice(1, lines.len()) {
+        if l == "" { continue }
+        let at = l.find(":") ?? 0
+        if at == 0 || !plain_word(l[..at]) || l.contains("\r") { fail trouble("a damaged header") }
+        headers.push((l[..at].clone(), l[at + 1..].trim().clone()))
+    }
+    Head { method: w[0].clone(), target: w[1].clone(), headers }
+}
+
+pub fn Head.get(h: Head, name: str) -> Option<str> {
+    for (k, v) in h.headers { if k.lower() == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// `host:port` as `(host, port)`.
+pub fn split_host(text: str, usual: u16) -> (str, u16) fails { Trouble } {
+    let p = text.split(":")
+    if p.len() > 2 || !plain_host(p[0]) { fail trouble("\"$text\" is not a host") }
+    (p[0].clone(), if p.len() == 2 { port_number(p[1])? } else { usual })
+}
+
+/// The variables that lead the programs of a sandbox through the proxy.
+pub fn sandbox_env(keys: Vec<KeyRule>) -> Vec<str> {
+    let proxy = "http://$PROXY_HOST:$PROXY_PORT"
+    let out: Vec<str> = []
+    for n in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { out.push("$n=$proxy") }
+    for n in ["NO_PROXY", "no_proxy"] { out.push("$n=localhost,127.0.0.1,$PROXY_HOST") }
+    for k in keys {
+        out.push("${k.name.upper().replace("-", "_")}_BASE_URL=$proxy/${k.name}${k.path}")
+        out.push("${k.variable}=kept-outside-the-sandbox")
+    }
+    out
+}

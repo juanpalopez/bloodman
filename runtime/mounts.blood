@@ -1,0 +1,239 @@
+/// Builds the file system a container sees: its mounts, its devices, and what is hidden from it.
+/// All of this runs inside the container's own mount namespace, before it gets its new root.
+namespace bloodman
+
+/// What the options of a mount ask for.
+pub struct MountPlan {
+    /// For `mount` itself.
+    pub flags: u64 = 0
+    /// Flags set and taken off once it is mounted, for bind mounts, in the numbers of `mount_setattr`.
+    pub set: u64 = 0
+    pub clear: u64 = 0
+    /// The same, for everything mounted below it as well.
+    pub deep_set: u64 = 0
+    pub deep_clear: u64 = 0
+    /// `MS_PRIVATE` and its kind, with or without `MS_REC`.
+    pub spread: u64 = 0
+    /// Text for the file system itself, such as `size=64m`.
+    pub data: str = ""
+    pub copy_up: bool = false
+}
+
+priv const ATTR_ATIME: u64 = 0x70
+
+/// `(option, flag of mount, flag of mount_setattr, whether it switches the flag on)`.
+priv const SIMPLE: [(str, u64, u64, bool); 14] = [
+    ("ro", 1, 1, true), ("rw", 1, 1, false),
+    ("nosuid", 2, 2, true), ("suid", 2, 2, false),
+    ("nodev", 4, 4, true), ("dev", 4, 4, false),
+    ("noexec", 8, 8, true), ("exec", 8, 8, false),
+    ("nodiratime", 2048, 0x80, true), ("diratime", 2048, 0x80, false),
+    ("nosymfollow", 256, 0x200000, true), ("symfollow", 256, 0x200000, false),
+    ("sync", 16, 0, true), ("dirsync", 128, 0, true),
+]
+
+pub fn plan_mount(options: Vec<str>) -> MountPlan {
+    let p = MountPlan {}
+    let data: Vec<str> = []
+    for o in options { if !plan_option(mut p, o) { data.push(o.clone()) } }
+    p.data = std.text.join(data, ",")
+    p
+}
+
+priv fn plan_option(mut p: MountPlan, o: str) -> bool {
+    for (name, flag, attr, on) in SIMPLE {
+        if o == name {
+            if on { p.flags |= flag; p.set |= attr; p.clear &= ~attr } else { p.flags &= ~flag; p.clear |= attr; p.set &= ~attr }
+            return true
+        }
+        if o.starts_with("r") && o[1..] == name && attr != 0 {
+            if on { p.deep_set |= attr; p.deep_clear &= ~attr } else { p.deep_clear |= attr; p.deep_set &= ~attr }
+            return true
+        }
+    }
+    match o {
+        "defaults" | "async" | "loud" | "norelatime" | "nostrictatime" | "atime" => {}
+        "bind" => p.flags |= MS_BIND,
+        "rbind" => p.flags |= MS_BIND | MS_REC,
+        "remount" => p.flags |= MS_REMOUNT,
+        "noatime" => { p.flags |= MS_NOATIME; p.clear |= ATTR_ATIME; p.set = (p.set & ~ATTR_ATIME) | 0x10 }
+        "relatime" => { p.flags |= MS_RELATIME; p.clear |= ATTR_ATIME; p.set &= ~ATTR_ATIME }
+        "strictatime" => { p.flags |= MS_STRICTATIME; p.clear |= ATTR_ATIME; p.set = (p.set & ~ATTR_ATIME) | 0x20 }
+        "private" => p.spread = MS_PRIVATE,
+        "rprivate" => p.spread = MS_PRIVATE | MS_REC,
+        "slave" => p.spread = MS_SLAVE,
+        "rslave" => p.spread = MS_SLAVE | MS_REC,
+        "shared" => p.spread = MS_SHARED,
+        "rshared" => p.spread = MS_SHARED | MS_REC,
+        "unbindable" => p.spread = MS_UNBINDABLE,
+        "runbindable" => p.spread = MS_UNBINDABLE | MS_REC,
+        "tmpcopyup" => p.copy_up = true,
+        _ => return false,
+    }
+    true
+}
+
+/// Opens the place `path` in the root `root`, making what is missing: a directory, or an empty file
+/// when `file`. Links in the image are followed, but never out of the root.
+priv fn open_place(root: i32, path: str, file: bool) -> i32 needs { System } fails { Trouble } {
+    let first = try open_inside(root, path, O_PATH)
+    if first is .Ok(fd) { return fd }
+    let words: Vec<str> = []
+    for w in std.path.normalize("/$path").split("/") { if w != "" { words.push(w.clone()) } }
+    let so_far = ""
+    for i in 0..words.len() {
+        let dir = open_inside(root, so_far, O_PATH) catch { std.os.Errno { code } => fail trouble("open /$so_far in the container: ${why(code)}") }
+        defer close_fd(dir)
+        let next = if so_far == "" { words[i].clone() } else { "$so_far/${words[i]}" }
+        let there = try open_inside(root, next, O_PATH)
+        if there is .Ok(fd) {
+            close_fd(fd)
+        } else if file && i + 1 == words.len() {
+            close_fd(open_at(dir, words[i], O_WRONLY | O_CREAT | 0x80)?)
+        } else if !make_dir_at(dir, words[i], 493) {
+            fail trouble("make the directory /$next in the container")
+        }
+        so_far = move next
+    }
+    open_inside(root, so_far, O_PATH) catch { std.os.Errno { code } => fail trouble("open $path in the container: ${why(code)}") }
+}
+
+priv fn is_dir(path: str) -> bool needs { System } {
+    // With the slash, a link to a directory counts as one.
+    let st = try std.sys.Fs.stat("$path/.")
+    st is .Ok(_)
+}
+
+/// Mounts one entry of the config below the root at `rootfs`, open as `root`.
+pub fn mount_one(root: i32, rootfs: str, m: Mount, cgroup: str, cgroup_ns: bool) needs { System } fails { Trouble } {
+    let p = plan_mount(m.options)
+    if m.kind == "cgroup" || m.kind == "cgroup2" {
+        mount_cgroups(root, m, p, cgroup, cgroup_ns)?
+        return
+    }
+    let bind = p.flags & MS_BIND != 0 || m.kind == "bind"
+    let place = open_place(root, m.destination, bind && !is_dir(m.source))?
+    defer close_fd(place)
+    let at = "/proc/self/fd/$place"
+    if bind {
+        if !(std.sys.Fs.exists(m.source) ?? false) { fail trouble("mount ${m.source} on ${m.destination}: no such file or directory") }
+        mount(m.source, at, "", MS_BIND | (p.flags & MS_REC), "")?
+    } else {
+        let source = if m.source == "" { m.kind.clone() } else { m.source.clone() }
+        let made = try mount(source, at, m.kind, p.flags, p.data)
+        if made is .Err(e) {
+            // A sysfs or mqueue of its own takes a network or IPC namespace of its own.
+            if m.kind != "sysfs" { fail trouble(e.what) }
+            mount("/sys", at, "", MS_BIND | MS_REC, "")?
+            set_mount_flags_at(root, m.destination, 1, 0, true)?
+        }
+    }
+    if bind && (p.set | p.clear) != 0 { set_mount_flags_at(root, m.destination, p.set, p.clear, false)? }
+    if (p.deep_set | p.deep_clear) != 0 { set_mount_flags_at(root, m.destination, p.deep_set, p.deep_clear, true)? }
+    if p.spread != 0 {
+        let top = open_place(root, m.destination, false)?
+        defer close_fd(top)
+        mount("", "/proc/self/fd/$top", "", p.spread, "")?
+    }
+}
+
+/// The place is opened again, because what was opened before the mount is what lies under it.
+priv fn set_mount_flags_at(root: i32, path: str, set: u64, clear: u64, deep: bool) needs { System } fails { Trouble } {
+    let top = open_place(root, path, false)?
+    defer close_fd(top)
+    set_mount_flags("/proc/self/fd/$top", set, clear, deep)?
+}
+
+priv fn mount_cgroups(root: i32, m: Mount, p: MountPlan, cgroup: str, own_view: bool) needs { System } fails { Trouble } {
+    let place = open_place(root, m.destination, false)?
+    defer close_fd(place)
+    let at = "/proc/self/fd/$place"
+    let locks = p.set & 1
+    if cgroup_two() {
+        let done = own_view && (try mount("cgroup", at, "cgroup2", p.flags, "")).is_ok()
+        if !done {
+            mount("/sys/fs/cgroup$cgroup", at, "", MS_BIND | MS_REC, "")?
+            set_mount_flags_at(root, m.destination, p.set, 0, true)?
+        }
+        return
+    }
+    mount("tmpfs", at, "tmpfs", p.flags & ~MS_RDONLY, "mode=755")?
+    for dir in cgroup_dirs(cgroup) {
+        let name = dir.split("/").get(4) ?? ""
+        let sub = "${m.destination}/$name"
+        let inner = open_place(root, sub, false)?
+        defer close_fd(inner)
+        mount(dir, "/proc/self/fd/$inner", "", MS_BIND | MS_REC, "")?
+        set_mount_flags_at(root, sub, p.set, 0, true)?
+    }
+    if locks != 0 { set_mount_flags_at(root, m.destination, 1, 0, false)? }
+}
+
+/// `/dev/null` and its like, the devices the config adds, and the usual links.
+pub fn make_devices(root: i32, rootfs: str, more: Vec<Device>, by_bind: bool) needs { System } fails { Trouble } {
+    let all = usual_nodes()
+    for d in more { all.push(d.clone()) }
+    for d in all { make_device(root, rootfs, d, by_bind)? }
+    for (target, name) in [("/proc/self/fd", "fd"), ("/proc/self/fd/0", "stdin"), ("/proc/self/fd/1", "stdout"), ("/proc/self/fd/2", "stderr"), ("pts/ptmx", "ptmx")] {
+        let dir = open_place(root, "/dev", false)?
+        defer close_fd(dir)
+        if name == "ptmx" { std.sys.Fs.remove("/proc/self/fd/$dir/ptmx") ?? () }
+        let made = try symlink(target, "/proc/self/fd/$dir/$name")
+        if made is .Err(e) { if !e.what.ends_with("file exists") { fail trouble(e.what) } }
+    }
+}
+
+priv fn make_device(root: i32, rootfs: str, d: Device, by_bind: bool) needs { System } fails { Trouble } {
+    let folder = std.path.parent(d.path) ?? "/dev"
+    let words = d.path.split("/")
+    let name = words.pop() ?? ""
+    let dir = open_place(root, folder, false)?
+    defer close_fd(dir)
+    let at = "/proc/self/fd/$dir/$name"
+    let kind: u32 = match d.kind { "b" => 0x6000, "p" => 0x1000, _ => 0x2000 }
+    let mode = d.mode ?? 438
+    if !by_bind {
+        std.sys.Fs.remove(at) ?? ()
+        let made = try make_node(at, kind | (mode & 4095), d.major.to_u64(), d.minor.to_u64())
+        if made is .Ok(_) {
+            chmod(at, mode & 4095)?
+            lchown(at, d.uid ?? 0, d.gid ?? 0)?
+            return
+        }
+    }
+    // In a user namespace nobody makes devices. The machine's own node does as well.
+    let place = open_place(root, d.path, true)?
+    defer close_fd(place)
+    mount(d.path, "/proc/self/fd/$place", "", MS_BIND, "")?
+}
+
+/// Runs once the container has its own `/`: hides `masked` and locks `read_only`.
+pub fn cover_paths(masked: Vec<str>, read_only: Vec<str>) needs { System } fails { Trouble } {
+    for path in read_only {
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        mount(path, path, "", MS_BIND | MS_REC, "")?
+        set_mount_flags(path, 1, 0, true)?
+    }
+    for path in masked {
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        if is_dir(path) {
+            mount("tmpfs", path, "tmpfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=4k,nr_inodes=1")?
+        } else {
+            mount("/dev/null", path, "", MS_BIND, "")?
+        }
+    }
+}
+
+/// How mounts travel between the machine and the container. Never towards the machine unless asked.
+pub fn root_spread(word: str) -> u64 {
+    match word {
+        "shared" => MS_SHARED,
+        "rshared" => MS_SHARED | MS_REC,
+        "private" => MS_PRIVATE,
+        "rprivate" => MS_PRIVATE | MS_REC,
+        "slave" => MS_SLAVE,
+        "unbindable" => MS_UNBINDABLE,
+        "runbindable" => MS_UNBINDABLE | MS_REC,
+        _ => MS_SLAVE | MS_REC,
+    }
+}

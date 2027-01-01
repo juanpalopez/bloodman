@@ -1,0 +1,51 @@
+namespace bloodman
+
+priv fn rules(words: Vec<str>) -> Vec<str> { parse_allow(words) ?? [] }
+
+test "a rule names a host, its ports 443 and 80, and nothing else" {
+    let r = rules(["example.com", "*.shop.test", "db.test:5432"])
+    assert is_allowed(r, "example.com", 443)
+    assert is_allowed(r, "EXAMPLE.com.", 80)
+    assert !is_allowed(r, "example.com", 22)
+    assert !is_allowed(r, "www.example.com", 443)
+    assert !is_allowed(r, "example.com.evil.test", 443)
+    assert !is_allowed(r, "badexample.com", 443)
+    assert is_allowed(r, "a.b.shop.test", 443)
+    assert !is_allowed(r, "shop.test", 443)
+    assert !is_allowed(r, "myshop.test", 443)
+    assert is_allowed(r, "db.test", 5432)
+    assert !is_allowed(r, "db.test", 443)
+    assert !is_allowed([""], "", 443)
+}
+
+test "rules that could mean more than they seem are refused" {
+    for bad in ["*", "*.", "", "a b", "http://x.test", "x.test:0", "x.test:99999", "a*b.test", "x\ny"] { assert (try parse_allow([bad.clone()])).is_err() }
+}
+
+test "addresses of this machine and the networks near it are known" {
+    for near in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.255.255", "0.0.0.0", "224.0.0.1", "198.19.0.1", "192.0.0.1"] {
+        assert is_near(address_bits(near)?)
+    }
+    for far in ["8.8.8.8", "172.32.0.1", "172.15.0.1", "100.128.0.1", "192.167.1.1", "198.20.0.1", "11.0.0.1"] { assert !is_near(address_bits(far)?) }
+}
+
+test "a request's head is read, and a damaged one refused" {
+    let h = parse_head("POST /a?b HTTP/1.1\r\nHost: x.test\r\nX-Key:  v ")?
+    assert h.method == "POST"
+    assert h.target == "/a?b"
+    assert h.get("x-key") == .Some("v")
+    assert h.get("none") == .None
+    for bad in ["", "GET /", "GET / x", "GET /\u{1} HTTP/1.1", "GET / HTTP/1.1\r\nno colon", "GET / HTTP/1.1\r\nbad name: x", "G\"T / HTTP/1.1"] { assert (try parse_head(bad)).is_err() }
+}
+
+test "keys are described without their value" {
+    let k = parse_key("gem=g.test,Authorization: Bearer,GEM_KEY")?
+    assert k.host == "g.test"
+    assert k.header == "Authorization"
+    assert k.prefix == "Bearer "
+    assert parse_key("anthropic")?.variable == "ANTHROPIC_API_KEY"
+    for bad in ["x", "x=y", "x=h.test,bad header,V", "x=h.test/p,H,V", "a/b=h.test,H,V"] { assert (try parse_key(bad)).is_err() }
+    let env = sandbox_env([k])
+    assert env.contains("GEM_BASE_URL=http://bloodman.internal:3128/gem")
+    assert env.contains("GEM_KEY=kept-outside-the-sandbox")
+}

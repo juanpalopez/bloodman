@@ -1,0 +1,228 @@
+/// Turns the seccomp part of a config into the small program (classic BPF) with which the kernel
+/// decides on each system call. libseccomp does this for runc.
+namespace bloodman
+
+priv const ACT_ALLOW: u32 = 0x7fff0000
+priv const ACT_ERRNO: u32 = 0x00050000
+priv const ENOSYS_ANSWER: u32 = 0x00050026
+
+/// Instructions being written, eight bytes each.
+priv struct Code { priv out: std.bytes.Bytes }
+
+priv fn emit(mut c: Code, op: u16, jt: u8, jf: u8, k: u32) {
+    c.out.push_u16_le(op)
+    c.out.push_byte(jt)
+    c.out.push_byte(jf)
+    c.out.push_u32_le(k)
+}
+priv fn load(mut c: Code, at: u32) { emit(mut c, 0x20, 0, 0, at) }
+priv fn answer(mut c: Code, action: u32) { emit(mut c, 0x06, 0, 0, action) }
+
+/// The number that means `name` with `errno` to the kernel.
+pub fn action_word(name: str, errno: Option<u32>) -> u32 fails { Trouble } {
+    let code = (errno ?? 1) & 0xffff
+    match name {
+        "SCMP_ACT_ALLOW" => ACT_ALLOW,
+        "SCMP_ACT_ERRNO" => ACT_ERRNO | code,
+        "SCMP_ACT_KILL" | "SCMP_ACT_KILL_THREAD" => 0,
+        "SCMP_ACT_KILL_PROCESS" => 0x80000000,
+        "SCMP_ACT_TRAP" => 0x00030000,
+        "SCMP_ACT_TRACE" => 0x7ff00000 | code,
+        "SCMP_ACT_LOG" => 0x7ffc0000,
+        _ => fail trouble("seccomp: Bloodman does not know the action $name"),
+    }
+}
+
+/// One rule for one call: what to answer when all of `args` hold.
+priv struct Rule { priv action: u32, priv args: Vec<SyscallArg> }
+
+/// The program for `s`. On another processor's calls (32-bit programs, x32) it answers "no such
+/// call", whatever `architectures` says: such a call would otherwise go by the wrong table.
+pub fn compile_seccomp(s: Seccomp, arm: bool) -> std.bytes.Bytes fails { Trouble } {
+    let numbers = call_numbers(arm)
+    let fallback = action_word(s.default_action, s.default_errno)?
+    let rules: std.OrderedMap<u32, Vec<Rule>> = std.OrderedMap.new()
+    let newest: u32 = 0
+    for r in s.syscalls {
+        let action = action_word(r.action, r.errno)?
+        for name in r.names {
+            let .Some(nr) = numbers.lookup(name) else { continue }
+            newest = std.num.max(newest, nr)
+            let mine = rules.get_cloned(nr) ?? []
+            add_rule(mut mine, action, r.args)
+            rules.insert(nr, move mine)
+        }
+    }
+    let known = rules.keys()
+    known.sort()
+
+    let c = Code { out: std.bytes.Bytes.new() }
+    load(mut c, 4)
+    emit(mut c, 0x15, 1, 0, if arm { 0xc00000b7 } else { 0xc000003e })
+    answer(mut c, ENOSYS_ANSWER)
+    load(mut c, 0)
+    if fallback != ACT_ALLOW && !known.is_empty() {
+        // A call that is newer than the profile: programs try an older one when told it is missing,
+        // but give up when told it is forbidden. On x86-64 this also turns x32 calls away.
+        emit(mut c, 0x25, 0, 1, newest)
+        answer(mut c, ENOSYS_ANSWER)
+    } else if !arm {
+        emit(mut c, 0x35, 0, 1, 0x40000000)
+        answer(mut c, ENOSYS_ANSWER)
+    }
+    // Calls next to each other that get the same plain answer become one step of the search.
+    let starts: Vec<u32> = []
+    let bodies: Vec<Vec<Rule>> = []
+    let next: u32 = 0
+    for nr in known {
+        if nr > next { add_step(mut starts, mut bodies, next, [Rule { action: fallback, args: [] }]) }
+        add_step(mut starts, mut bodies, nr, rules.get_cloned(nr) ?? [])
+        next = nr + 1
+    }
+    add_step(mut starts, mut bodies, next, [Rule { action: fallback, args: [] }])
+    search(mut c, starts, bodies, 0, starts.len(), fallback)?
+    if c.out.len() / 8 > 4096 { fail trouble("seccomp: the profile is too long for the kernel") }
+    c.out
+}
+
+/// Conditions on the same argument are alternatives, as in runc; all others must hold together.
+priv fn add_rule(mut to: Vec<Rule>, action: u32, args: Vec<SyscallArg>) {
+    let twice = false
+    for i in 0..args.len() {
+        for j in 0..i { if args[i].index == args[j].index { twice = true } }
+    }
+    if twice {
+        for a in args { to.push(Rule { action, args: [a.clone()] }) }
+    } else {
+        to.push(Rule { action, args: args.clone() })
+    }
+}
+
+priv fn plain(body: Vec<Rule>) -> Option<u32> {
+    // A rule without conditions decides on its own.
+    for r in body { if r.args.is_empty() { return .Some(r.action) } }
+    .None
+}
+
+priv fn add_step(mut starts: Vec<u32>, mut bodies: Vec<Vec<Rule>>, from: u32, move body: Vec<Rule>) {
+    let n = bodies.len()
+    if n > 0 && plain(body) is .Some(a) && plain(bodies[n - 1]) == .Some(a) { return }
+    starts.push(from)
+    bodies.push(move body)
+}
+
+/// A binary search for the step that the loaded number belongs to.
+priv fn search(mut c: Code, starts: Vec<u32>, bodies: Vec<Vec<Rule>>, from: u64, to: u64, fallback: u32) fails { Trouble } {
+    if to - from == 1 {
+        decide(mut c, bodies[from], fallback)?
+        return
+    }
+    let mid = (from + to) / 2
+    let left = Code { out: std.bytes.Bytes.new() }
+    search(mut left, starts, bodies, from, mid, fallback)?
+    emit(mut c, 0x35, 0, 1, starts[mid])
+    emit(mut c, 0x05, 0, 0, (left.out.len() / 8).to_u32())
+    c.out.push_bytes(left.out)
+    search(mut c, starts, bodies, mid, to, fallback)?
+}
+
+priv fn decide(mut c: Code, body: Vec<Rule>, fallback: u32) fails { Trouble } {
+    if plain(body) is .Some(a) {
+        answer(mut c, a)
+        return
+    }
+    for r in body {
+        // Each condition ends with "holds: go on" or "fails: skip to the next rule".
+        let parts: Vec<std.bytes.Bytes> = []
+        for a in r.args { parts.push(condition(a)?) }
+        let rest: u64 = 1
+        for p in parts { rest += p.len() / 8 + 1 }
+        for p in parts {
+            rest -= p.len() / 8 + 1
+            c.out.push_bytes(p)
+            // Reached only when the condition fails.
+            emit(mut c, 0x05, 0, 0, rest.to_u32())
+        }
+        answer(mut c, r.action)
+    }
+    answer(mut c, fallback)
+}
+
+/// Compares one 64-bit argument in two halves. When it holds, it jumps over the one instruction
+/// that follows; when not, it falls into it.
+priv fn condition(a: SyscallArg) -> std.bytes.Bytes fails { Trouble } {
+    if a.index > 5 { fail trouble("seccomp: a system call has no argument ${a.index}") }
+    let c = Code { out: std.bytes.Bytes.new() }
+    let low = 16 + a.index.to_u32() * 8
+    let high = low + 4
+    let v_low = a.value.to_u32()
+    let v_high = (a.value >> 32).to_u32()
+    match a.op {
+        "SCMP_CMP_EQ" => {
+            load(mut c, high)
+            emit(mut c, 0x15, 0, 2, v_high)
+            load(mut c, low)
+            emit(mut c, 0x15, 1, 0, v_low)
+        }
+        "SCMP_CMP_NE" => {
+            load(mut c, high)
+            emit(mut c, 0x15, 0, 3, v_high)
+            load(mut c, low)
+            emit(mut c, 0x15, 0, 1, v_low)
+        }
+        "SCMP_CMP_MASKED_EQ" => {
+            // `value` is the mask and `valueTwo` what must be left.
+            load(mut c, high)
+            emit(mut c, 0x54, 0, 0, v_high)
+            emit(mut c, 0x15, 0, 3, (a.value_two >> 32).to_u32())
+            load(mut c, low)
+            emit(mut c, 0x54, 0, 0, v_low)
+            emit(mut c, 0x15, 1, 0, a.value_two.to_u32())
+        }
+        "SCMP_CMP_GT" | "SCMP_CMP_GE" => {
+            load(mut c, high)
+            emit(mut c, 0x25, 4, 0, v_high)
+            emit(mut c, 0x15, 0, 2, v_high)
+            load(mut c, low)
+            emit(mut c, if a.op == "SCMP_CMP_GT" { 0x25 } else { 0x35 }, 1, 0, v_low)
+        }
+        "SCMP_CMP_LT" | "SCMP_CMP_LE" => {
+            load(mut c, high)
+            emit(mut c, 0x35, 0, 4, v_high)
+            emit(mut c, 0x15, 0, 2, v_high)
+            load(mut c, low)
+            emit(mut c, if a.op == "SCMP_CMP_LT" { 0x35 } else { 0x25 }, 0, 1, v_low)
+        }
+        _ => fail trouble("seccomp: Bloodman does not know the comparison ${a.op}"),
+    }
+    c.out
+}
+
+/// What the program answers for a call: the kernel's part, for the tests.
+pub fn run_filter(code: std.bytes.Bytes, arch: u32, nr: u32, args: Vec<u64>) -> u32 {
+    let b = code.view_of()
+    let acc: u32 = 0
+    let pc: u64 = 0
+    loop {
+        let op = std.bytes.load_u16_le(b, pc * 8)
+        let jt = b[pc * 8 + 2].to_u64()
+        let jf = b[pc * 8 + 3].to_u64()
+        let k = std.bytes.load_u32_le(b, pc * 8 + 4)
+        pc += 1
+        if op == 0x06 { return k }
+        if op == 0x20 {
+            acc = if k == 0 { nr } else if k == 4 { arch } else {
+                let at = (k - 16).to_u64()
+                let whole = args.get_cloned(at / 8) ?? 0
+                if at % 8 == 0 { whole.to_u32() } else { (whole >> 32).to_u32() }
+            }
+        } else if op == 0x54 {
+            acc = acc & k
+        } else if op == 0x05 {
+            pc += k.to_u64()
+        } else {
+            let yes = if op == 0x15 { acc == k } else if op == 0x25 { acc > k } else { acc >= k }
+            pc += if yes { jt } else { jf }
+        }
+    }
+}

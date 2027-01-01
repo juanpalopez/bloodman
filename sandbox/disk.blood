@@ -1,0 +1,145 @@
+/// What a sandbox's virtual machine starts from: a kernel, a small first file system with Bloodman
+/// in it, and a disk made from an image.
+namespace bloodman
+
+/// The modules a sandbox cannot do without, and those that let it run containers of its own.
+priv const NEEDED: [str; 3] = ["9p", "9pnet_virtio", "overlay"]
+priv const USEFUL: [str; 9] = ["bridge", "veth", "nf_tables", "nft_compat", "nft_chain_nat", "xt_MASQUERADE", "xt_conntrack", "xt_addrtype", "ipt_MASQUERADE"]
+
+pub struct Kernel { pub file: str, pub modules: str }
+
+/// The kernel for sandboxes: the one asked for, or the newest of this machine that has modules.
+pub fn find_kernel(asked: str) -> Kernel needs { System } fails { Trouble } {
+    let roots: Vec<str> = []
+    if asked != "" { roots.push(asked.clone()) } else {
+        let names = [e.name.clone() for e in std.sys.Fs.list("/boot") ?? [] if e.name.starts_with("vmlinuz-") || e.name.starts_with("vmlinux-")]
+        names.sort()
+        for n in names { if std.sys.Fs.exists("/lib/modules/${n[8..]}/modules.dep") ?? false { roots.push("/boot/$n") } }
+    }
+    if roots.is_empty() { fail trouble("no kernel for sandboxes in /boot; install one, such as the package linux-image-virtual, or give --kernel FILE") }
+    let file = roots[roots.len() - 1].clone()
+    if !(std.sys.Fs.exists(file) ?? false) { fail trouble("there is no kernel at $file") }
+    let name = last_part(file)
+    let version = if (try name.find("-")).ok() is .Some(at) { name[at + 1..].clone() } else { "" }
+    // Next to the kernel, as in an unpacked package, or where this machine keeps its own.
+    for place in ["${file[..file.len() - name.len()]}../lib/modules/$version", "/lib/modules/$version"] {
+        if std.sys.Fs.exists("$place/modules.dep") ?? false { return Kernel { file, modules: place.clone() } }
+    }
+    fail trouble("the modules of the kernel $file are not in /lib/modules/$version")
+}
+
+priv fn module_name(path: str) -> str { last_part(path).split(".ko")[0].replace("-", "_") }
+
+/// The module files for `wanted` in the order they have to be loaded, from the text of `modules.dep`.
+/// What is not there is left out.
+pub fn plan_modules(dep: str, wanted: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for want in wanted {
+        for line in dep.split("\n") {
+            let at = line.find(":") ?? 0
+            if at == 0 || module_name(line[..at].clone()) != want.replace("-", "_") { continue }
+            // A module's line names all it needs, the deepest last.
+            let chain: Vec<str> = [line[..at].clone()]
+            let needs = line[at + 1..].clone()
+            for d in needs.split(" ") { if d != "" { chain.push(d.clone()) } }
+            for i in 0..chain.len() {
+                let m = chain[chain.len() - 1 - i].clone()
+                if !out.contains(m) { out.push(move m) }
+            }
+            break
+        }
+    }
+    out
+}
+
+/// A module as the kernel takes it, without its compression.
+priv fn read_module(path: str) -> Vec<u8> needs { System } fails { Trouble } {
+    if path.ends_with(".xz") {
+        let t = run_tool(["xz", "-dc", path.clone()])?
+        if t.code != 0 { fail trouble("unpack $path: ${t.err}") }
+        return t.out.view_of().to_vec()
+    }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail trouble("read $path: $kind") }
+    let most: u64 = 256 << 20
+    if path.ends_with(".zst") { return std.compress.zstd.decompress(bytes, most) catch { e => fail trouble("unpack $path: $e") } }
+    if path.ends_with(".gz") { return std.compress.gzip.decompress(bytes, most) catch { e => fail trouble("unpack $path: $e") } }
+    bytes
+}
+
+/// Adds a file to an archive in the format `newc`, the only one the kernel unpacks at its start.
+pub fn add_to_archive(mut out: std.bytes.Bytes, name: str, mode: u32, body: [u8]) {
+    out.push_str("070701")
+    let number = out.len()
+    // Inode, mode, user, group, links, time, size, four device numbers, length of the name, checksum.
+    for n in [number, mode.to_u64(), 0, 0, 1, 0, body.len(), 0, 0, 0, 0, name.len() + 1, 0] { out.push_str(hex_eight(n)) }
+    out.push_str(name)
+    out.push_byte(0)
+    while out.len() % 4 != 0 { out.push_byte(0) }
+    out.push_bytes(body)
+    while out.len() % 4 != 0 { out.push_byte(0) }
+}
+
+priv fn hex_eight(n: u64) -> str {
+    let b: [u8; 4] = [(n >> 24 & 255).to_u8(), (n >> 16 & 255).to_u8(), (n >> 8 & 255).to_u8(), (n & 255).to_u8()]
+    std.enc.hex_str(b)
+}
+
+/// What the program inside the virtual machine has to know.
+@derive(std.Json)
+pub struct GuestFacts {
+    pub hostname: str = ""
+    /// Where the shared directory shows, which is where it is on the machine.
+    pub workspace: str = ""
+    pub sessions: u64 = 0
+    pub modules: Vec<str> = []
+}
+
+/// Writes the first file system: this program as `init`, the modules, and the facts.
+pub fn make_first_files(into: str, kernel: Kernel, facts: GuestFacts) needs { System } fails { Trouble } {
+    let own = std.sys.Fs.read("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("read this program: $kind") }
+    // The path of the dynamic loader stands near the start of any program that needs one.
+    if std.text.from_utf8_lossy(own[..std.num.min<u64>(own.len(), 4096)]).contains("ld-linux") {
+        fail trouble("this bloodman was not built for sandboxes, because it needs shared libraries; build it with --target x86_64-unknown-linux-musl, or aarch64")
+    }
+    let dep = std.sys.Fs.read_text("${kernel.modules}/modules.dep") catch { _ => fail trouble("read ${kernel.modules}/modules.dep") }
+    let built_in = std.sys.Fs.read_text("${kernel.modules}/modules.builtin") ?? ""
+    let wanted: Vec<str> = [n.clone() for n in NEEDED]
+    for n in USEFUL { wanted.push(n.clone()) }
+    let plan = plan_modules(dep, wanted)
+    for n in NEEDED {
+        let there = built_in.contains("/$n.ko")
+        for p in plan { if module_name(p) == n { there = true } }
+        if !there { fail trouble("the kernel ${kernel.file} has no module $n, which sandboxes need") }
+    }
+    let all: std.bytes.Bytes = std.bytes.Bytes.new()
+    add_to_archive(mut all, "init", 0o100755, own)
+    for d in ["proc", "sys", "dev", "new", "modules"] { add_to_archive(mut all, d, 0o040755, b"") }
+    let names: Vec<str> = []
+    for p in plan {
+        let name = "/modules/${module_name(p)}.ko"
+        add_to_archive(mut all, name[1..].clone(), 0o100644, read_module("${kernel.modules}/$p")?)
+        names.push(name)
+    }
+    add_to_archive(mut all, "facts.json", 0o100644, std.bytes.of_str(std.json.encode(GuestFacts { modules: names, ..facts.clone() })))
+    add_to_archive(mut all, "TRAILER!!!", 0, b"")
+    std.sys.Fs.write_atomic(into, all.view_of()) catch { std.sys.IoError { kind, .. } => fail trouble("write $into: $kind") }
+}
+
+/// The disk with an image's files that its sandboxes share and never write to, made at the first use.
+pub fn base_disk(e: Engine, image_id: str, layers: Vec<str>) -> str needs { System } fails { Trouble } {
+    let path = "${e.data}/disks/${image_id[7..]}.ext4"
+    if std.sys.Fs.exists(path) ?? false { return path }
+    make_dirs("${e.data}/disks")?
+    make_dirs("${e.data}/tmp")?
+    std.sys.Stdio.eprintln("making a disk from the image")
+    let box = std.os.temp_dir("${e.data}/tmp", "disk") catch { std.os.Errno { code } => fail trouble("make a directory: ${why(code)}") }
+    defer { std.sys.Fs.remove_tree(box) ?? () }
+    for d in ["upper", "work", "merged"] { make_dirs("$box/$d")? }
+    mount_layers(e, layers, box)?
+    // The file takes only the space that is used. 64 GB is what a sandbox sees.
+    let made = try must_run("mkfs.ext4 -q -F -L bloodman -m 0 -E lazy_itable_init=1,lazy_journal_init=1,root_owner=0:0 -d $box/merged $box/disk 64G".split(" "))
+    unmount_quiet("$box/merged")
+    let _ = made?
+    std.sys.Fs.rename("$box/disk", path) catch { std.sys.IoError { kind, .. } => fail trouble("put the disk at $path: $kind") }
+    path
+}

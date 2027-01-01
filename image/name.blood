@@ -1,0 +1,56 @@
+/// The names of images, such as `alpine`, `ghcr.io/owner/tool:1.2` and `name@sha256:...`.
+namespace bloodman
+
+@derive(Eq, Show)
+pub struct ImageName {
+    /// Where its registry answers, which for Docker Hub is not the name people know.
+    pub host: str
+    pub repo: str
+    /// A tag, or a digest that starts with `sha256:`.
+    pub reference: str
+    /// The whole name, written out.
+    pub full: str
+}
+
+priv fn only(text: str, extra: str) -> bool {
+    for c in std.bytes.of_str(text) {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        let known = false
+        for e in std.bytes.of_str(extra) { if e == c { known = true } }
+        if !known { return false }
+    }
+    text != ""
+}
+
+pub fn is_digest(text: str) -> bool { text.starts_with("sha256:") && text.len() == 71 && only(text[7..], "") }
+
+pub fn parse_image(text: str) -> ImageName fails { Trouble } {
+    let rest = text.clone()
+    let reference = "latest"
+    if (try text.find("@")).ok() is .Some(at) {
+        reference = text[at + 1..].clone()
+        rest = text[..at].clone()
+        if !is_digest(reference) { fail trouble("\"$text\": only sha256 digests are known") }
+    }
+    let last = 0u64
+    for i in 0..rest.len() { if std.bytes.of_str(rest)[i] == '/' { last = i } }
+    // After the last slash a colon starts the tag. Before it, it is a registry's port.
+    if (try rest[last..].find(":")).ok() is .Some(at) {
+        if !is_digest(reference) { reference = rest[last + at + 1..].clone() }
+        rest = rest[..last + at].clone()
+    }
+    let first = if (try rest.find("/")).ok() is .Some(at) { rest[..at].clone() } else { "" }
+    let host = "docker.io"
+    let repo = rest.clone()
+    if first.contains(".") || first.contains(":") || first == "localhost" {
+        host = first.clone()
+        repo = rest[first.len() + 1..].clone()
+    }
+    if host == "docker.io" && !repo.contains("/") { repo = "library/$repo" }
+    if host == "" || repo == "" { fail trouble("\"$text\" is not the name of an image") }
+    let ok = only(host, ".-:") && only(host[..1], "") && only(repo, "._-/") && only(repo[..1], "") && !repo.contains("..") && !repo.contains("//") && !repo.starts_with("/") && !repo.ends_with("/")
+    if !ok || !only(reference, "._-:") || reference.len() > 128 { fail trouble("\"$text\" is not the name of an image") }
+    let full = if is_digest(reference) { "$host/$repo@$reference" } else { "$host/$repo:$reference" }
+    if host == "docker.io" { host = "registry-1.docker.io" }
+    ImageName { host: move host, repo: move repo, reference: move reference, full: move full }
+}

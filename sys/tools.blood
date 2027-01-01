@@ -1,0 +1,70 @@
+/// Runs the few programs of the machine that Bloodman leans on, such as curl and ip.
+namespace bloodman
+
+pub fn joined(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let all = a.clone()
+    for x in b { all.push(x.clone()) }
+    all
+}
+
+pub struct Told {
+    pub code: i32
+    pub out: std.bytes.Bytes
+    pub err: str
+}
+
+/// Runs `argv` to its end with `input` on its input, and keeps what it prints.
+pub fn run_tool(argv: Vec<str>, input: str = "") -> Told needs { System } fails { Trouble } {
+    let env = [e.to_str() ?? "" for e in std.os.environ_bytes()]
+    let path = find_program(argv[0], env) catch { Trouble { .. } => fail trouble("the program ${argv[0]} is needed, and is not installed") }
+    let (in_read, in_write) = pipe_pair()?
+    let (out_read, out_write) = pipe_pair()?
+    let (err_read, err_write) = pipe_pair()?
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            move_fd(in_read, 0)?
+            move_fd(out_write, 1)?
+            move_fd(err_write, 2)?
+            exec_now(path, argv, env)?
+        } catch { Trouble { what } => say(2, what) }
+        exit_now(127)
+    }
+    for fd in [in_read, out_write, err_write] { close_fd(fd) }
+    let _ = write_fd(in_write, std.bytes.of_str(input))
+    close_fd(in_write)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let err: std.bytes.Bytes = std.bytes.Bytes.new()
+    let part = [0u8; 16384]
+    let open_out = true
+    let open_err = true
+    while open_out || open_err {
+        let has = wait_fd([if open_out { out_read } else { -1 }, if open_err { err_read } else { -1 }], [1, 1], -1)
+        if has[0] != 0 {
+            let n = read_fd(out_read, mut part)
+            if n == 0 { open_out = false } else { out.push_bytes(part[..n]) }
+        }
+        if has[1] != 0 {
+            let n = read_fd(err_read, mut part)
+            if n == 0 { open_err = false } else if err.len() < 65536 { err.push_bytes(part[..n]) }
+        }
+    }
+    close_fd(out_read)
+    close_fd(err_read)
+    Told { code: wait_for(pid)?, out: move out, err: std.text.from_utf8_lossy(err.view_of()).trim().clone() }
+}
+
+/// As `run_tool`, for a program that has to succeed.
+pub fn must_run(argv: Vec<str>, input: str = "") -> str needs { System } fails { Trouble } {
+    let t = run_tool(argv, input)?
+    if t.code != 0 { fail trouble("${std.text.join(argv, " ")}: ${if t.err == "" { "exit status ${t.code}" } else { t.err.clone() }}") }
+    std.text.from_utf8_lossy(t.out.view_of())
+}
+
+/// A file operation of the standard library, with its failure put in words.
+pub fn make_dirs(path: str) needs { System } fails { Trouble } {
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { kind, .. } => fail trouble("make $path: $kind") }
+}
+pub fn save_text(path: str, text: str) needs { System } fails { Trouble } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail trouble("write $path: $kind") }
+}

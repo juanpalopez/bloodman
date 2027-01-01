@@ -1,0 +1,336 @@
+/// Control groups: which processes are in a container and how much they may use. Both versions are
+/// here, because machines with the older one are still around.
+namespace bloodman
+
+priv const CGROUPS: str = "/sys/fs/cgroup"
+
+/// True when the one tree of version 2 is what this machine uses.
+pub fn cgroup_two() -> bool needs { System } { std.sys.Fs.exists("$CGROUPS/cgroup.controllers") ?? false }
+
+/// The trees of version 1, by the names of their directories. Empty on version 2.
+priv fn old_trees() -> Vec<str> needs { System } {
+    if cgroup_two() { return [] }
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(CGROUPS) ?? [] {
+        // Links such as `cpu` to `cpu,cpuacct` would count a tree twice.
+        if e.name == "unified" || (std.sys.Fs.read_link("$CGROUPS/${e.name}") ?? "") != "" { continue }
+        if std.sys.Fs.exists("$CGROUPS/${e.name}/cgroup.procs") ?? false { out.push(e.name.clone()) }
+    }
+    out
+}
+
+/// Where a container's group lives below every tree. systemd's `slice:prefix:name` becomes the path
+/// that systemd itself would give it.
+pub fn cgroup_path(asked: str, id: str, systemd: bool) -> str {
+    if asked == "" { return "/bloodman/$id" }
+    let parts = asked.split(":")
+    if systemd && parts.len() == 3 {
+        let slice = if parts[0] == "" { "system.slice" } else { parts[0].clone() }
+        let unit = if parts[2].ends_with(".slice") { parts[2].clone() } else if parts[1] == "" { "${parts[2]}.scope" } else { "${parts[1]}-${parts[2]}.scope" }
+        return "${slice_path(slice)}/$unit"
+    }
+    // `..` must not lead out of the tree.
+    std.path.normalize("/$asked")
+}
+
+/// `a-b.slice` lies inside `a.slice`.
+priv fn slice_path(slice: str) -> str {
+    if slice == "-.slice" { return "" }
+    let stem: str = if slice.ends_with(".slice") { slice[..slice.len() - 6].clone() } else { slice.clone() }
+    let out = ""
+    let so_far = ""
+    for word in stem.split("-") {
+        so_far = if so_far == "" { word.clone() } else { "$so_far-$word" }
+        out.push("/$so_far.slice")
+    }
+    out
+}
+
+/// The directories that make up the group `path`, one for each tree.
+pub fn cgroup_dirs(path: str) -> Vec<str> needs { System } {
+    if cgroup_two() { return ["$CGROUPS$path"] }
+    ["$CGROUPS/$t$path" for t in old_trees()]
+}
+
+/// Makes the group. Answers false when this user may not, which only a rootless container accepts.
+pub fn make_cgroup(path: str) -> bool needs { System } {
+    let made = true
+    for dir in cgroup_dirs(path) {
+        if cgroup_two() { open_controllers(path) }
+        if (try std.sys.Fs.make_dir_all(dir)).is_err() { made = false }
+        if dir.starts_with("$CGROUPS/cpuset") { fill_cpuset(path) }
+    }
+    made
+}
+
+/// Version 2 gives a group only the controllers that every group above it passes on.
+priv fn open_controllers(path: str) needs { System } {
+    let have = (std.sys.Fs.read_text("$CGROUPS/cgroup.controllers") ?? "").trim().split(" ")
+    let dir = CGROUPS.clone()
+    let words = path.split("/")
+    for i in 0..words.len() {
+        if words[i] != "" { dir = "$dir/${words[i]}" }
+        if i + 1 == words.len() { return }
+        std.sys.Fs.make_dir_all(dir) ?? ()
+        for c in have { if c != "" { put_file("$dir/cgroup.subtree_control", "+$c") ?? () } }
+    }
+}
+
+/// Version 1 refuses processes in a cpuset group until it names processors and memory.
+priv fn fill_cpuset(path: str) needs { System } {
+    let dir = "$CGROUPS/cpuset"
+    for word in path.split("/") {
+        if word == "" { continue }
+        let above = dir.clone()
+        dir = "$dir/$word"
+        for f in ["cpuset.cpus", "cpuset.mems"] {
+            if (std.sys.Fs.read_text("$dir/$f") ?? "x").trim() == "" { put_file("$dir/$f", (std.sys.Fs.read_text("$above/$f") ?? "").trim()) ?? () }
+        }
+    }
+}
+
+pub fn join_cgroup(path: str, pid: i32) needs { System } fails { Trouble } {
+    for dir in cgroup_dirs(path) { put_file("$dir/cgroup.procs", "$pid")? }
+}
+
+/// Every process in the group and in groups below it.
+pub fn cgroup_pids(path: str) -> Vec<i32> needs { System } {
+    let dirs: Vec<str> = if cgroup_two() { cgroup_dirs(path) } else { ["$CGROUPS/${pid_tree()}$path"] }
+    let out: Vec<i32> = []
+    for dir in dirs { gather(dir, mut out) }
+    out
+}
+
+priv fn pid_tree() -> str needs { System } {
+    let all = old_trees()
+    if all.contains("pids") || all.is_empty() { "pids" } else { all[0].clone() }
+}
+
+priv fn gather(dir: str, mut out: Vec<i32>) needs { System } {
+    for line in (std.sys.Fs.read_text("$dir/cgroup.procs") ?? "").lines() {
+        if line != "" { out.push((std.num.parse_u64(line) ?? 0).to_i32()) }
+    }
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if std.sys.Fs.exists("$dir/${e.name}/cgroup.procs") ?? false { gather("$dir/${e.name}", mut out) }
+    }
+}
+
+/// Removes the group. Processes in it take a moment to go after they were killed.
+pub fn remove_cgroup(path: str) needs { System } fails { Trouble } {
+    for dir in cgroup_dirs(path) {
+        for turn in 0..100 {
+            if !(std.sys.Fs.exists(dir) ?? false) { break }
+            if remove_tree_of(dir) { break }
+            if turn == 99 { fail trouble("remove cgroup $dir: still in use") }
+            std.time.sleep(std.time.millis(10))
+        }
+    }
+}
+
+priv fn remove_tree_of(dir: str) -> bool needs { System } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if std.sys.Fs.exists("$dir/${e.name}/cgroup.procs") ?? false { let _ = remove_tree_of("$dir/${e.name}") }
+    }
+    remove_empty(dir)
+}
+
+/// Stops or continues every process of the group.
+pub fn freeze(path: str, frozen: bool) needs { System } fails { Trouble } {
+    if cgroup_two() {
+        put_file("$CGROUPS$path/cgroup.freeze", if frozen { "1" } else { "0" })?
+        for _ in 0..200 {
+            let now = (std.sys.Fs.read_text("$CGROUPS$path/cgroup.events") ?? "").contains("frozen 1")
+            if now == frozen { return }
+            std.time.sleep(std.time.millis(5))
+        }
+        fail trouble("the container did not change between frozen and running")
+    }
+    let file = "$CGROUPS/freezer$path/freezer.state"
+    for _ in 0..200 {
+        put_file(file, if frozen { "FROZEN" } else { "THAWED" })?
+        if (std.sys.Fs.read_text(file) ?? "").trim() == if frozen { "FROZEN" } else { "THAWED" } { return }
+        std.time.sleep(std.time.millis(5))
+    }
+    fail trouble("the container did not change between frozen and running")
+}
+
+pub fn is_frozen(path: str) -> bool needs { System } {
+    if cgroup_two() { return (std.sys.Fs.read_text("$CGROUPS$path/cgroup.freeze") ?? "").trim() == "1" }
+    (std.sys.Fs.read_text("$CGROUPS/freezer$path/freezer.state") ?? "").trim() != "THAWED"
+        && (std.sys.Fs.exists("$CGROUPS/freezer$path/freezer.state") ?? false)
+}
+
+/// The files to write for `r`, in order, as `(tree, file, value)`. The tree matters on version 1 only.
+pub fn cgroup_writes(r: Resources, two: bool) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    if r.memory is .Some(m) {
+        if two {
+            if m.limit is .Some(n) { out.push(("memory", "memory.max", most(n))) }
+            if m.swap is .Some(n) {
+                // The spec's number is memory and swap together, the kernel's is swap alone.
+                let own = if n < 0 { -1 } else { std.num.max<i64>(n - std.num.max<i64>(m.limit ?? 0, 0), 0) }
+                out.push(("memory", "memory.swap.max", most(own)))
+            }
+            if m.reservation is .Some(n) { out.push(("memory", "memory.low", most(n))) }
+        } else {
+            if m.limit is .Some(n) { out.push(("memory", "memory.limit_in_bytes", "$n")) }
+            if m.swap is .Some(n) { out.push(("memory", "memory.memsw.limit_in_bytes", "$n")) }
+            if m.reservation is .Some(n) { out.push(("memory", "memory.soft_limit_in_bytes", "$n")) }
+            if m.no_oom_kill is .Some(on) && on { out.push(("memory", "memory.oom_control", "1")) }
+        }
+    }
+    if r.cpu is .Some(c) {
+        let shares = c.shares ?? 0
+        if two {
+            // 2..262144 shares onto 1..10000 of weight, the way runc and systemd do.
+            if shares > 0 { out.push(("cpu", "cpu.weight", "${1 + (std.num.clamp<u64>(shares, 2, 262144) - 2) * 9999 / 262142}")) }
+            let quota = c.quota ?? 0
+            if quota != 0 || c.period != .None { out.push(("cpu", "cpu.max", "${if quota > 0 { "$quota" } else { "max" }} ${c.period ?? 100000}")) }
+        } else {
+            if shares > 0 { out.push(("cpu", "cpu.shares", "$shares")) }
+            if c.period is .Some(n) { if n > 0 { out.push(("cpu", "cpu.cfs_period_us", "$n")) } }
+            if c.quota is .Some(n) { if n != 0 { out.push(("cpu", "cpu.cfs_quota_us", "$n")) } }
+        }
+        if c.cpus != "" { out.push(("cpuset", "cpuset.cpus", c.cpus.clone())) }
+        if c.mems != "" { out.push(("cpuset", "cpuset.mems", c.mems.clone())) }
+    }
+    if r.pids is .Some(p) {
+        if p.limit is .Some(n) { if n != 0 { out.push(("pids", "pids.max", most(n))) } }
+    }
+    for h in r.huge {
+        if two { out.push(("hugetlb", "hugetlb.${h.size}.max".clone(), "${h.limit}")) }
+        else { out.push(("hugetlb", "hugetlb.${h.size}.limit_in_bytes".clone(), "${h.limit}")) }
+    }
+    if two { r.unified.for_each { k, v => if !k.contains("/") { out.push(("", k.clone(), v.clone())) } } }
+    out
+}
+
+/// No limit is -1 in the spec and a word in the kernel's files.
+priv fn most(n: i64) -> str { if n < 0 { "max" } else { "$n" } }
+
+pub fn limit_cgroup(path: str, r: Resources) needs { System } fails { Trouble } {
+    let two = cgroup_two()
+    for (tree, file, value) in cgroup_writes(r, two) {
+        let dir = if two { "$CGROUPS$path" } else { "$CGROUPS/$tree$path" }
+        // On version 1, memory and memory with swap must never cross, so the order depends on
+        // whether the limit goes up or down: a refused write gets a second chance after the next.
+        if two || !file.starts_with("memory.limit") {
+            if file.contains("swap") && !(std.sys.Fs.exists("$dir/$file") ?? false) { continue }
+            if file.contains("memsw") && !(std.sys.Fs.exists("$dir/$file") ?? false) { continue }
+            put_file("$dir/$file", value)?
+        } else if (try put_file("$dir/$file", value)).is_err() {
+            let both = "$dir/memory.memsw.limit_in_bytes"
+            if r.memory is .Some(m) { put_file(both, "${m.swap ?? -1}") ?? () }
+            put_file("$dir/$file", value)?
+        }
+    }
+}
+
+/// Lets the group use only the devices that `rules` allow. Later rules win.
+pub fn limit_devices(path: str, rules: Vec<DeviceRule>) needs { System } fails { Trouble } {
+    if rules.is_empty() { return }
+    if cgroup_two() {
+        let fd = open_fd("$CGROUPS$path", O_RDONLY)?
+        defer close_fd(fd)
+        load_device_program(fd, device_program(rules))?
+        return
+    }
+    for r in rules {
+        let file = "$CGROUPS/devices$path/devices.${if r.allow { "allow" } else { "deny" }}"
+        put_file(file, device_line(r))?
+    }
+}
+
+priv fn device_line(r: DeviceRule) -> str {
+    if (r.kind == "" || r.kind == "a") && r.major == .None && r.minor == .None { return "a" }
+    "${if r.kind == "" { "a" } else { r.kind.clone() }} ${number_or_all(r.major)}:${number_or_all(r.minor)} ${r.access}"
+}
+
+priv fn number_or_all(n: Option<i64>) -> str { if n is .Some(x) && x >= 0 { "$x" } else { "*" } }
+
+/// The eBPF program that says yes (1) or no (0) to the use of a device. The kernel gives it three
+/// numbers: kind and access, major, minor.
+pub fn device_program(rules: Vec<DeviceRule>) -> std.bytes.Bytes {
+    let c: std.bytes.Bytes = std.bytes.Bytes.new()
+    // r2 = kind, r3 = access, r4 = major, r5 = minor
+    ebpf(mut c, 0x61, 2, 1, 0, 0)
+    ebpf(mut c, 0xbc, 3, 2, 0, 0)
+    ebpf(mut c, 0x54, 2, 0, 0, 0xffff)
+    ebpf(mut c, 0x74, 3, 0, 0, 16)
+    ebpf(mut c, 0x61, 4, 1, 4, 0)
+    ebpf(mut c, 0x61, 5, 1, 8, 0)
+    let i = rules.len()
+    while i > 0 {
+        // The last rule that fits decides, so they are tried from the end.
+        i -= 1
+        let r = rules[i].clone()
+        let tests: std.bytes.Bytes = std.bytes.Bytes.new()
+        let kinds: u64 = if r.kind == "b" || r.kind == "c" { 1 } else { 0 }
+        let mask: i32 = (if r.access.contains("m") { 1 } else { 0 }) | (if r.access.contains("r") { 2 } else { 0 }) | (if r.access.contains("w") { 4 } else { 0 })
+        let access: u64 = if mask == 7 || mask == 0 { 0 } else { 3 }
+        let major = r.major ?? -1
+        let minor = r.minor ?? -1
+        let left = kinds + access + (if major >= 0 { 1 } else { 0 }) + (if minor >= 0 { 1 } else { 0 }) + 2
+        if kinds == 1 {
+            left -= 1
+            ebpf(mut tests, 0x55, 2, 0, left.to_i16(), if r.kind == "b" { 1 } else { 2 })
+        }
+        if access == 3 {
+            // To allow, all that is asked for must be in the rule. To deny, any of it is enough.
+            left -= 3
+            ebpf(mut tests, 0xbc, 1, 3, 0, 0)
+            ebpf(mut tests, 0x54, 1, 0, 0, mask)
+            if r.allow { ebpf(mut tests, 0x5d, 1, 3, left.to_i16(), 0) } else { ebpf(mut tests, 0x15, 1, 0, left.to_i16(), 0) }
+        }
+        if major >= 0 {
+            left -= 1
+            ebpf(mut tests, 0x55, 4, 0, left.to_i16(), major.to_i32())
+        }
+        if minor >= 0 {
+            left -= 1
+            ebpf(mut tests, 0x55, 5, 0, left.to_i16(), minor.to_i32())
+        }
+        c.push_bytes(tests)
+        ebpf(mut c, 0xb7, 0, 0, 0, if r.allow { 1 } else { 0 })
+        ebpf(mut c, 0x95, 0, 0, 0, 0)
+        // Nothing gets past a rule for everything.
+        if tests.is_empty() { return c }
+    }
+    ebpf(mut c, 0xb7, 0, 0, 0, 0)
+    ebpf(mut c, 0x95, 0, 0, 0, 0)
+    c
+}
+
+priv fn ebpf(mut c: std.bytes.Bytes, op: u8, dst: u8, src: u8, off: i16, imm: i32) {
+    c.push_byte(op)
+    c.push_byte(dst | (src << 4))
+    c.push_u16_le(off.to_u16())
+    c.push_u32_le(imm.to_u32())
+}
+
+/// The devices every container gets, on top of what its config allows, as runc does.
+pub fn usual_devices() -> Vec<DeviceRule> {
+    let out: Vec<DeviceRule> = [
+        DeviceRule { allow: true, kind: "c", access: "m" },
+        DeviceRule { allow: true, kind: "b", access: "m" },
+        // Terminals: their master and all of their slaves.
+        DeviceRule { allow: true, kind: "c", major: .Some(5), minor: .Some(2), access: "rwm" },
+        DeviceRule { allow: true, kind: "c", major: .Some(136), access: "rwm" },
+        // Tunnels, which are of no use without the right to administer a network. runc allows them too.
+        DeviceRule { allow: true, kind: "c", major: .Some(10), minor: .Some(200), access: "rwm" },
+    ]
+    for d in usual_nodes() { out.push(DeviceRule { allow: true, kind: "c", major: .Some(d.major), minor: .Some(d.minor), access: "rwm" }) }
+    out
+}
+
+/// `/dev/null` and its like.
+pub fn usual_nodes() -> Vec<Device> {
+    [
+        Device { path: "/dev/null", major: 1, minor: 3, mode: .Some(438) },
+        Device { path: "/dev/zero", major: 1, minor: 5, mode: .Some(438) },
+        Device { path: "/dev/full", major: 1, minor: 7, mode: .Some(438) },
+        Device { path: "/dev/random", major: 1, minor: 8, mode: .Some(438) },
+        Device { path: "/dev/urandom", major: 1, minor: 9, mode: .Some(438) },
+        Device { path: "/dev/tty", major: 5, minor: 0, mode: .Some(438) },
+    ]
+}

@@ -1,0 +1,266 @@
+/// The parts of an OCI bundle's `config.json` that Bloodman acts on, and what it writes back.
+/// https://github.com/opencontainers/runtime-spec
+namespace bloodman
+
+@derive(std.Json)
+pub struct Spec {
+    @std.Json(rename: "ociVersion") pub version: str = "1.3.0"
+    @std.Json(omit_empty: true) pub process: Option<Process> = .None
+    @std.Json(omit_empty: true) pub root: Option<Root> = .None
+    @std.Json(omit_empty: true) pub hostname: str = ""
+    @std.Json(omit_empty: true) pub domainname: str = ""
+    pub mounts: Vec<Mount> = []
+    @std.Json(omit_empty: true) pub hooks: Option<Hooks> = .None
+    @std.Json(omit_empty: true) pub annotations: Map<str, str> = Map.new()
+    pub linux: LinuxPart = LinuxPart {}
+}
+
+@derive(std.Json)
+pub struct Root {
+    pub path: str = "rootfs"
+    pub readonly: bool = false
+}
+
+@derive(std.Json)
+pub struct Process {
+    pub terminal: bool = false
+    @std.Json(rename: "consoleSize", omit_empty: true) pub size: Option<ConsoleSize> = .None
+    pub user: User = User {}
+    pub args: Vec<str> = []
+    pub env: Vec<str> = []
+    pub cwd: str = "/"
+    @std.Json(omit_empty: true) pub capabilities: Option<Caps> = .None
+    @std.Json(omit_empty: true) pub rlimits: Vec<Rlimit> = []
+    @std.Json(rename: "noNewPrivileges") pub no_new_privileges: bool = false
+    @std.Json(rename: "apparmorProfile", omit_empty: true) pub apparmor: str = ""
+    @std.Json(rename: "selinuxLabel", omit_empty: true) pub selinux: str = ""
+    @std.Json(rename: "oomScoreAdj", omit_empty: true) pub oom_score_adj: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct ConsoleSize { pub height: u32 = 0, pub width: u32 = 0 }
+
+@derive(std.Json)
+pub struct User {
+    pub uid: u32 = 0
+    pub gid: u32 = 0
+    @std.Json(omit_empty: true) pub umask: Option<u32> = .None
+    @std.Json(rename: "additionalGids", omit_empty: true) pub groups: Vec<u32> = []
+}
+
+@derive(std.Json)
+pub struct Caps {
+    pub bounding: Vec<str> = []
+    pub effective: Vec<str> = []
+    pub permitted: Vec<str> = []
+    pub inheritable: Vec<str> = []
+    pub ambient: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Rlimit {
+    @std.Json(rename: "type") pub kind: str = ""
+    pub hard: u64 = 0
+    pub soft: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Mount {
+    pub destination: str = ""
+    @std.Json(rename: "type", omit_empty: true) pub kind: str = ""
+    @std.Json(omit_empty: true) pub source: str = ""
+    @std.Json(omit_empty: true) pub options: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Hooks {
+    @std.Json(omit_empty: true) pub prestart: Vec<Hook> = []
+    @std.Json(rename: "createRuntime", omit_empty: true) pub create_runtime: Vec<Hook> = []
+    @std.Json(rename: "createContainer", omit_empty: true) pub create_container: Vec<Hook> = []
+    @std.Json(rename: "startContainer", omit_empty: true) pub start_container: Vec<Hook> = []
+    @std.Json(omit_empty: true) pub poststart: Vec<Hook> = []
+    @std.Json(omit_empty: true) pub poststop: Vec<Hook> = []
+}
+
+@derive(std.Json)
+pub struct Hook {
+    pub path: str = ""
+    @std.Json(omit_empty: true) pub args: Vec<str> = []
+    @std.Json(omit_empty: true) pub env: Vec<str> = []
+    @std.Json(omit_empty: true) pub timeout: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct LinuxPart {
+    @std.Json(rename: "uidMappings", omit_empty: true) pub uids: Vec<IdRange> = []
+    @std.Json(rename: "gidMappings", omit_empty: true) pub gids: Vec<IdRange> = []
+    @std.Json(omit_empty: true) pub sysctl: Map<str, str> = Map.new()
+    @std.Json(omit_empty: true) pub resources: Option<Resources> = .None
+    @std.Json(rename: "cgroupsPath", omit_empty: true) pub cgroup: str = ""
+    pub namespaces: Vec<Namespace> = []
+    @std.Json(omit_empty: true) pub devices: Vec<Device> = []
+    @std.Json(omit_empty: true) pub seccomp: Option<Seccomp> = .None
+    @std.Json(rename: "rootfsPropagation", omit_empty: true) pub propagation: str = ""
+    @std.Json(rename: "maskedPaths", omit_empty: true) pub masked: Vec<str> = []
+    @std.Json(rename: "readonlyPaths", omit_empty: true) pub read_only: Vec<str> = []
+    @std.Json(rename: "timeOffsets", omit_empty: true) pub time_offsets: Map<str, TimeOffset> = Map.new()
+}
+
+@derive(std.Json)
+pub struct IdRange {
+    @std.Json(rename: "containerID") pub inside: u32 = 0
+    @std.Json(rename: "hostID") pub outside: u32 = 0
+    pub size: u32 = 0
+}
+
+@derive(std.Json)
+pub struct TimeOffset { pub secs: i64 = 0, pub nanosecs: u32 = 0 }
+
+@derive(std.Json)
+pub struct Namespace {
+    @std.Json(rename: "type") pub kind: str = ""
+    @std.Json(omit_empty: true) pub path: str = ""
+}
+
+@derive(std.Json)
+pub struct Device {
+    pub path: str = ""
+    @std.Json(rename: "type") pub kind: str = "c"
+    pub major: i64 = 0
+    pub minor: i64 = 0
+    @std.Json(rename: "fileMode", omit_empty: true) pub mode: Option<u32> = .None
+    @std.Json(omit_empty: true) pub uid: Option<u32> = .None
+    @std.Json(omit_empty: true) pub gid: Option<u32> = .None
+}
+
+@derive(std.Json)
+pub struct Resources {
+    @std.Json(omit_empty: true) pub devices: Vec<DeviceRule> = []
+    @std.Json(omit_empty: true) pub memory: Option<Memory> = .None
+    @std.Json(omit_empty: true) pub cpu: Option<Cpu> = .None
+    @std.Json(omit_empty: true) pub pids: Option<Pids> = .None
+    @std.Json(rename: "hugepageLimits", omit_empty: true) pub huge: Vec<HugeLimit> = []
+    @std.Json(omit_empty: true) pub unified: Map<str, str> = Map.new()
+}
+
+@derive(std.Json)
+pub struct DeviceRule {
+    pub allow: bool = false
+    @std.Json(rename: "type", omit_empty: true) pub kind: str = ""
+    @std.Json(omit_empty: true) pub major: Option<i64> = .None
+    @std.Json(omit_empty: true) pub minor: Option<i64> = .None
+    @std.Json(omit_empty: true) pub access: str = ""
+}
+
+@derive(std.Json)
+pub struct Memory {
+    @std.Json(omit_empty: true) pub limit: Option<i64> = .None
+    @std.Json(omit_empty: true) pub reservation: Option<i64> = .None
+    @std.Json(omit_empty: true) pub swap: Option<i64> = .None
+    @std.Json(rename: "disableOOMKiller", omit_empty: true) pub no_oom_kill: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub struct Cpu {
+    @std.Json(omit_empty: true) pub shares: Option<u64> = .None
+    @std.Json(omit_empty: true) pub quota: Option<i64> = .None
+    @std.Json(omit_empty: true) pub period: Option<u64> = .None
+    @std.Json(omit_empty: true) pub cpus: str = ""
+    @std.Json(omit_empty: true) pub mems: str = ""
+}
+
+@derive(std.Json)
+pub struct Pids { @std.Json(omit_empty: true) pub limit: Option<i64> = .None }
+
+@derive(std.Json)
+pub struct HugeLimit {
+    @std.Json(rename: "pageSize") pub size: str = ""
+    pub limit: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Seccomp {
+    @std.Json(rename: "defaultAction") pub default_action: str = ""
+    @std.Json(rename: "defaultErrnoRet", omit_empty: true) pub default_errno: Option<u32> = .None
+    @std.Json(omit_empty: true) pub architectures: Vec<str> = []
+    @std.Json(omit_empty: true) pub syscalls: Vec<SyscallRule> = []
+}
+
+@derive(std.Json)
+pub struct SyscallRule {
+    pub names: Vec<str> = []
+    pub action: str = ""
+    @std.Json(rename: "errnoRet", omit_empty: true) pub errno: Option<u32> = .None
+    @std.Json(omit_empty: true) pub args: Vec<SyscallArg> = []
+}
+
+@derive(std.Json)
+pub struct SyscallArg {
+    pub index: u64 = 0
+    pub value: u64 = 0
+    @std.Json(rename: "valueTwo") pub value_two: u64 = 0
+    pub op: str = ""
+}
+
+/// What `bloodman state` prints and hooks read.
+@derive(std.Json)
+pub struct State {
+    @std.Json(rename: "ociVersion") pub version: str = "1.3.0"
+    pub id: str = ""
+    pub status: str = ""
+    pub pid: i32 = 0
+    pub bundle: str = ""
+    @std.Json(omit_empty: true) pub rootfs: str = ""
+    @std.Json(omit_empty: true) pub created: str = ""
+    @std.Json(omit_empty: true) pub owner: str = ""
+    @std.Json(omit_empty: true) pub annotations: Map<str, str> = Map.new()
+}
+
+/// The JSON `text` without its `null` members, which Go programs write for empty lists and which
+/// mean the same as leaving them out.
+pub fn without_nulls(text: str) -> str fails { std.json.Bad } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    copy_value(std.json.Cursor.new(std.bytes.of_str(text)), mut out)?
+    out.to_str() ?? ""
+}
+
+priv fn copy_value(c: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let first = true
+    let walk = c
+    match c.kind()? {
+        .Object => {
+            out.push_byte('{')
+            while walk.next_field()? is .Some(f) {
+                if f.value.kind()? is .Null { continue }
+                if !first { out.push_byte(',') }
+                first = false
+                std.json.push_str(mut out, f.key_str()?)
+                out.push_byte(':')
+                copy_value(f.value, mut out)?
+            }
+            out.push_byte('}')
+        }
+        .Array => {
+            out.push_byte('[')
+            while walk.next_elem()? is .Some(e) {
+                if !first { out.push_byte(',') }
+                first = false
+                copy_value(e, mut out)?
+            }
+            out.push_byte(']')
+        }
+        _ => out.push_bytes(c.raw()?)
+    }
+}
+
+pub fn parse_spec(text: str) -> Spec fails { Trouble } {
+    try { std.json.decode<Spec>(without_nulls(text)?)? } catch { std.json.Bad { .. } => fail trouble("config.json: ${json_reason(text)}") }
+}
+
+pub fn parse_process(text: str) -> Process fails { Trouble } {
+    try { std.json.decode<Process>(without_nulls(text)?)? } catch { e => fail trouble("process: $e") }
+}
+
+priv fn json_reason(text: str) -> str {
+    try { let _ = std.json.decode<Spec>(without_nulls(text)?)?; "" } catch { e => "$e" }
+}

@@ -1,0 +1,240 @@
+/// What can be done with a container that exists: start, kill, delete, exec and the rest.
+namespace bloodman
+
+pub fn start(s: Setup, id: str) needs { System } fails { Trouble } {
+    let r = read_record(s, id)?
+    let status = status_of(s, r)
+    if status != "created" { fail trouble("cannot start a container that is $status") }
+    let spec = read_saved_spec(s, id)?
+    let back = where_now()
+    chdir(dir_of(s, id))?
+    let caller = try connect_to("start")
+    let gone = try std.sys.Fs.remove("start")
+    chdir(if back == "" { "/" } else { back })?
+    let line = caller?
+    if gone is .Err(e) { fail trouble("take the start socket away: ${e.kind}") }
+    defer close_fd(line)
+    say(line, "go")
+    // Silence means that the program runs, because its start closed the other end.
+    let answer = hear(line)
+    if answer != "" { fail trouble(answer.replace("error ", "")) }
+    let hooks = spec.hooks.clone() ?? Hooks {}
+    run_hooks(hooks.poststart, state_json(s, r, spec, "running"), "poststart")?
+}
+
+pub fn signal_number(word: str) -> i32 fails { Trouble } {
+    if (try std.num.parse_u64(word)).ok() is .Some(n) { if n > 0 && n < 65 { return n.to_i32() } }
+    let names: [str; 31] = [
+        "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM",
+        "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO",
+        "PWR", "SYS",
+    ]
+    for i in 0..names.len() { if word == names[i] || word == "SIG${names[i]}" { return i.to_i32() + 1 } }
+    if word.starts_with("SIGRTMIN+") || word.starts_with("RTMIN+") {
+        let more = std.num.parse_u64(word[(word.find("+") ?? 0) + 1..]) ?? 99
+        if more < 31 { return 34 + more.to_i32() }
+    }
+    fail trouble("unknown signal \"$word\"")
+}
+
+pub fn kill(s: Setup, id: str, sig: i32, all: bool) needs { System } fails { Trouble } {
+    let r = read_record(s, id)?
+    if all {
+        for pid in cgroup_pids(r.cgroup) { let _ = signal_to(pid, sig)? }
+        return
+    }
+    if !is_alive(r) { fail trouble("container not running") }
+    let _ = signal_to(r.pid, sig)?
+    // A frozen process would only get it once thawed.
+    if sig == SIGKILL && r.has_cgroup && is_frozen(r.cgroup) { let _ = try freeze(r.cgroup, false) }
+}
+
+pub fn delete(s: Setup, id: str, force: bool) needs { System } fails { Trouble } {
+    check_id(id)?
+    if force && !(std.sys.Fs.exists(dir_of(s, id)) ?? false) { return }
+    let r = read_record(s, id) catch {
+        Trouble { what } => {
+            if !force { fail trouble(what) }
+            std.sys.Fs.remove_tree(dir_of(s, id)) ?? ()
+            return
+        }
+    }
+    let status = status_of(s, r)
+    if status != "stopped" {
+        if !force && status != "created" { fail trouble("cannot delete container $id that is not stopped: $status") }
+        let _ = signal_to(r.pid, SIGKILL)?
+        if r.has_cgroup && is_frozen(r.cgroup) { let _ = try freeze(r.cgroup, false) }
+        for _ in 0..1000 {
+            if !is_alive(r) { break }
+            std.time.sleep(std.time.millis(10))
+        }
+        if is_alive(r) { fail trouble("container $id does not end") }
+    }
+    if r.has_cgroup {
+        // Without a PID namespace of its own, a container's other processes outlive its first.
+        for pid in cgroup_pids(r.cgroup) { let _ = signal_to(pid, SIGKILL)? }
+        remove_cgroup(r.cgroup)?
+    }
+    let spec = try read_saved_spec(s, id)
+    std.sys.Fs.remove_tree(dir_of(s, id)) catch { std.sys.IoError { kind, .. } => fail trouble("remove the state of $id: $kind") }
+    if spec is .Ok(known) {
+        // The container is gone whatever these say, so a failure is told but does not stop anything.
+        let hooks = known.hooks.clone() ?? Hooks {}
+        for h in hooks.poststop {
+            run_hooks([h.clone()], state_json(s, r, known, "stopped"), "poststop") catch { Trouble { what } => std.sys.Stdio.eprintln("bloodman: $what") }
+        }
+    }
+}
+
+pub struct ExecOptions {
+    pub pid_file: str = ""
+    pub console_socket: str = ""
+    pub detach: bool = false
+    pub keep_fds: i32 = 0
+    pub ignore_paused: bool = false
+}
+
+/// Starts another process in a container. Answers its number on the machine.
+pub fn exec_in(s: Setup, id: str, p: Process, o: ExecOptions) -> i32 needs { System } fails { Trouble } {
+    let r = read_record(s, id)?
+    let status = status_of(s, r)
+    if status != "running" && status != "created" && !(status == "paused" && o.ignore_paused) { fail trouble("cannot exec in a container that is $status") }
+    if p.args.is_empty() { fail trouble("exec: no command") }
+    if !p.cwd.starts_with("/") { fail trouble("exec: the working directory \"${p.cwd}\" is not an absolute path") }
+    let spec = read_saved_spec(s, id)?
+    if p.terminal && o.console_socket == "" { fail trouble("the process wants a terminal, so --console-socket is needed") }
+    let console = if p.terminal { connect_to(o.console_socket)? } else { -1 }
+    let (ours, theirs) = socket_pair()?
+    let helper = fork_now()?
+    if helper == 0 {
+        close_fd(ours)
+        try { enter_running(r, spec, p, o, theirs, console)? } catch { Trouble { what } => say(theirs, "error $what") }
+        exit_now(255)
+    }
+    close_fd(theirs)
+    close_fd(console)
+    defer close_fd(ours)
+    let first = hear(ours)
+    let _ = wait_for(helper)?
+    if !first.starts_with("pid ") { fail trouble(if first == "" { "the helper process ended without a word" } else { first.replace("error ", "") }) }
+    let pid = (std.num.parse_u64(first[4..]) ?? 0).to_i32()
+    let joined: Result<(), Trouble> = if r.has_cgroup { try join_cgroup(r.cgroup, pid) } else { .Ok(()) }
+    if joined is .Err(e) {
+        let _ = signal_to(pid, SIGKILL)?
+        fail trouble(e.what)
+    }
+    if p.oom_score_adj is .Some(n) { put_file("/proc/$pid/oom_score_adj", "$n") ?? () }
+    say(ours, "ok")
+    let answer = hear(ours)
+    if answer != "" {
+        let _ = try wait_for(pid)
+        fail trouble(answer.replace("error ", ""))
+    }
+    if o.pid_file != "" {
+        std.sys.Fs.write_atomic(o.pid_file, std.bytes.of_str("$pid")) catch { std.sys.IoError { kind, .. } => fail trouble("write ${o.pid_file}: $kind") }
+    }
+    pid
+}
+
+priv fn enter_running(r: Record, spec: Spec, p: Process, o: ExecOptions, line: i32, console: i32) needs { System } fails { Trouble } {
+    let _ = control("hide the process", 4, 0)?
+    let open: Vec<(i32, i32, str)> = []
+    for (file, flag) in [
+        ("user", CLONE_NEWUSER), ("ipc", CLONE_NEWIPC), ("uts", CLONE_NEWUTS), ("net", CLONE_NEWNET), ("pid", CLONE_NEWPID),
+        ("cgroup", CLONE_NEWCGROUP), ("time", CLONE_NEWTIME), ("mnt", CLONE_NEWNS),
+    ] {
+        let theirs = std.sys.Fs.read_link("/proc/${r.pid}/ns/$file") ?? ""
+        // The kernel refuses to join the user namespace one is in already.
+        if theirs == "" || theirs == (std.sys.Fs.read_link("/proc/self/ns/$file") ?? "") { continue }
+        open.push((open_fd("/proc/${r.pid}/ns/$file", O_RDONLY)?, flag, file.clone()))
+    }
+    for (fd, flag, name) in open { setns(fd, flag, name)? }
+    for (fd, _, _) in open { close_fd(fd) }
+    if r.user_ns { become(0, 0, .None)? }
+    let pid = fork_now()?
+    if pid > 0 {
+        say(line, "pid $pid")
+        exit_now(0)
+    }
+    if hear(line) != "ok" { exit_now(1) }
+    new_session()
+    new_keyring()
+    chdir("/")?
+    if p.terminal { attach_terminal(p, console, false)? }
+    become_program(p, spec.linux.seccomp, r.user_ns, o.keep_fds)?
+}
+
+/// Runs what `container` says in the foreground with this terminal or these pipes, and answers the
+/// exit code of its first process.
+pub fn run_attached(tty: bool, begin: str -> Result<i32, Trouble>) -> i32 needs { System } fails { Trouble } {
+    // What the helpers leave behind becomes this process's child, so its exit code can be had.
+    let _ = control("adopt the container's process", 36, 1)?
+    if !tty {
+        let pid = begin("")?
+        loop { if reap_one(true) is .Some((who, code)) { if who == pid { return code } } else { return 255 } }
+    }
+    let box = std.os.temp_dir("/tmp", "bloodman-tty") catch { std.os.Errno { code } => fail trouble("make a temporary directory: ${why(code)}") }
+    defer { std.sys.Fs.remove_tree(box) ?? () }
+    let listener = std.sys.Unix.listen_with_mode("$box/s", 1, 384) catch { std.sys.IoError { kind, .. } => fail trouble("make the console socket: $kind") }
+    let door = std.os.into_raw(move listener)
+    defer close_fd(door)
+    let pid = begin("$box/s")?
+    let sock = accept_fd(door)?
+    let master = receive_fd(sock)
+    close_fd(sock)
+    if master < 0 { fail trouble("the container did not hand over its terminal") }
+    relay_terminal(master)
+    close_fd(master)
+    loop { if reap_one(true) is .Some((who, code)) { if who == pid { return code } } else { return 255 } }
+}
+
+/// Connects this terminal to the one behind `master` until that one closes.
+pub fn relay_terminal(master: i32) needs { System } {
+    let saved = raw_terminal(0)
+    defer restore_terminal(0, saved)
+    let size = terminal_size(0)
+    if size is .Some((rows, cols)) { set_terminal_size(master, rows, cols) }
+    let part = [0u8; 16384]
+    let input = true
+    loop {
+        // Twice a second is soon enough to notice that the window has a new size.
+        let has = wait_fd([master, if input { 0 } else { -1 }], [1, 1], 500)
+        let now = terminal_size(0)
+        if now != size {
+            size = now
+            if now is .Some((rows, cols)) { set_terminal_size(master, rows, cols) }
+        }
+        if has[0] != 0 {
+            let n = read_fd(master, mut part)
+            if n == 0 { return }
+            if !write_fd(1, part[..n]) { return }
+        }
+        if has[1] != 0 {
+            let n = read_fd(0, mut part)
+            if n == 0 { input = false; let _ = write_fd(master, [4]) } else { let _ = write_fd(master, part[..n]) }
+        }
+    }
+}
+
+pub fn pause(s: Setup, id: str, frozen: bool) needs { System } fails { Trouble } {
+    let r = read_record(s, id)?
+    let status = status_of(s, r)
+    let want = if frozen { "running" } else { "paused" }
+    if status != want && !(frozen && status == "created") { fail trouble("the container is $status, not $want") }
+    freeze(r.cgroup, frozen)?
+}
+
+pub fn update(s: Setup, id: str, text: str) needs { System } fails { Trouble } {
+    let r = read_record(s, id)?
+    let clean = without_nulls(text) catch { _ => fail trouble("the resources are not valid JSON") }
+    let res = std.json.decode<Resources>(clean) catch { e => fail trouble("the resources cannot be read: $e") }
+    limit_cgroup(r.cgroup, res)?
+}
+
+pub fn pids_of(s: Setup, id: str) -> Vec<i32> needs { System } fails { Trouble } { cgroup_pids(read_record(s, id)?.cgroup) }
+
+pub fn all_records(s: Setup) -> Vec<Record> needs { System } {
+    let out: Vec<Record> = []
+    for e in std.sys.Fs.list(s.root) ?? [] { if (try read_record(s, e.name)).ok() is .Some(r) { out.push(r.clone()) } }
+    out
+}

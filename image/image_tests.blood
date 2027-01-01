@@ -1,0 +1,47 @@
+namespace bloodman
+
+test "image names are read as Docker reads them" {
+    for (word, full) in [
+        ("alpine", "docker.io/library/alpine:latest"), ("me/tool:1", "docker.io/me/tool:1"), ("ghcr.io/o/r", "ghcr.io/o/r:latest"),
+        ("localhost:5000/x:v2", "localhost:5000/x:v2"), ("host.test:5000/a/b", "host.test:5000/a/b:latest"),
+    ] { assert parse_image(word)?.full == full }
+    assert parse_image("alpine")?.host == "registry-1.docker.io"
+    let digest = "sha256:${std.enc.hex_32(std.crypto.sha256(b"x"))}"
+    assert parse_image("alpine:3@$digest")?.reference == digest
+    for bad in ["", "a b", "../x", "a//b", "x@sha256:12", "x@md5:1", "-o/x y", "x:"] { assert (try parse_image(bad)).is_err() }
+}
+
+test "a registry's challenge is taken apart" {
+    let h = "www-authenticate: Bearer realm=\"https://auth.test/token\",service=\"reg.test\""
+    assert challenge_part(h, "realm") == "https://auth.test/token"
+    assert challenge_part(h, "service") == "reg.test"
+    assert challenge_part(h, "scope") == ""
+}
+
+test "no path leads out of a layer" {
+    assert split_path("./usr//bin/x/")? == ("usr/bin", "x")
+    assert split_path("/")? == ("", "")
+    for bad in ["../x", "a/../../x", "a/.."] { assert (try split_path(bad)).is_err() }
+}
+
+test "extra headers are read, and damaged ones refused" {
+    let r = parse_records(b"12 path=abc\n20 SCHILY.xattr.a=b\n")?
+    assert r.len() == 2
+    assert r[0] == ("path", b"abc".to_vec())
+    for bad in ["99 path=abc\n", "x", "12 path abc\n", "5 a=b"] { assert (try parse_records(std.bytes.of_str(bad).view_of())).is_err() }
+}
+
+test "a header is read only with the right checksum" {
+    let b = [0u8; 512]
+    b[0] = 0x66
+    for (i, c) in [(100u64, 54u8), (101u64, 52u8), (102u64, 52u8), (124u64, 49u8), (125u64, 48u8), (156u64, 48u8)] { b[i] = c }
+    // All bytes, with eight spaces in place of the sum: 102 + 54 + 52 + 52 + 49 + 48 + 48 + 256 = 661, in octal 1225.
+    for (i, c) in [(148u64, 49u8), (149u64, 50u8), (150u64, 50u8), (151u64, 53u8)] { b[i] = c }
+    let .Some(e) = parse_header(b)? else { assert false; return }
+    assert e.path == "f"
+    assert e.mode == 0o644
+    assert e.size == 8
+    b[0] = 0x67
+    assert (try parse_header(b)).is_err()
+    assert parse_header([0u8; 512])? is .None
+}

@@ -1,0 +1,299 @@
+/// Unpacks the layers of an image. The standard tar package refuses device files and drops
+/// extended attributes, which layers need for deletions and for file capabilities, so the
+/// format is read here.
+namespace bloodman
+
+/// No layer may unpack to more than this, so a small download cannot fill any disk.
+priv const MOST: u64 = 64 << 30
+priv const ENDED: str = "the layer ends too early"
+
+/// One entry of an archive, with what the extra headers before it said.
+pub struct Entry {
+    pub path: str = ""
+    pub link: str = ""
+    /// The type letter of the format: '0' file, '1' hard link, '2' link, '3' and '4' devices, '5' directory, '6' pipe.
+    pub kind: u8 = '0'
+    pub size: u64 = 0
+    pub mode: u32 = 0
+    pub uid: u32 = 0
+    pub gid: u32 = 0
+    pub mtime: i64 = 0
+    pub major: u64 = 0
+    pub minor: u64 = 0
+    pub attributes: Vec<(str, Vec<u8>)> = []
+}
+
+priv fn text_field(b: [u8], at: u64, len: u64) -> str fails { Trouble } {
+    let end = at
+    while end < at + len && b[end] != 0 { end += 1 }
+    std.bytes.Bytes.from_vec(b[at..end].to_vec()).to_str() catch { _ => fail trouble("the layer has a file name that is not UTF-8") }
+}
+
+priv fn number_field(b: [u8], at: u64, len: u64) -> i64 fails { Trouble } {
+    let n: i64 = 0
+    if b[at] & 0x80 != 0 {
+        // Base 256, for what does not fit in octal digits.
+        if b[at] == 0xff { n = -1 }
+        for i in at + 1..at + len {
+            if n > 0x7fffffffffff || n < -0x7fffffffffff { fail trouble("the layer has a number that is too large") }
+            n = n * 256 + b[i].to_i64()
+        }
+        return n
+    }
+    for i in at..at + len {
+        if b[i] == ' ' || b[i] == 0 { if n > 0 { break } else { continue } }
+        if b[i] < '0' || b[i] > '7' { fail trouble("the layer has a damaged number") }
+        n = n * 8 + (b[i] - '0').to_i64()
+    }
+    n
+}
+
+/// Reads a header block. `.None` is the empty block that ends an archive.
+pub fn parse_header(b: [u8]) -> Option<Entry> fails { Trouble } {
+    let sum: i64 = 0
+    for i in 0..512 { sum += if i >= 148 && i < 156 { 32 } else { b[i].to_i64() } }
+    if sum == 256 { return .None }
+    if number_field(b, 148, 8)? != sum { fail trouble("the layer has a damaged header") }
+    let path = text_field(b, 0, 100)?
+    if b[257] == 'u' && b[262] == 0 && b[345] != 0 { path = "${text_field(b, 345, 155)?}/$path" }
+    let size = number_field(b, 124, 12)?
+    if size < 0 { fail trouble("the layer has an entry of negative size") }
+    .Some(Entry {
+        path: move path, link: text_field(b, 157, 100)?, kind: if b[156] == 0 || b[156] == '7' { '0' } else { b[156] },
+        size: size.to_u64(), mode: (number_field(b, 100, 8)? & 0o7777).to_u32(),
+        uid: number_field(b, 108, 8)?.to_u32(), gid: number_field(b, 116, 8)?.to_u32(), mtime: number_field(b, 136, 12)?,
+        major: if b[257] == 'u' { number_field(b, 329, 8)?.to_u64() } else { 0 },
+        minor: if b[257] == 'u' { number_field(b, 337, 8)?.to_u64() } else { 0 },
+    })
+}
+
+/// Reads the records `LENGTH KEY=VALUE\n` of a PAX header.
+pub fn parse_records(b: [u8]) -> Vec<(str, Vec<u8>)> fails { Trouble } {
+    let out: Vec<(str, Vec<u8>)> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let space = at
+        let len: u64 = 0
+        while space < b.len() && b[space] >= '0' && b[space] <= '9' && len < 100_000_000 {
+            len = len * 10 + (b[space] - '0').to_u64()
+            space += 1
+        }
+        let eq = space + 1
+        while eq < b.len() && b[eq] != '=' { eq += 1 }
+        if space >= b.len() || b[space] != ' ' || at + len > b.len() || eq + 1 >= at + len || b[at + len - 1] != '\n' { fail trouble("the layer has a damaged extra header") }
+        out.push((std.text.from_utf8_lossy(b[space + 1..eq]), b[eq + 1..at + len - 1].to_vec()))
+        at += len
+    }
+    out
+}
+
+/// The bytes of a layer as they come out of its file, and the digest of all of them.
+priv struct Stream {
+    fd: i32
+    packed: bool
+    dec: std.compress.gzip.Decoder
+    buf: Vec<u8> = []
+    at: u64 = 0
+    hash: std.crypto.Sha256
+    ended: bool = false
+}
+
+priv fn Stream.more(mut s: Stream) -> bool needs { System } fails { Trouble } {
+    if s.ended { return false }
+    if s.at == s.buf.len() { s.buf.truncate(0); s.at = 0 } else if s.at > 1 << 20 {
+        s.buf = s.buf[s.at..].to_vec()
+        s.at = 0
+    }
+    let before = s.buf.len()
+    let part = [0u8; 65536]
+    let n = read_fd(s.fd, mut part)
+    if s.packed {
+        try { if n == 0 { let _ = s.dec.finish(mut s.buf)? } else { let _ = s.dec.push_bounded(part[..n], 0, mut s.buf)? } } catch {
+            e => fail trouble("the layer's compression is damaged: $e")
+        }
+    } else { s.buf.push_bytes(part[..n]) }
+    if n == 0 { s.ended = true }
+    s.hash.update(s.buf[before..])
+    !s.ended || s.buf.len() > before
+}
+
+priv fn Stream.need(mut s: Stream, n: u64) needs { System } fails { Trouble } {
+    while s.buf.len() - s.at < n { if !s.more()? { fail trouble(ENDED) } }
+}
+
+priv fn Stream.take(mut s: Stream, n: u64) -> Vec<u8> needs { System } fails { Trouble } {
+    s.need(n)?
+    s.at += n
+    s.buf[s.at - n..s.at].to_vec()
+}
+
+priv fn padding(size: u64) -> u64 { (512 - size % 512) % 512 }
+
+/// The next entry, its contents still unread.
+priv fn Stream.entry(mut s: Stream) -> Option<Entry> needs { System } fails { Trouble } {
+    let long_path: Option<str> = .None
+    let long_link: Option<str> = .None
+    let records: Vec<(str, Vec<u8>)> = []
+    loop {
+        let .Some(e) = parse_header(s.take(512)?)? else { return .None }
+        if e.kind == 'x' || e.kind == 'g' || e.kind == 'L' || e.kind == 'K' {
+            if e.size > 1 << 24 { fail trouble("the layer has an extra header that is too large") }
+            let body = s.take(e.size)?
+            let _ = s.take(padding(e.size))?
+            match e.kind {
+                'x' => records = parse_records(body)?,
+                'L' => long_path = .Some(text_field(body, 0, body.len())?),
+                'K' => long_link = .Some(text_field(body, 0, body.len())?),
+                _ => {}
+            }
+            continue
+        }
+        if long_path is .Some(p) { e.path = p.clone() }
+        if long_link is .Some(l) { e.link = l.clone() }
+        for (key, value) in records {
+            let word = std.text.from_utf8_lossy(value)
+            match key {
+                "path" => e.path = text_field(value, 0, value.len())?,
+                "linkpath" => e.link = text_field(value, 0, value.len())?,
+                "size" => e.size = number(word, "size")?,
+                "uid" => e.uid = number(word, "user")?.to_u32(),
+                "gid" => e.gid = number(word, "group")?.to_u32(),
+                "mtime" => e.mtime = (std.num.parse_i64(word.split(".")[0]) ?? 0),
+                _ => if key.starts_with("SCHILY.xattr.") { e.attributes.push((key[13..].clone(), value.clone())) }
+            }
+        }
+        return .Some(move e)
+    }
+}
+
+/// `path` without what means nothing in it, as `(directory, last part)`.
+pub fn split_path(path: str) -> (str, str) fails { Trouble } {
+    let parts: Vec<str> = []
+    for p in path.split("/") {
+        if p == ".." { fail trouble("the layer wants to write outside itself: $path") }
+        if p != "" && p != "." { parts.push(p.clone()) }
+    }
+    if parts.is_empty() { return ("", "") }
+    (std.text.join(parts.slice(0, parts.len() - 1), "/"), parts[parts.len() - 1].clone())
+}
+
+/// Opens a directory of the layer, and makes it when no entry did. Links in `path` stay inside.
+priv fn open_dir(root: i32, path: str) -> i32 needs { System } fails { Trouble } {
+    try { return open_inside(root, path, O_PATH)? } catch {
+        std.os.Errno { code } => if code != std.os.ENOENT || path == "" { fail trouble("open $path in the layer: ${why(code)}") }
+    }
+    let (above, name) = split_path(path)?
+    let fd = open_dir(root, above)?
+    defer close_fd(fd)
+    let _ = make_dir_at(fd, name, 493)
+    open_inside(root, path, O_PATH) catch { std.os.Errno { code } => fail trouble("open $path in the layer: ${why(code)}") }
+}
+
+/// Takes away what an earlier entry of the same layer left at `at`.
+priv fn clear(at: str) needs { System } {
+    let .Ok(st) = try std.sys.Fs.stat(at) else { return }
+    if st.kind is .Dir { std.sys.Fs.remove_tree(at) ?? () } else { std.sys.Fs.remove(at) ?? () }
+}
+
+/// Unpacks the archive `file` into the empty directory `into`, in the form overlayfs expects.
+/// Answers the digest of the unpacked bytes.
+pub fn unpack_layer(file: str, into: str) -> str needs { System } fails { Trouble } {
+    let fd = open_fd(file, O_RDONLY)?
+    defer close_fd(fd)
+    let magic = [0u8; 4]
+    let seen = read_fd(fd, mut magic)
+    if seen == 4 && magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd { fail trouble("the layer is compressed with zstd, which Bloodman cannot read yet") }
+    close_fd(fd)
+    let again = open_fd(file, O_RDONLY)?
+    defer close_fd(again)
+    let root = open_fd(into, O_PATH)?
+    defer close_fd(root)
+    let s = Stream { fd: again, packed: magic[0] == 0x1f && magic[1] == 0x8b, dec: std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: MOST }), hash: std.crypto.Sha256.new() }
+    let dirs: Vec<(str, i64)> = []
+    while s.entry()? is .Some(e) { unpack_entry(mut s, root, e, mut dirs)? }
+    // Files written into a directory change its time, so theirs are set last.
+    for (path, mtime) in dirs {
+        let (above, name) = split_path(path)?
+        let dir = open_dir(root, above)?
+        set_time("/proc/self/fd/$dir/$name", mtime)
+        close_fd(dir)
+    }
+    while s.more()? { s.at = s.buf.len() }
+    "sha256:${std.enc.hex_32(s.hash.finish())}"
+}
+
+priv fn set_time(at: str, mtime: i64) needs { System } {
+    let when = std.sys.FileTime.At { value: std.time.Timestamp { ns: mtime * 1_000_000_000 } }
+    std.sys.Fs.set_times_nofollow(at, when, when) ?? ()
+}
+
+priv fn unpack_entry(mut s: Stream, root: i32, e: Entry, mut dirs: Vec<(str, i64)>) needs { System } fails { Trouble } {
+    let (above, name) = split_path(e.path)?
+    if name == "" {
+        if e.kind == '5' {
+            chmod("/proc/self/fd/$root", e.mode)?
+            lchown("/proc/self/fd/$root/.", e.uid, e.gid)?
+        }
+        return
+    }
+    let dir = open_dir(root, above)?
+    defer close_fd(dir)
+    let at = "/proc/self/fd/$dir/$name"
+    if name == ".wh..wh..opq" {
+        // Nothing that lower layers have in this directory shows through.
+        set_attribute("/proc/self/fd/$dir/.", "trusted.overlay.opaque", b"y")?
+        return
+    }
+    if name.starts_with(".wh.") {
+        if name.starts_with(".wh..wh.") { return }
+        let gone = "/proc/self/fd/$dir/${name[4..]}"
+        clear(gone)
+        make_node(gone, 0o20000, 0, 0)?
+        return
+    }
+    match e.kind {
+        '5' => {
+            if (try std.sys.Fs.stat(at)).ok() is .Some(st) { if !(st.kind is .Dir) { clear(at) } }
+            let _ = make_dir_at(dir, name, e.mode)
+            dirs.push((e.path.clone(), e.mtime))
+        }
+        '0' => {
+            let out = -1
+            try { out = open_fd(at, O_WRONLY | O_CREAT | O_EXCL)? } catch {
+                Trouble { .. } => {
+                    clear(at)
+                    out = open_fd(at, O_WRONLY | O_CREAT | O_EXCL)?
+                }
+            }
+            defer close_fd(out)
+            let left = e.size
+            while left > 0 {
+                s.need(1)?
+                let n = std.num.min<u64>(s.buf.len() - s.at, left)
+                if !write_fd(out, s.buf[s.at..s.at + n]) { fail trouble("write ${e.path}: is the disk full?") }
+                s.at += n
+                left -= n
+            }
+            let _ = s.take(padding(e.size))?
+        }
+        '1' => {
+            let (from_above, from_name) = split_path(e.link)?
+            let from = open_dir(root, from_above)?
+            defer close_fd(from)
+            clear(at)
+            hard_link("/proc/self/fd/$from/$from_name", at)?
+            return
+        }
+        '2' => { clear(at); symlink(e.link, at)? }
+        '3' | '4' | '6' => {
+            clear(at)
+            make_node(at, match e.kind { '3' => 0o20000, '4' => 0o60000, _ => 0o10000 }, e.major, e.minor)?
+        }
+        _ => fail trouble("the layer has an entry of the unknown type ${e.kind}"),
+    }
+    lchown(at, e.uid, e.gid)?
+    if e.kind != '2' { chmod(at, e.mode)? }
+    // Last, because a new owner takes away a file's capabilities.
+    for (key, value) in e.attributes { set_attribute(at, key, value)? }
+    if e.kind != '5' { set_time(at, e.mtime) }
+}

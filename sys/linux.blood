@@ -1,0 +1,640 @@
+/// What Bloodman asks of the Linux kernel directly, through the C library. Paths go in as text and
+/// failures come back as `Trouble`, which says what was being done.
+namespace bloodman
+
+/// Something that went wrong, in words for the person who runs Bloodman.
+@derive(Show)
+pub struct Trouble { pub what: str }
+
+pub fn trouble(what: str) -> Trouble { Trouble { what: what.clone() } }
+
+/// Every service Bloodman runs on.
+pub bundle System = {
+    std.sys.SystemFs,
+    std.sys.SystemEnv,
+    std.sys.SystemStdio,
+    std.sys.SystemProcess,
+    std.sys.Clock.Live,
+    std.sys.Signals.Live,
+    std.sys.Unix.Live,
+    std.sys.Net.Live,
+    std.sys.Dns.Live,
+    std.sys.ProcSys,
+    std.os.Libc,
+    std.os.UnameSys,
+    Linux,
+}
+
+pub extern service Linux {
+    priv fn c_fork() -> i32 fails { std.os.Errno } = "fork";
+    priv fn c_exit(code: i32) = "_exit";
+    priv fn c_waitpid(pid: i32, mut status: i32, options: i32) -> i32 fails { std.os.Errno } = "waitpid";
+    priv fn c_kill(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill";
+    priv fn c_getpid() -> i32 = "getpid";
+    priv fn c_setsid() -> i32 fails { std.os.Errno } = "setsid";
+
+    priv fn c_unshare(flags: i32) -> i32 fails { std.os.Errno } = "unshare";
+    priv fn c_setns(fd: i32, kind: i32) -> i32 fails { std.os.Errno } = "setns";
+    priv fn c_mount(source: std.ffi.CStr, target: std.ffi.CStr, kind: std.ffi.CStr, flags: u64, data: std.ffi.CStr) -> i32 fails { std.os.Errno } = "mount";
+    priv fn c_umount(target: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "umount2";
+    priv fn c_pivot_root(new_root: std.ffi.CStr, old_root: std.ffi.CStr) -> i32 fails { std.os.Errno } = "pivot_root";
+    priv fn c_chroot(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "chroot";
+    priv fn c_chdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "chdir";
+    priv fn c_fchdir(fd: i32) -> i32 fails { std.os.Errno } = "fchdir";
+    priv fn c_sethostname(@ptr name: [u8], len: u64) -> i32 fails { std.os.Errno } = "sethostname";
+    priv fn c_setdomainname(@ptr name: [u8], len: u64) -> i32 fails { std.os.Errno } = "setdomainname";
+    priv fn c_umask(mask: u32) -> u32 = "umask";
+
+    priv fn c_setresuid(r: u32, e: u32, s: u32) -> i32 fails { std.os.Errno } = "setresuid";
+    priv fn c_setresgid(r: u32, e: u32, s: u32) -> i32 fails { std.os.Errno } = "setresgid";
+    priv fn c_setgroups(n: u64, @ptr groups: [u32]) -> i32 fails { std.os.Errno } = "setgroups";
+    priv fn c_capset(@ptr head: [u32], @ptr data: [u32]) -> i32 fails { std.os.Errno } = "capset";
+    priv fn c_prctl(op: i32, ...a: u64, b: u64, c: u64, d: u64) -> i32 fails { std.os.Errno } = "prctl";
+    priv fn c_setrlimit(kind: i32, @ptr limits: [u64]) -> i32 fails { std.os.Errno } = "setrlimit";
+
+    priv fn c_rmdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "rmdir";
+    priv fn c_mknod(path: std.ffi.CStr, mode: u32, dev: u64) -> i32 fails { std.os.Errno } = "mknod";
+    priv fn c_mkdirat(at: i32, name: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "mkdirat";
+    priv fn c_chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod";
+    priv fn c_lchown(path: std.ffi.CStr, uid: u32, gid: u32) -> i32 fails { std.os.Errno } = "lchown";
+    priv fn c_fchown(fd: i32, uid: u32, gid: u32) -> i32 fails { std.os.Errno } = "fchown";
+    priv fn c_flock(fd: i32, how: i32) -> i32 fails { std.os.Errno } = "flock";
+    priv fn c_shutdown(fd: i32, how: i32) -> i32 fails { std.os.Errno } = "shutdown";
+    priv fn c_ftruncate(fd: i32, size: i64) -> i32 fails { std.os.Errno } = "ftruncate";
+    priv fn c_sync() = "sync";
+    priv fn c_reboot(how: i32) -> i32 fails { std.os.Errno } = "reboot";
+    priv fn s_finit_module(nr: i64, ...fd: i64, options: std.ffi.CStr, flags: i64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn c_link(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 fails { std.os.Errno } = "link";
+    priv fn c_lsetxattr(path: std.ffi.CStr, name: std.ffi.CStr, value: [u8], flags: i32) -> i32 fails { std.os.Errno } = "lsetxattr";
+    priv fn c_symlink(target: std.ffi.CStr, path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "symlink";
+    priv fn c_getcwd(@ptr mut buf: [u8], size: u64) -> u64 = "getcwd";
+
+    priv fn c_open(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open";
+    priv fn c_openat(at: i32, path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "openat";
+    priv fn c_close(fd: i32) -> i32 fails { std.os.Errno } = "close";
+    priv fn c_read(fd: i32, mut buf: [u8]) -> i64 fails { std.os.Errno } = "read";
+    priv fn c_write(fd: i32, buf: [u8]) -> i64 fails { std.os.Errno } = "write";
+    priv fn c_dup3(fd: i32, to: i32, flags: i32) -> i32 fails { std.os.Errno } = "dup3";
+    priv fn c_fcntl(fd: i32, cmd: i32, ...arg: i64) -> i32 fails { std.os.Errno } = "fcntl";
+    priv fn c_socketpair(domain: i32, kind: i32, proto: i32, @ptr mut fds: [i32]) -> i32 fails { std.os.Errno } = "socketpair";
+    priv fn c_pipe2(@ptr mut fds: [i32], flags: i32) -> i32 fails { std.os.Errno } = "pipe2";
+    priv fn c_poll(@ptr mut fds: [u64], n: u64, ms: i32) -> i32 fails { std.os.Errno } = "poll";
+    priv fn c_ioctl_n(fd: i32, request: u64, ...arg: u64) -> i32 fails { std.os.Errno } = "ioctl";
+    priv fn c_ioctl_p(fd: i32, request: u64, ...@ptr mut arg: [u32]) -> i32 fails { std.os.Errno } = "ioctl";
+    priv fn c_memfd(name: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "memfd_create";
+    priv fn c_sendmsg(fd: i32, message: u64, flags: i32) -> i64 fails { std.os.Errno } = "sendmsg";
+    priv fn c_recvmsg(fd: i32, message: u64, flags: i32) -> i64 fails { std.os.Errno } = "recvmsg";
+
+    priv fn c_malloc(size: u64) -> u64 = "malloc";
+    priv fn c_free(at: u64) = "free";
+    priv fn c_copy_in(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy";
+    priv fn c_copy_out(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
+
+    // These four have the same number on every processor.
+    priv fn s_openat2(nr: i64, ...at: i64, path: std.ffi.CStr, @ptr how: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_close_range(nr: i64, ...first: u64, last: u64, flags: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_mount_setattr(nr: i64, ...at: i64, path: std.ffi.CStr, flags: u64, @ptr attr: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    // And these are looked up by name.
+    priv fn s_bpf(nr: i64, ...cmd: i64, @ptr attr: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_keyctl(nr: i64, ...op: i64, a: i64, b: i64, c: i64, d: i64) -> i64 fails { std.os.Errno } = "syscall";
+}
+
+pub const CLONE_NEWTIME: i32 = 0x80
+pub const CLONE_NEWNS: i32 = 0x20000
+pub const CLONE_NEWCGROUP: i32 = 0x2000000
+pub const CLONE_NEWUTS: i32 = 0x4000000
+pub const CLONE_NEWIPC: i32 = 0x8000000
+pub const CLONE_NEWUSER: i32 = 0x10000000
+pub const CLONE_NEWPID: i32 = 0x20000000
+pub const CLONE_NEWNET: i32 = 0x40000000
+
+pub const MS_RDONLY: u64 = 1
+pub const MS_NOSUID: u64 = 2
+pub const MS_NODEV: u64 = 4
+pub const MS_NOEXEC: u64 = 8
+pub const MS_REMOUNT: u64 = 32
+pub const MS_NOATIME: u64 = 1024
+pub const MS_NODIRATIME: u64 = 2048
+pub const MS_BIND: u64 = 4096
+pub const MS_MOVE: u64 = 8192
+pub const MS_REC: u64 = 16384
+pub const MS_UNBINDABLE: u64 = 0x20000
+pub const MS_PRIVATE: u64 = 0x40000
+pub const MS_SLAVE: u64 = 0x80000
+pub const MS_SHARED: u64 = 0x100000
+pub const MS_RELATIME: u64 = 0x200000
+pub const MS_STRICTATIME: u64 = 0x1000000
+
+pub const O_RDONLY: i32 = 0
+pub const O_WRONLY: i32 = 1
+pub const O_RDWR: i32 = 2
+pub const O_CREAT: i32 = 0x40
+pub const O_EXCL: i32 = 0x80
+pub const O_NOCTTY: i32 = 0x100
+pub const O_TRUNC: i32 = 0x200
+pub const O_APPEND: i32 = 0x400
+pub const O_NONBLOCK: i32 = 0x800
+pub const O_CLOEXEC: i32 = 0x80000
+pub const O_PATH: i32 = 0x200000
+
+pub const SIGKILL: i32 = 9
+pub const SIGTERM: i32 = 15
+
+/// What `errno` says, for the end of a message, the way Go programs such as Docker expect it.
+pub fn why(code: i32) -> str {
+    match code {
+        1 => "operation not permitted",
+        2 => "no such file or directory",
+        8 => "exec format error",
+        13 => "permission denied",
+        17 => "file exists",
+        20 => "not a directory",
+        22 => "invalid argument",
+        _ => std.os.Errno { code }.message(),
+    }
+}
+
+/// Gives a failed call a sentence of its own.
+priv fn told<T>(doing: str, move got: Result<T, std.os.Errno>) -> T fails { Trouble } {
+    match move got {
+        .Ok(n) => n,
+        .Err(e) => fail trouble("${doing}: ${why(e.code)}"),
+    }
+}
+
+/// `s` as C wants it. A path with a zero byte in it names nothing.
+priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } { std.ffi.CStr.from_str(s) ?? c"" }
+
+/// A new process: 0 in the new one, its number in this one.
+pub fn fork_now() -> i32 needs { System } fails { Trouble } { told("fork", try Linux.c_fork())? }
+pub fn exit_now(code: i32) needs { System } { Linux.c_exit(code) }
+pub fn my_pid() -> i32 needs { System } { Linux.c_getpid() }
+
+/// How a process ended, as a shell would say it: its exit code, or 128 and the signal.
+pub fn exit_code(status: i32) -> i32 {
+    let sig = status & 0x7f
+    if sig == 0 { (status >> 8) & 0xff } else { 128 + sig }
+}
+
+/// Waits for the child `pid` and answers its exit code.
+pub fn wait_for(pid: i32) -> i32 needs { System } fails { Trouble } {
+    let status: i32 = 0
+    loop {
+        try { let _ = Linux.c_waitpid(pid, mut status, 0)?; return exit_code(status) } catch {
+            std.os.Errno { code } => if code != std.os.EINTR { fail trouble("wait for process $pid: ${why(code)}") },
+        }
+    }
+}
+
+/// Collects any child that has ended. Its number and exit code, or `.None` when none has.
+pub fn reap_one(wait: bool) -> Option<(i32, i32)> needs { System } {
+    let status: i32 = 0
+    let got = try { Linux.c_waitpid(-1, mut status, if wait { 0 } else { 1 })? } catch { std.os.Errno { .. } => return .None }
+    if got <= 0 { .None } else { .Some((got, exit_code(status))) }
+}
+
+/// Sends a signal. False when there is no such process.
+pub fn signal_to(pid: i32, sig: i32) -> bool needs { System } fails { Trouble } {
+    try { let _ = Linux.c_kill(pid, sig)?; true } catch {
+        std.os.Errno { code } => if code == std.os.ESRCH { false } else { fail trouble("signal process $pid: ${why(code)}") },
+    }
+}
+
+pub fn unshare(flags: i32) needs { System } fails { Trouble } {
+    if flags != 0 { let _ = told("make new namespaces", try Linux.c_unshare(flags))? }
+}
+pub fn setns(fd: i32, kind: i32, name: str) needs { System } fails { Trouble } {
+    let _ = told("join the $name namespace", try Linux.c_setns(fd, kind))?
+}
+pub fn mount(source: str, target: str, kind: str, flags: u64, data: str) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { let _ = told("mount $source ($kind) on $target", try Linux.c_mount(cstr(source), cstr(target), cstr(kind), flags, cstr(data)))? }
+}
+pub fn unmount(target: str) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { let _ = told("unmount $target", try Linux.c_umount(cstr(target), 2))? }
+}
+pub fn unmount_quiet(target: str) needs { System } { provide { std.mem.Arena } { let _ = (try Linux.c_umount(cstr(target), 2)).ok() } }
+pub fn chdir(path: str) needs { System } fails { Trouble } { provide { std.mem.Arena } { let _ = told("chdir to $path", try Linux.c_chdir(cstr(path)))? } }
+pub fn chmod(path: str, mode: u32) needs { System } fails { Trouble } { provide { std.mem.Arena } { let _ = told("chmod $path", try Linux.c_chmod(cstr(path), mode))? } }
+pub fn lchown(path: str, uid: u32, gid: u32) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { let _ = told("chown $path", try Linux.c_lchown(cstr(path), uid, gid))? }
+}
+pub fn symlink(target: str, path: str) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { let _ = told("link $path to $target", try Linux.c_symlink(cstr(target), cstr(path)))? }
+}
+
+/// Brings up the loopback interface of a network namespace that is new.
+pub fn raise_loopback() needs { System } fails { Trouble } {
+    let sock = std.os.into_raw(move std.sys.Net.socket(.V4, .Datagram) catch { std.sys.IoError { kind, .. } => fail trouble("make a socket: $kind") })
+    defer close_fd(sock)
+    // An ifreq: the name "lo", and 16 bytes on the flags IFF_UP and IFF_RUNNING.
+    let request = [0u32; 10]
+    request[0] = 0x6f6c
+    request[4] = 0x41
+    let _ = told("bring up the loopback interface", try Linux.c_ioctl_p(sock, 0x8914, mut request))?
+}
+
+/// Waits for the only lock there is on the open file `fd`. Closing it gives the lock back.
+pub fn lock_fd(fd: i32) needs { System } fails { Trouble } { let _ = told("lock", try Linux.c_flock(fd, 2))? }
+/// Empties an open file.
+pub fn cut_file(fd: i32) needs { System } { let _ = (try Linux.c_ftruncate(fd, 0)).ok() }
+
+/// As `lock_fd`, but answers false instead of waiting.
+pub fn try_lock_fd(fd: i32) -> bool needs { System } { (try Linux.c_flock(fd, 6)).is_ok() }
+/// Tells the other side of a socket that nothing more comes.
+pub fn end_writing(fd: i32) needs { System } { let _ = (try Linux.c_shutdown(fd, 1)).ok() }
+
+/// Makes the mount at the working directory the root, which a first file system needs instead of
+/// `enter_root` because the kernel keeps it for ever.
+pub fn move_root() needs { System } fails { Trouble } {
+    mount(".", "/", "", MS_MOVE, "")?
+    provide { std.mem.Arena } { let _ = told("change the root", try Linux.c_chroot(c"."))? }
+    chdir("/")?
+}
+
+/// Loads a module into the kernel.
+pub fn load_module(path: str) needs { System } fails { Trouble } {
+    let fd = open_fd(path, O_RDONLY)?
+    defer close_fd(fd)
+    provide { std.mem.Arena } { let _ = told("load $path", try Linux.s_finit_module(if is_arm() { 273 } else { 313 }, fd.to_i64(), cstr(""), 0))? }
+}
+
+/// Writes everything to the disks and restarts the machine, which ends one made with `-no-reboot`.
+pub fn restart_machine() needs { System } {
+    Linux.c_sync()
+    let _ = (try Linux.c_reboot(0x1234567)).ok()
+}
+
+/// Gives the interface `name` the address `ip` with the mask `mask`, and brings it up.
+pub fn set_address(name: str, ip: u32, mask: u32) needs { System } fails { Trouble } {
+    let sock = std.os.into_raw(move std.sys.Net.socket(.V4, .Datagram) catch { std.sys.IoError { kind, .. } => fail trouble("make a socket: $kind") })
+    defer close_fd(sock)
+    // An ifreq: 16 bytes of name, then a sockaddr_in with the address in network order.
+    let request = [0u32; 10]
+    let letters = std.bytes.of_str(name)
+    for i in 0..letters.len() { request[i / 4] |= letters[i].to_u32() << ((i % 4) * 8).to_u32() }
+    for (what, value) in [(0x8916u64, ip), (0x891cu64, mask)] {
+        request[4] = 2
+        request[5] = ((value & 0xff) << 24) | ((value & 0xff00) << 8) | ((value >> 8) & 0xff00) | (value >> 24)
+        let _ = told("set the address of $name", try Linux.c_ioctl_p(sock, what, mut request))?
+    }
+    request[4] = 0x41
+    let _ = told("bring up $name", try Linux.c_ioctl_p(sock, 0x8914, mut request))?
+}
+
+/// A second name for the file `from`, which is not followed when it is a symbolic link.
+pub fn hard_link(from: str, to: str) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { let _ = told("link $to to $from", try Linux.c_link(cstr(from), cstr(to)))? }
+}
+pub fn set_attribute(path: str, name: str, value: [u8]) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { let _ = told("set $name on $path", try Linux.c_lsetxattr(cstr(path), cstr(name), value, 0))? }
+}
+
+/// Runs a program in place of this one.
+pub fn exec_now(path: str, argv: Vec<str>, env: Vec<str>) needs { System } fails { Trouble } {
+    let _ = told("exec $path", try std.sys.ProcSys.execve(path, argv, env))?
+}
+
+pub fn open_fd(path: str, flags: i32) -> i32 needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { told("open $path", try Linux.c_open(cstr(path), flags | O_CLOEXEC, 420))? }
+}
+pub fn close_fd(fd: i32) needs { System } { if fd >= 0 { let _ = (try Linux.c_close(fd)).ok() } }
+
+/// Reads once: how many bytes came, 0 at the end or when the other side is gone.
+pub fn read_fd(fd: i32, mut into: [u8]) -> u64 needs { System } {
+    loop {
+        try { return Linux.c_read(fd, mut into)?.to_u64() } catch {
+            std.os.Errno { code } => if code != std.os.EINTR { return 0 },
+        }
+    }
+}
+
+/// Writes all of it, or answers false when the other side is gone.
+pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { System } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        try { at += Linux.c_write(fd, bytes[at..])?.to_u64() } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN { let _ = wait_fd([fd], [4], -1) } else if code != std.os.EINTR { return false },
+        }
+    }
+    true
+}
+
+/// Writes a kernel file such as those of cgroups in one go.
+pub fn put_file(path: str, text: str) needs { System } fails { Trouble } {
+    let fd = open_fd(path, O_WRONLY)?
+    defer close_fd(fd)
+    let _ = told("write $text to $path", try Linux.c_write(fd, std.bytes.of_str(text)))?
+}
+
+/// Waits until one of `fds` has any of its `events` (1 to read, 4 to write), for `ms` milliseconds
+/// or for ever when -1. Answers what each has.
+pub fn wait_fd(fds: Vec<i32>, events: Vec<u32>, ms: i32) -> Vec<u32> needs { System } {
+    let set: Vec<u64> = []
+    for i in 0..fds.len() { set.push(fds[i].to_u32().to_u64() | (events[i].to_u64() << 32)) }
+    let n = set.len()
+    let _ = (try Linux.c_poll(mut set.items.slice_mut(0, n), n, ms)).ok()
+    [(w >> 48).to_u32() for w in set]
+}
+
+/// Two connected sockets: `(ours, theirs)`.
+pub fn socket_pair() -> (i32, i32) needs { System } fails { Trouble } {
+    let fds: [i32; 2] = [0, 0]
+    let _ = told("make a socket pair", try Linux.c_socketpair(1, 1 | O_CLOEXEC, 0, mut fds))?
+    (fds[0], fds[1])
+}
+
+/// `(reading end, writing end)`.
+pub fn pipe_pair() -> (i32, i32) needs { System } fails { Trouble } {
+    let fds: [i32; 2] = [0, 0]
+    let _ = told("make a pipe", try Linux.c_pipe2(mut fds, O_CLOEXEC))?
+    (fds[0], fds[1])
+}
+
+/// Makes `to` another number for `fd`, one that programs started from here keep.
+pub fn move_fd(fd: i32, to: i32) needs { System } fails { Trouble } {
+    if fd == to {
+        let _ = told("keep descriptor $fd", try Linux.c_fcntl(fd, 2, 0))?
+    } else {
+        let _ = told("move descriptor $fd to $to", try Linux.c_dup3(fd, to, 0))?
+    }
+}
+
+/// Another number for the same open file, which programs started from here do not get.
+pub fn copy_fd(fd: i32) -> i32 needs { System } fails { Trouble } { told("copy descriptor $fd", try Linux.c_fcntl(fd, 1030, 10))? }
+
+/// Closes every descriptor from `first` up when the next program starts.
+pub fn close_on_exec_from(first: i32) needs { System } {
+    if (try Linux.s_close_range(436, first.to_u64(), 0xffffffff, 4)).is_ok() { return }
+    for e in std.sys.Fs.list("/proc/self/fd") ?? [] {
+        let n = (std.num.parse_u64(e.name) ?? 0).to_i32()
+        if n >= first { let _ = (try Linux.c_fcntl(n, 2, 1)).ok() }
+    }
+}
+
+/// Sends `line` and with it a copy of descriptor `fd` over the Unix socket `sock`.
+pub fn send_fd(sock: i32, fd: i32, line: str) needs { System } fails { Trouble } {
+    // A msghdr (56 bytes), an iovec at 64, the control block at 80 and the text at 128.
+    let block = Linux.c_malloc(128 + line.len())
+    if block == 0 { fail trouble("out of memory") }
+    defer Linux.c_free(block)
+    let head = [0u8; 128]
+    std.bytes.store_u64_le_slice(mut head, 16, block + 64)
+    std.bytes.store_u64_le_slice(mut head, 24, 1)
+    std.bytes.store_u64_le_slice(mut head, 32, block + 80)
+    std.bytes.store_u64_le_slice(mut head, 40, 24)
+    std.bytes.store_u64_le_slice(mut head, 64, block + 128)
+    std.bytes.store_u64_le_slice(mut head, 72, line.len())
+    std.bytes.store_u64_le_slice(mut head, 80, 20)
+    std.bytes.store_u32_le_slice(mut head, 88, 1)
+    std.bytes.store_u32_le_slice(mut head, 92, 1)
+    std.bytes.store_u32_le_slice(mut head, 96, fd.to_u32())
+    let _ = Linux.c_copy_in(block, head, 128)
+    let _ = Linux.c_copy_in(block + 128, std.bytes.of_str(line), line.len())
+    let _ = told("send a descriptor", try Linux.c_sendmsg(sock, block, 0x4000))?
+}
+
+/// The descriptor that comes next over `sock`, or -1.
+pub fn receive_fd(sock: i32) -> i32 needs { System } {
+    let size: u64 = 128 + 4096
+    let block = Linux.c_malloc(size)
+    if block == 0 { return -1 }
+    defer Linux.c_free(block)
+    let head = [0u8; 128]
+    std.bytes.store_u64_le_slice(mut head, 16, block + 64)
+    std.bytes.store_u64_le_slice(mut head, 24, 1)
+    std.bytes.store_u64_le_slice(mut head, 32, block + 80)
+    std.bytes.store_u64_le_slice(mut head, 40, 24)
+    std.bytes.store_u64_le_slice(mut head, 64, block + 128)
+    std.bytes.store_u64_le_slice(mut head, 72, 4096)
+    let _ = Linux.c_copy_in(block, head, 128)
+    let got = (try Linux.c_recvmsg(sock, block, 0x40000000)).ok()
+    if got == .None { return -1 }
+    let _ = Linux.c_copy_out(mut head, block, 128)
+    if std.bytes.load_u64_le(head, 40) < 20 || std.bytes.load_u32_le(head, 92) != 1 { return -1 }
+    std.bytes.load_u32_le(head, 96).to_i32()
+}
+
+/// Opens `path` the way a process confined to the directory `root` would see it: no `..` and no
+/// link in it leads outside.
+pub fn open_inside(root: i32, path: str, flags: i32) -> i32 needs { System } fails { std.os.Errno } {
+    let how: [u64; 3] = [(flags | O_CLOEXEC).to_u64(), 0, 0x10 | 0x02]
+    let inner = if path == "" { "." } else { path }
+    provide { std.mem.Arena } { Linux.s_openat2(437, root.to_i64(), cstr(inner), how, 24)?.to_i32() }
+}
+
+/// Sets and clears flags of the mount at `path`, and with `deep` of those under it too.
+pub fn set_mount_flags(path: str, set: u64, clear: u64, deep: bool) needs { System } fails { Trouble } {
+    let attr: [u64; 4] = [set, clear, 0, 0]
+    provide { std.mem.Arena } { let _ = told("change the mount flags of $path", try Linux.s_mount_setattr(442, -100, cstr(path), if deep { 0x8000 } else { 0 }, attr, 32))? }
+}
+
+/// Whether this is a 64-bit ARM processor. The other kind Bloodman knows is x86-64.
+pub fn is_arm() -> bool needs { System } {
+    let name = std.os.UtsName { bytes: [0; 1536] }
+    let _ = std.os.UnameSys.uname(mut name)
+    std.os.uts_arch(name) == .Some(std.os.CpuArch.Aarch64)
+}
+
+/// Moves this process into the directory `new_root` as its `/` and forgets everything outside.
+pub fn enter_root(new_root: str, pivot: bool) needs { System } fails { Trouble } {
+    provide { std.mem.Arena } {
+        chdir(new_root)?
+        if pivot {
+            // Old and new root on the same spot: the old one ends up on top and is taken off.
+            let _ = told("pivot_root to $new_root", try Linux.c_pivot_root(c".", c"."))?
+            let _ = told("leave the old root", try Linux.c_mount(c"", c".", c"", MS_REC | MS_SLAVE, c""))?
+            let _ = told("drop the old root", try Linux.c_umount(c".", 2))?
+        } else {
+            let _ = told("move the root", try Linux.c_mount(c".", c"/", c"", 8192, c""))?
+            let _ = told("chroot", try Linux.c_chroot(c"."))?
+        }
+        chdir("/")?
+    }
+}
+
+/// Makes a device, a pipe or a plain file: `mode` has the kind and the permissions.
+pub fn make_node(path: str, mode: u32, major: u64, minor: u64) needs { System } fails { Trouble } {
+    let dev = (minor & 0xff) | ((major & 0xfff) << 8) | ((minor >> 8) << 20) | ((major >> 12) << 44)
+    provide { std.mem.Arena } { let _ = told("make device $path", try Linux.c_mknod(cstr(path), mode, dev))? }
+}
+
+pub fn make_dir_at(at: i32, name: str, mode: u32) -> bool needs { System } {
+    provide { std.mem.Arena } {
+        try { let _ = Linux.c_mkdirat(at, cstr(name), mode)?; true } catch { std.os.Errno { code } => code == std.os.EEXIST }
+    }
+}
+
+pub fn open_at(at: i32, name: str, flags: i32) -> i32 needs { System } fails { Trouble } {
+    provide { std.mem.Arena } { told("open $name", try Linux.c_openat(at, cstr(name), flags | O_CLOEXEC, 420))? }
+}
+
+pub fn set_names(host: str, domain: str) needs { System } fails { Trouble } {
+    if host != "" { let _ = told("set the host name", try Linux.c_sethostname(std.bytes.of_str(host), host.len()))? }
+    if domain != "" { let _ = told("set the domain name", try Linux.c_setdomainname(std.bytes.of_str(domain), domain.len()))? }
+}
+
+/// The directory this process is in, or `""` when it lies outside of its root.
+pub fn where_now() -> str needs { System } {
+    let buf = [0u8; 4096]
+    if Linux.c_getcwd(mut buf, 4096) == 0 { return "" }
+    let end: u64 = 0
+    while end < 4096 && buf[end] != 0 { end += 1 }
+    let path = std.bytes.to_str(buf[..end]) ?? ""
+    if path.starts_with("/") { path } else { "" }
+}
+
+pub fn new_session() needs { System } { let _ = (try Linux.c_setsid()).ok() }
+pub fn set_umask(mask: u32) needs { System } { let _ = Linux.c_umask(mask) }
+
+/// Becomes user `uid` and group `gid` for good. `groups` is `.None` where they may not be set.
+pub fn become(uid: u32, gid: u32, groups: Option<Vec<u32>>) needs { System } fails { Trouble } {
+    let _ = told("become group $gid", try Linux.c_setresgid(gid, gid, gid))?
+    if groups is .Some(all) { let _ = told("set the extra groups", try Linux.c_setgroups(all.len(), all))? }
+    let _ = told("become user $uid", try Linux.c_setresuid(uid, uid, uid))?
+}
+
+pub fn control(what: str, op: i32, a: u64, b: u64 = 0, c: u64 = 0) -> i32 needs { System } fails { Trouble } {
+    told(what, try Linux.c_prctl(op, a, b, c, 0))?
+}
+
+pub fn set_caps(effective: u64, permitted: u64, inheritable: u64) needs { System } fails { Trouble } {
+    let head: [u32; 2] = [0x20080522, 0]
+    let data: [u32; 6] = [
+        effective.to_u32(), permitted.to_u32(), inheritable.to_u32(),
+        (effective >> 32).to_u32(), (permitted >> 32).to_u32(), (inheritable >> 32).to_u32(),
+    ]
+    let _ = told("set capabilities", try Linux.c_capset(head, data))?
+}
+
+pub fn set_limit(kind: i32, name: str, soft: u64, hard: u64) needs { System } fails { Trouble } {
+    let both: [u64; 2] = [soft, hard]
+    let _ = told("set limit $name", try Linux.c_setrlimit(kind, both))?
+}
+
+/// Gives descriptor `fd` to a user, which is refused for some kinds of file and then does not matter.
+pub fn give_fd(fd: i32, uid: u32, gid: u32) needs { System } { let _ = (try Linux.c_fchown(fd, uid, gid)).ok() }
+
+/// Hands the kernel a filter of system calls, eight bytes for each instruction.
+pub fn load_filter(code: std.bytes.Bytes) needs { System } fails { Trouble } {
+    let n = code.len()
+    let block = Linux.c_malloc(16 + n)
+    if block == 0 { fail trouble("out of memory") }
+    defer Linux.c_free(block)
+    let head = [0u8; 16]
+    std.bytes.store_u64_le_slice(mut head, 0, n / 8)
+    std.bytes.store_u64_le_slice(mut head, 8, block + 16)
+    let _ = Linux.c_copy_in(block, head, 16)
+    let _ = Linux.c_copy_in(block + 16, code, n)
+    let _ = told("load the seccomp filter", try Linux.c_prctl(22, 2, block, 0, 0))?
+}
+
+/// Attaches an eBPF program that decides on devices to the cgroup open as `cgroup`.
+pub fn load_device_program(cgroup: i32, code: std.bytes.Bytes) needs { System } fails { Trouble } {
+    let nr: i64 = if is_arm() { 280 } else { 321 }
+    let n = code.len()
+    let block = Linux.c_malloc(n + 8)
+    if block == 0 { fail trouble("out of memory") }
+    defer Linux.c_free(block)
+    let _ = Linux.c_copy_in(block, code, n)
+    let _ = Linux.c_copy_in(block + n, b"Apache\x00\x00", 8)
+    let load = [0u64; 16]
+    // BPF_PROG_TYPE_CGROUP_DEVICE and the number of instructions, then where they and the licence are.
+    load[0] = 15 | ((n / 8) << 32)
+    load[1] = block
+    load[2] = block + n
+    let prog = told("load the device filter", try Linux.s_bpf(nr, 5, load, 128))?
+    defer close_fd(prog.to_i32())
+    let attach = [0u64; 16]
+    // BPF_CGROUP_DEVICE, and leave to add more.
+    attach[0] = cgroup.to_u64() | (prog.to_u64() << 32)
+    attach[1] = 6 | (2 << 32)
+    let _ = told("attach the device filter", try Linux.s_bpf(nr, 8, attach, 128))?
+}
+
+/// Leaves the caller's kernel key ring for an empty one.
+pub fn new_keyring() needs { System } {
+    let _ = (try Linux.s_keyctl(if is_arm() { 219 } else { 250 }, 1, 0, 0, 0, 0)).ok()
+}
+
+/// A new terminal: `(master, number)`. `at` is the devpts it comes from.
+pub fn new_terminal(at: str) -> (i32, u32) needs { System } fails { Trouble } {
+    let master = open_fd("$at/ptmx", O_RDWR | O_NOCTTY)?
+    let word: [u32; 1] = [0]
+    let _ = told("unlock the terminal", try Linux.c_ioctl_p(master, 0x40045431, mut word))?
+    let _ = told("name the terminal", try Linux.c_ioctl_p(master, 0x80045430, mut word))?
+    (master, word[0])
+}
+
+pub fn set_terminal_size(fd: i32, rows: u32, cols: u32) needs { System } {
+    let size: [u32; 2] = [(rows & 0xffff) | (cols << 16), 0]
+    let _ = (try Linux.c_ioctl_p(fd, 0x5414, mut size)).ok()
+}
+
+/// `(rows, cols)` of the terminal `fd`, or `.None` when it is not one.
+pub fn terminal_size(fd: i32) -> Option<(u32, u32)> needs { System } {
+    let size: [u32; 2] = [0, 0]
+    if (try Linux.c_ioctl_p(fd, 0x5413, mut size)).is_err() { return .None }
+    .Some((size[0] & 0xffff, size[0] >> 16))
+}
+
+/// Makes `fd` the terminal that this session is controlled from.
+pub fn take_terminal(fd: i32) needs { System } fails { Trouble } {
+    let _ = told("take the terminal", try Linux.c_ioctl_n(fd, 0x540e, 0))?
+}
+
+/// Runs the caller's own program from a sealed copy in memory, unless it already does. A container
+/// can reach the file of a program that enters it (CVE-2019-5736); this one it can only read.
+pub fn run_sealed(argv: Vec<str>) needs { System } fails { Trouble } {
+    let own = open_fd("/proc/self/exe", O_RDONLY)?
+    defer close_fd(own)
+    // F_GET_SEALS, and the four seals: no seal more, no shrinking, no growing, no writing.
+    if ((try Linux.c_fcntl(own, 1034, 0)).ok() ?? 0) & 15 == 15 { return }
+    let copy = told("make a sealed copy", try Linux.c_memfd(c"bloodman", 3))?
+    let part = [0u8; 65536]
+    loop {
+        let n = read_fd(own, mut part)
+        if n == 0 { break }
+        if !write_fd(copy, part[..n]) { fail trouble("copy the program: write failed") }
+    }
+    let _ = told("seal the copy", try Linux.c_fcntl(copy, 1033, 15))?
+    let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
+    exec_now("/proc/self/fd/$copy", argv, env)?
+}
+
+/// Removes the directory `path` if nothing is in it, as cgroups want it: their files do not count.
+pub fn remove_empty(path: str) -> bool needs { System } {
+    provide { std.mem.Arena } { (try Linux.c_rmdir(cstr(path))).is_ok() }
+}
+
+/// Switches the terminal `fd` to passing every key on as it is, and answers how it was before.
+pub fn raw_terminal(fd: i32) -> Option<[u32; 16]> needs { System } {
+    let was: [u32; 16] = [0; 16]
+    if (try Linux.c_ioctl_p(fd, 0x5401, mut was)).is_err() { return .None }
+    let now = was
+    // Input, output, control and local modes, as `cfmakeraw` sets them.
+    now[0] = now[0] & ~0x5ebu32
+    now[1] = now[1] & ~1u32
+    now[2] = (now[2] & ~0x130u32) | 0x30
+    now[3] = now[3] & ~0x804bu32
+    let _ = (try Linux.c_ioctl_p(fd, 0x5404, mut now)).ok()
+    .Some(was)
+}
+
+pub fn restore_terminal(fd: i32, was: Option<[u32; 16]>) needs { System } {
+    if was is .Some(modes) {
+        let m = modes
+        let _ = (try Linux.c_ioctl_p(fd, 0x5404, mut m)).ok()
+    }
+}
+
+/// The next connection on the listening Unix socket `door`.
+pub fn accept_fd(door: i32) -> i32 needs { System } fails { Trouble } {
+    let listener = std.os.from_raw(door)
+    let peer = try std.sys.Unix.accept(listener)
+    // `listener` stays open: it belongs to the caller.
+    let _ = std.os.into_raw(move listener)
+    match move peer {
+        .Ok(fd) => std.os.into_raw(move fd),
+        .Err(e) => fail trouble("wait for a connection: ${e.kind}"),
+    }
+}

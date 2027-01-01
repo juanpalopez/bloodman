@@ -1,0 +1,286 @@
+/// Makes a container. Three processes work on it: this one, a helper that enters the new
+/// namespaces, and the one the helper starts there, which becomes the container's program.
+namespace bloodman
+
+pub struct CreateOptions {
+    pub id: str = ""
+    pub bundle: str = "."
+    pub pid_file: str = ""
+    pub console_socket: str = ""
+    pub no_pivot: bool = false
+    pub new_keyring: bool = true
+    pub keep_fds: i32 = 0
+}
+
+priv fn namespace_flag(kind: str) -> i32 fails { Trouble } {
+    match kind {
+        "mount" => CLONE_NEWNS,
+        "pid" => CLONE_NEWPID,
+        "network" => CLONE_NEWNET,
+        "ipc" => CLONE_NEWIPC,
+        "uts" => CLONE_NEWUTS,
+        "user" => CLONE_NEWUSER,
+        "cgroup" => CLONE_NEWCGROUP,
+        "time" => CLONE_NEWTIME,
+        _ => fail trouble("Bloodman does not know the namespace \"$kind\""),
+    }
+}
+
+pub fn check_spec(spec: Spec) fails { Trouble } {
+    if !spec.version.starts_with("1.") { fail trouble("config.json: OCI version \"${spec.version}\" is not supported, 1.x is") }
+    let .Some(p) = spec.process else { fail trouble("config.json: there is no process to run") }
+    if p.args.is_empty() { fail trouble("config.json: process.args is empty") }
+    if !p.cwd.starts_with("/") { fail trouble("config.json: process.cwd \"${p.cwd}\" is not an absolute path") }
+    if spec.root is .None { fail trouble("config.json: there is no root file system") }
+    let seen: Vec<str> = []
+    for n in spec.linux.namespaces {
+        let _ = namespace_flag(n.kind)?
+        if seen.contains(n.kind) { fail trouble("config.json: the namespace ${n.kind} is there twice") }
+        seen.push(n.kind.clone())
+    }
+    if !seen.contains("mount") { fail trouble("config.json: a container needs a mount namespace of its own") }
+    if !spec.linux.uids.is_empty() && !seen.contains("user") { fail trouble("config.json: uidMappings need a user namespace") }
+    if spec.hostname != "" && !seen.contains("uts") { fail trouble("config.json: a hostname needs a UTS namespace") }
+}
+
+/// Makes the container and leaves it waiting for `start`. Answers what is now known of it.
+pub fn create(s: Setup, o: CreateOptions) -> Record needs { System } fails { Trouble } {
+    check_id(o.id)?
+    let bundle = std.sys.Fs.resolve(o.bundle) catch { std.sys.IoError { .. } => fail trouble("there is no bundle at ${o.bundle}") }
+    let text = std.sys.Fs.read_text("$bundle/config.json") catch { _ => fail trouble("there is no readable config.json in $bundle") }
+    let spec = parse_spec(text)?
+    check_spec(spec)?
+    let given = (spec.root.clone() ?? Root {}).path
+    let rootfs = std.sys.Fs.resolve(if given.starts_with("/") { given } else { "$bundle/$given" }) catch {
+        std.sys.IoError { .. } => fail trouble("there is no root file system at $given"),
+    }
+
+    let dir = dir_of(s, o.id)
+    std.sys.Fs.make_dir_all(s.root) catch { std.sys.IoError { kind, .. } => fail trouble("make ${s.root}: $kind") }
+    std.sys.Fs.create_dir_mode(dir, 448) catch {
+        std.sys.IoError { .. } => fail trouble("container with ID \"${o.id}\" already exists, or ${s.root} cannot be written"),
+    }
+    let group = cgroup_path(spec.linux.cgroup, o.id, s.systemd)
+    let r = Record {
+        id: o.id.clone(), bundle: bundle.clone(), rootfs: rootfs.clone(), cgroup: group,
+        created: std.time.format_rfc3339(std.sys.Clock.wall()),
+    }
+    for n in spec.linux.namespaces { if n.kind == "user" { r.user_ns = true } }
+    try { build(s, o, spec, text, mut r)? } catch {
+        Trouble { what } => {
+            if r.pid > 0 { let _ = try signal_to(r.pid, SIGKILL) }
+            if r.has_cgroup {
+                for pid in cgroup_pids(r.cgroup) { let _ = try signal_to(pid, SIGKILL) }
+                let _ = try remove_cgroup(r.cgroup)
+            }
+            std.sys.Fs.remove_tree(dir) ?? ()
+            fail trouble(what)
+        }
+    }
+    r
+}
+
+priv fn build(s: Setup, o: CreateOptions, spec: Spec, text: str, mut r: Record) needs { System } fails { Trouble } {
+    let dir = dir_of(s, o.id)
+    std.sys.write_text("$dir/config.json", text) catch { std.sys.IoError { kind, .. } => fail trouble("save the config: $kind") }
+    let p = spec.process.clone() ?? Process {}
+    if p.terminal && o.console_socket == "" { fail trouble("the container wants a terminal, so --console-socket is needed") }
+    let console = if p.terminal { connect_to(o.console_socket)? } else { -1 }
+
+    // The name is short and relative because a socket's path may have only 108 characters.
+    let back = where_now()
+    chdir(dir)?
+    let door = std.os.into_raw(move std.sys.Unix.listen_with_mode("start", 1, 384) catch {
+        std.sys.IoError { kind, .. } => fail trouble("make the start socket: $kind"),
+    })
+    chdir(if back == "" { "/" } else { back })?
+
+    let (ours, theirs) = socket_pair()?
+    let helper = fork_now()?
+    if helper == 0 {
+        close_fd(ours)
+        let _ = (try control("name the process", 15, 0)).ok()
+        enter_namespaces(s, o, spec, r, theirs, door, console)
+        exit_now(1)
+    }
+    close_fd(theirs)
+    close_fd(door)
+    close_fd(console)
+    defer close_fd(ours)
+
+    loop {
+        let line = hear(ours)
+        if line == "" { fail trouble("the container's first process ended without a word") }
+        let words = line.split(" ")
+        match words[0] {
+            "map" => {
+                write_maps(helper, spec.linux)?
+                say(ours, "ok")
+            }
+            "pid" => {
+                r.pid = (std.num.parse_u64(words[1]) ?? 0).to_i32()
+                let _ = wait_for(helper)?
+                r.began = if process_facts(r.pid) is .Some((_, began)) { began } else { 0 }
+                r.has_cgroup = enter_cgroup(spec, r)?
+                if p.oom_score_adj is .Some(n) { put_file("/proc/${r.pid}/oom_score_adj", "$n")? }
+                save_record(s, r)?
+                say(ours, "ok")
+            }
+            "hooks" => {
+                if spec.hooks is .Some(h) {
+                    let state = state_json(s, r, spec, "creating")
+                    run_hooks(h.prestart, state, "prestart")?
+                    run_hooks(h.create_runtime, state, "createRuntime")?
+                }
+                say(ours, "ok")
+            }
+            "ready" => break,
+            _ => fail trouble(line[words[0].len()..].trim()),
+        }
+    }
+    if o.pid_file != "" {
+        std.sys.Fs.write_atomic(o.pid_file, std.bytes.of_str("${r.pid}")) catch { std.sys.IoError { kind, .. } => fail trouble("write ${o.pid_file}: $kind") }
+    }
+}
+
+pub fn connect_to(path: str) -> i32 needs { System } fails { Trouble } {
+    std.os.into_raw(move std.sys.Unix.connect(path) catch { std.sys.IoError { kind, .. } => fail trouble("connect to $path: $kind") })
+}
+
+priv fn enter_cgroup(spec: Spec, r: Record) -> bool needs { System } fails { Trouble } {
+    let made = make_cgroup(r.cgroup)
+    let joined: Result<(), Trouble> = if made { try join_cgroup(r.cgroup, r.pid) } else { .Err(trouble("make the cgroup ${r.cgroup}: permission denied")) }
+    if joined is .Err(e) {
+        if (std.os.current_euid() ?? 0) != 0 { return false }
+        fail trouble(e.what)
+    }
+    let res = spec.linux.resources.clone() ?? Resources {}
+    limit_cgroup(r.cgroup, res)?
+    let rules = res.devices.clone()
+    rules.append_move(usual_devices())
+    limit_devices(r.cgroup, rules) catch { Trouble { what } => if !r.user_ns { fail trouble(what) } }
+    true
+}
+
+/// Tells the kernel which users of the machine the container's users are.
+priv fn write_maps(pid: i32, l: LinuxPart) needs { System } fails { Trouble } {
+    let me = std.os.current_euid() ?? 0
+    for (all, file, tool) in [(l.uids.clone(), "uid_map", "newuidmap"), (l.gids.clone(), "gid_map", "newgidmap")] {
+        if all.is_empty() { continue }
+        if me == 0 || all.len() == 1 && all[0].size == 1 {
+            if me != 0 { put_file("/proc/$pid/setgroups", "deny") ?? () }
+            put_file("/proc/$pid/$file", std.text.join(["${m.inside} ${m.outside} ${m.size}" for m in all], "\n"))?
+            continue
+        }
+        let cmd = std.sys.command(tool)
+        std.sys.arg(mut cmd, "$pid")
+        for m in all { for n in [m.inside, m.outside, m.size] { std.sys.arg(mut cmd, "$n") } }
+        let _ = std.sys.Process.run(cmd) catch { _ => fail trouble("$tool refused the user mapping; /etc/subuid and /etc/subgid must allow it") }
+    }
+}
+
+/// The helper. It may only end by `exit_now`: it is a copy of the process that waits for it.
+priv fn enter_namespaces(s: Setup, o: CreateOptions, spec: Spec, r: Record, line: i32, door: i32, console: i32) needs { System } {
+    try {
+        // Nothing in the container may look into this process or reach its files through /proc.
+        let _ = control("hide the process", 4, 0)?
+        let fresh: i32 = 0
+        let joined: Vec<(i32, i32, str)> = []
+        let own_user = false
+        for n in spec.linux.namespaces {
+            let flag = namespace_flag(n.kind)?
+            if n.path != "" { joined.push((open_fd(n.path, O_RDONLY)?, flag, n.kind.clone())) }
+            else if flag == CLONE_NEWUSER { own_user = true }
+            else if flag != CLONE_NEWCGROUP { fresh |= flag }
+        }
+        // The user namespace comes first, because it decides what may be done in the others.
+        for (fd, flag, kind) in joined { if flag == CLONE_NEWUSER { setns(fd, flag, kind)? } }
+        if own_user {
+            unshare(CLONE_NEWUSER)?
+            let _ = control("be seen by the parent", 4, 1)?
+            say(line, "map")
+            if hear(line) != "ok" { exit_now(1) }
+            let _ = control("hide the process", 4, 0)?
+        }
+        if r.user_ns { become(0, 0, .None)? }
+        for (fd, flag, kind) in joined { if flag != CLONE_NEWUSER { setns(fd, flag, kind)? } }
+        unshare(fresh)?
+        if fresh & CLONE_NEWNET != 0 { raise_loopback()? }
+        if fresh & CLONE_NEWTIME != 0 {
+            let lines = ""
+            spec.linux.time_offsets.for_each { clock, t => lines.push("$clock ${t.secs} ${t.nanosecs}\n") }
+            if lines != "" { put_file("/proc/self/timens_offsets", lines)? }
+        }
+        let pid = fork_now()?
+        if pid > 0 {
+            say(line, "pid $pid")
+            exit_now(0)
+        }
+        prepare(s, o, spec, r, line, door, console)?
+    } catch {
+        // Before "ready" the line leads to `create`, after it to `start`.
+        Trouble { what } => say(line, "error $what"),
+    }
+    exit_now(1)
+}
+
+/// The container's first process. Returns only when something fails before "ready".
+priv fn prepare(s: Setup, o: CreateOptions, spec: Spec, r: Record, line: i32, door: i32, console: i32) needs { System } fails { Trouble } {
+    if hear(line) != "ok" { exit_now(1) }
+    let _ = control("hide the process", 4, 0)?
+    new_session()
+    if o.new_keyring { new_keyring() }
+    let kinds: Vec<str> = []
+    for n in spec.linux.namespaces { if n.path == "" { kinds.push(n.kind.clone()) } }
+    let own_cgroup = kinds.contains("cgroup")
+    if own_cgroup { unshare(CLONE_NEWCGROUP)? }
+    if kinds.contains("uts") { set_names(spec.hostname, spec.domainname)? }
+
+    let spread = root_spread(spec.linux.propagation)
+    // Nothing mounted from here on may show on the machine, whatever the container asks for later.
+    mount("", "/", "", if spread & MS_SHARED != 0 { MS_SLAVE | MS_REC } else { spread | MS_REC }, "")?
+    mount(r.rootfs, r.rootfs, "", MS_BIND | MS_REC, "")?
+    // pivot_root refuses a root whose mounts would travel.
+    mount("", r.rootfs, "", MS_PRIVATE, "")?
+    let root = open_fd(r.rootfs, O_PATH)?
+    let has_dev = false
+    for m in spec.mounts {
+        let source = if m.source != "" && !m.source.starts_with("/") && plan_mount(m.options).flags & MS_BIND != 0 { "${r.bundle}/${m.source}" } else { m.source.clone() }
+        mount_one(root, r.rootfs, Mount { source, ..m.clone() }, r.cgroup, own_cgroup)?
+        if m.destination == "/dev" && m.kind != "bind" { has_dev = true }
+    }
+    if has_dev { make_devices(root, r.rootfs, spec.linux.devices, r.user_ns)? }
+    say(line, "hooks")
+    if hear(line) != "ok" { exit_now(1) }
+    let hooks = spec.hooks.clone() ?? Hooks {}
+    let state = state_json(s, r, spec, "creating")
+    run_hooks(hooks.create_container, state, "createContainer")?
+    close_fd(root)
+    enter_root(r.rootfs, !o.no_pivot)?
+    if spread & MS_SHARED != 0 || spec.linux.propagation != "" { mount("", "/", "", spread, "")? }
+
+    let p = spec.process.clone() ?? Process {}
+    if p.terminal { attach_terminal(p, console, true)? }
+    for key in spec.linux.sysctl.keys() {
+        put_file("/proc/sys/${if key.contains("/") { key.clone() } else { key.replace(".", "/") }}", spec.linux.sysctl.get_cloned(key) ?? "")?
+    }
+    cover_paths(spec.linux.masked, spec.linux.read_only)?
+    if (spec.root.clone() ?? Root {}).readonly { set_mount_flags("/", 1, 0, false)? }
+
+    // Say now what would only go wrong at the start: a missing program or a bad filter.
+    let _ = find_program(p.args[0], p.env)?
+    if spec.linux.seccomp is .Some(f) { let _ = compile_seccomp(f, is_arm())? }
+    say(line, "ready")
+    close_fd(line)
+
+    let caller = accept_fd(door)?
+    close_fd(door)
+    let word = hear(caller)
+    if word != "go" { exit_now(1) }
+    try {
+        run_hooks(hooks.start_container, state_json(s, r, spec, "created"), "startContainer")?
+        // The caller's socket closes by itself when the program starts, which is how it knows.
+        become_program(p, spec.linux.seccomp, r.user_ns, o.keep_fds)?
+    } catch { Trouble { what } => say(caller, "error $what") }
+    exit_now(1)
+}

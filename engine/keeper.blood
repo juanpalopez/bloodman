@@ -1,0 +1,252 @@
+/// The process that stands beside a running container: it passes on what the container prints,
+/// writes the log, answers published ports, and cleans up at the end. There is no daemon.
+namespace bloodman
+
+/// Mounts the file system of a container: its image's layers, and on top what it changes.
+priv fn mount_files(e: Engine, c: Container) -> str needs { System } fails { Trouble } {
+    let box = box_of(e, c.id)
+    for d in ["upper", "work", "merged"] { make_dirs("$box/$d")? }
+    unmount_quiet("$box/merged")
+    mount_layers(e, c.layers, box)?
+    "$box/merged"
+}
+
+/// Mounts layers at `merged` in the directory `box`, with what changes going to `upper`.
+pub fn mount_layers(e: Engine, layers: Vec<str>, box: str) needs { System } fails { Trouble } {
+    // The kernel takes at most a page of options, so the layers are named from where they are.
+    let back = where_now()
+    chdir("${e.data}/layers")?
+    let lower = ""
+    for l in layers { lower = if lower == "" { l[7..39].clone() } else { "${l[7..39]}:$lower" } }
+    let done = try mount("overlay", "$box/merged", "overlay", MS_NODEV, "lowerdir=$lower,upperdir=$box/upper,workdir=$box/work")
+    chdir(if back == "" { "/" } else { back })?
+    done?
+}
+
+/// Ends what is left of a container that does not run any more.
+pub fn clean_up(e: Engine, c: Container) needs { System } {
+    let _ = try delete(e.setup, c.id, true)
+    disconnect_container(c.id)
+    unmount_quiet("${box_of(e, c.id)}/merged")
+}
+
+/// Runs the container and stays until it ends. `ready` hears once that it runs, or why not.
+pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 needs { System } fails { Trouble } {
+    let code = try keep_running(e, mut c, attached, ready)
+    clean_up(e, c)
+    c.exit = .Some(if code is .Ok(n) { n } else { 127 })
+    c.finished = now_text()
+    if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
+    code?
+}
+
+pub fn remove_box(e: Engine, id: str) needs { System } { std.sys.Fs.remove_tree(box_of(e, id)) ?? () }
+
+/// Readies the files of an ordinary container, and answers its config.
+priv fn build_container(e: Engine, c: Container) -> Spec needs { System } fails { Trouble } {
+    let box = box_of(e, c.id)
+    let w = c.wishes
+    let rootfs = mount_files(e, c)?
+    let hosts = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n${if c.ip == "" { "127.0.0.1" } else { c.ip.clone() }}\t${w.hostname}\n"
+    save_text("$box/hosts", hosts)?
+    save_text("$box/hostname", "${w.hostname}\n")?
+    let resolver = std.sys.Fs.read_text("/etc/resolv.conf") ?? ""
+    save_text("$box/resolv.conf", if w.network == "host" { resolver.clone() } else { resolver_for(resolver, std.sys.Fs.read_text("/run/systemd/resolve/resolv.conf") ?? "") })?
+    build_spec(e, c, rootfs)?
+}
+
+priv fn listen_unix(path: str) -> i32 needs { System } fails { Trouble } {
+    // By a short name from where it is, because a socket's path may have only 108 characters.
+    let back = where_now()
+    chdir(path[..path.len() - last_part(path).len()])?
+    defer { chdir(if back == "" { "/" } else { back.clone() }) ?? () }
+    std.os.into_raw(move std.sys.Unix.listen_with_mode(last_part(path), 64, 384) catch { std.sys.IoError { kind, .. } => fail trouble("listen at $path: $kind") })
+}
+
+priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 needs { System } fails { Trouble } {
+    let box = box_of(e, c.id)
+    let w = c.wishes.clone()
+    c.keeper = my_pid()
+    c.keeper_began = if process_facts(c.keeper) is .Some((_, began)) { began } else { 0 }
+    c.exit = .None
+    save_container(e, c)?
+
+    let keys = if w.sandbox is .Some(s) { load_keys(s.keys)? } else { [] }
+    let spec = if w.sandbox is .Some(s) { build_machine(e, c, s)? } else { build_container(e, c)? }
+    save_text("$box/config.json", std.json.encode(spec))?
+
+    // What a container leaves behind becomes this process's child, so its exit code can be had.
+    let _ = control("adopt the container's process", 36, 1)?
+    let doors: Vec<(i32, u16)> = []
+    for p in w.publish {
+        let port = parse_port(p)?
+        doors.push((listen_on(port)?, port.inside))
+    }
+    if w.sandbox is .Some(s) {
+        doors.push((listen_unix("$box/run/proxy")?, 0))
+        lchown("$box/run/proxy", s.uid, s.gid)?
+    }
+    let log = open_fd("$box/log", O_WRONLY | O_CREAT | O_APPEND)?
+    let pid: i32 = 0
+    let out: i32 = -1
+    let err: i32 = -1
+    let started: Result<(), Trouble> = .Ok(())
+    if w.tty {
+        let dir = std.os.temp_dir("/tmp", "bloodman-tty") catch { std.os.Errno { code } => fail trouble("make a temporary directory: ${why(code)}") }
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+        let door = std.os.into_raw(move std.sys.Unix.listen_with_mode("$dir/s", 1, 384) catch { std.sys.IoError { kind, .. } => fail trouble("make the console socket: $kind") })
+        pid = create(e.setup, CreateOptions { id: c.id.clone(), bundle: box.clone(), console_socket: "$dir/s" })?.pid
+        let sock = accept_fd(door)?
+        out = receive_fd(sock)
+        close_fd(sock)
+        close_fd(door)
+        if out < 0 { fail trouble("the container did not hand over its terminal") }
+    } else {
+        // The container takes the descriptors 0, 1 and 2 it finds, so pipes stand there meanwhile.
+        let saved: Vec<i32> = [copy_fd(0)?, copy_fd(1)?, copy_fd(2)?]
+        let (out_read, out_write) = pipe_pair()?
+        let (err_read, err_write) = pipe_pair()?
+        if !w.interactive {
+            let nothing = open_fd("/dev/null", O_RDONLY)?
+            move_fd(nothing, 0)?
+            close_fd(nothing)
+        }
+        move_fd(out_write, 1)?
+        move_fd(err_write, 2)?
+        close_fd(out_write)
+        close_fd(err_write)
+        let made = try create(e.setup, CreateOptions { id: c.id.clone(), bundle: box.clone() })
+        for i in 0..3 { move_fd(saved[i], i.to_i32())?; close_fd(saved[i]) }
+        out = out_read
+        err = err_read
+        pid = made?.pid
+    }
+    if w.network == "bridge" { connect_container(e, c.id, pid, c.ip)? }
+    start(e.setup, c.id)?
+    c.started = now_text()
+    save_container(e, c)?
+    if ready >= 0 { say(ready, "ok"); close_fd(ready) }
+
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
+    defer { signals.close() ?? () }
+    let saved: Option<[u32; 16]> = if attached && w.tty { raw_terminal(0) } else { .None }
+    defer restore_terminal(0, saved)
+    let size: Option<(u32, u32)> = .None
+    let typing = attached && w.tty && w.interactive
+    let part = [0u8; 16384]
+    let over: Option<i32> = .None
+    loop {
+        // After the end there may still be output in the pipes, but nothing to wait for.
+        let fds: Vec<i32> = [out, err, if typing { 0 } else { -1 }]
+        for (door, _) in doors { fds.push(door) }
+        let has = wait_fd(fds, [1u32 for _ in fds], if over is .None { 200 } else { 0 })
+        if attached && w.tty {
+            let now = terminal_size(0)
+            if now != size { size = now; if now is .Some((rows, cols)) { set_terminal_size(out, rows, cols) } }
+        }
+        let quiet = true
+        for (i, mark) in [(0u64, 1u8), (1u64, 2u8)] {
+            if has[i] == 0 { continue }
+            let n = read_fd(fds[i], mut part)
+            if n == 0 { close_fd(fds[i]); if i == 0 { out = -1 } else { err = -1 }; continue }
+            quiet = false
+            write_log(log, mark, part[..n])
+            if attached { let _ = write_fd(mark.to_i32(), part[..n]) }
+        }
+        if has[2] != 0 {
+            let n = read_fd(0, mut part)
+            if n == 0 { typing = false; let _ = write_fd(out, [4]) } else { let _ = write_fd(out, part[..n]) }
+        }
+        for i in 0..doors.len() {
+            if has[3 + i] == 0 { continue }
+            let guest = accept_fd(doors[i].0)?
+            if fork_now()? == 0 {
+                if w.sandbox is .Some(_) {
+                    serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: keys.clone() }, guest)
+                    exit_now(0)
+                }
+                try {
+                    let there = dial(address_bits(c.ip)?, doors[i].1)?
+                    relay(guest, guest, there)
+                } catch { Trouble { .. } => {} }
+                exit_now(0)
+            }
+            close_fd(guest)
+        }
+        while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(s) {
+            let number: i32 = match s { .Int => 2, .Term => 15, .Hup => 1, .Quit => 3, _ => 0 }
+            if over is .None && number > 0 { let _ = try kill(e.setup, c.id, number, false) }
+        }
+        if over is .Some(code) { if quiet { return code } else { continue } }
+        while reap_one(false) is .Some((who, code)) { if who == pid { over = .Some(code) } }
+    }
+}
+
+/// Each piece of output is a line `TIME STREAM LENGTH`, then its bytes, then the end of the line.
+priv fn write_log(log: i32, mark: u8, bytes: [u8]) needs { System } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("${now_text()} ${if mark == 1 { "out" } else { "err" }} ${bytes.len()}\n")
+    b.push_bytes(bytes)
+    b.push_str("\n")
+    let _ = write_fd(log, b.view_of())
+}
+
+/// Prints a log from `at` on, and answers where it stopped.
+pub fn print_log(path: str, at: u64) -> u64 needs { System } fails { Trouble } {
+    let all = std.sys.Fs.read(path) catch { _ => return at }
+    let i = at
+    loop {
+        let end = i
+        while end < all.len() && all[end] != '\n' { end += 1 }
+        let head = std.text.from_utf8_lossy(all[i..end]).split(" ")
+        if head.len() != 3 { return i }
+        let n = number(head[2], "length")?
+        if end + 1 + n + 1 > all.len() { return i }
+        let _ = write_fd(if head[1] == "err" { 2 } else { 1 }, all[end + 1..end + 1 + n])
+        i = end + n + 2
+    }
+}
+
+/// Starts a keeper that does not belong to this terminal, and waits until the container runs.
+pub fn keep_apart(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    let (ours, theirs) = pipe_pair()?
+    if fork_now()? == 0 {
+        close_fd(ours)
+        try {
+            new_session()
+            let nothing = open_fd("/dev/null", O_RDWR)?
+            for i in 0..3 { move_fd(nothing, i.to_i32())? }
+            let _ = keep(e, mut c, false, theirs)?
+        } catch { Trouble { what } => say(theirs, "error $what") }
+        exit_now(0)
+    }
+    close_fd(theirs)
+    let answer = hear(ours)
+    close_fd(ours)
+    if answer != "ok" { fail trouble(if answer == "" { "the container's keeper ended without a word" } else { answer.replace("error ", "") }) }
+}
+
+/// Asks a container to end, and after `seconds` makes it.
+pub fn stop_container(e: Engine, c: Container, seconds: u64) needs { System } fails { Trouble } {
+    if !runs_now(e, c) { return }
+    let word = if c.defaults.stop_signal == "" { "TERM" } else { c.defaults.stop_signal.clone() }
+    if status_word(e, c) == "paused" { pause(e.setup, c.id, false)? }
+    if c.wishes.sandbox is .Some(_) && seconds > 0 { let _ = ask_to_end(e, c) }
+    let _ = try kill(e.setup, c.id, signal_number(word)?, false)
+    if !gone_within(e, c, seconds * 1000) {
+        let _ = try kill(e.setup, c.id, SIGKILL, false)
+        if !gone_within(e, c, 10_000) { fail trouble("container ${c.id} does not end") }
+    }
+    // A keeper that was killed cannot clean up after itself.
+    if !keeper_lives(c) { clean_up(e, c) }
+}
+
+priv fn gone_within(e: Engine, c: Container, ms: u64) -> bool needs { System } {
+    let clock = std.time.Timer.start()
+    loop {
+        // The keeper is the last to go, and then everything is cleaned up.
+        if !keeper_lives(c) && !runs_now(e, c) { return true }
+        if clock.elapsed_ms() > ms { return false }
+        std.time.sleep(std.time.millis(20))
+    }
+}

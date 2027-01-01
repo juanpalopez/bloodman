@@ -1,0 +1,237 @@
+/// The only way out of a sandbox. It runs on the machine, one process for each connection, and lets
+/// through what the allowlist names. Programs in the sandbox cannot see or change any of it.
+namespace bloodman
+
+pub struct ProxyRules {
+    /// The allowlist, read anew for every connection so that it can change meanwhile.
+    pub allow_file: str
+    pub log_file: str
+    /// Each rule with its key.
+    pub keys: Vec<(KeyRule, str)>
+}
+
+/// Reads the keys from this machine's environment.
+pub fn load_keys(rules: Vec<KeyRule>) -> Vec<(KeyRule, str)> needs { System } fails { Trouble } {
+    let out: Vec<(KeyRule, str)> = []
+    for r in rules {
+        let value = std.sys.Env.var(r.variable) ?? ""
+        if value.trim() == "" { fail trouble("--key ${r.name} takes its key from ${r.variable}, which is not set here") }
+        out.push((r.clone(), value.trim().clone()))
+    }
+    out
+}
+
+priv fn note(rules: ProxyRules, verdict: str, what: str) needs { System } {
+    let fd = open_fd(rules.log_file, O_WRONLY | O_CREAT | O_APPEND) catch { Trouble { .. } => return }
+    let _ = write_fd(fd, std.bytes.of_str("${now_text()} $verdict $what\n"))
+    close_fd(fd)
+}
+
+priv fn refuse(guest: i32, status: str, why: str) needs { System } {
+    let body = "bloodman: $why\n"
+    let _ = write_fd(guest, std.bytes.of_str("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"))
+}
+
+/// Reads up to the empty line. Answers the head, and what came after it.
+priv fn read_head(fd: i32, ms: i32) -> Option<(str, Vec<u8>)> needs { System } {
+    let buf: Vec<u8> = []
+    let part = [0u8; 8192]
+    let looked: u64 = 0
+    while buf.len() < 32768 {
+        if wait_fd([fd], [1], ms)[0] == 0 { return .None }
+        let n = read_fd(fd, mut part)
+        if n == 0 { return .None }
+        buf.push_bytes(part[..n])
+        while looked + 4 <= buf.len() {
+            if buf[looked] == '\r' && buf[looked + 1] == '\n' && buf[looked + 2] == '\r' && buf[looked + 3] == '\n' {
+                return .Some((std.text.from_utf8_lossy(buf[..looked]), buf[looked + 4..].to_vec()))
+            }
+            looked += 1
+        }
+    }
+    .None
+}
+
+/// Answers one connection from the sandbox.
+pub fn serve_proxy(rules: ProxyRules, guest: i32) needs { System } {
+    let .Some((text, rest)) = read_head(guest, 30_000) else { return }
+    let head = parse_head(text) catch { Trouble { what } => { refuse(guest, "400 Bad Request", what); return } }
+    // Some programs ask the proxy for the proxy itself, whatever NO_PROXY says.
+    let own = "http://$PROXY_HOST:$PROXY_PORT/"
+    if head.target.starts_with(own) { head.target = head.target[own.len() - 1..].clone() }
+    try {
+        if head.method == "CONNECT" { tunnel(rules, guest, head, rest)? }
+        else if head.target.starts_with("https://") {
+            refuse(guest, "501 Not Implemented", "this program wants the proxy to speak HTTPS for it, which would open what it sends; use one that can tunnel, such as curl")
+        } else if head.target.starts_with("http://") { forward(rules, guest, head, rest)? }
+        else { add_key(rules, guest, head, rest)? }
+    } catch { Trouble { what } => refuse(guest, "502 Bad Gateway", what) }
+}
+
+/// Says no to what the allowlist does not name.
+priv fn check_host(rules: ProxyRules, guest: i32, host: str, port: u16) -> bool needs { System } {
+    let list = (std.sys.Fs.read_text(rules.allow_file) ?? "").split("\n")
+    if is_allowed(list, host, port) { note(rules, "allow", "$host:$port"); return true }
+    note(rules, "deny", "$host:$port")
+    refuse(guest, "403 Forbidden", "$host:$port is not on this sandbox's allowlist. The person who runs it can add it with: bloodman sandbox allow NAME $host")
+    false
+}
+
+/// The proxy this machine itself has to use to reach `host`, as `(address, login)`.
+priv fn upstream(host: str) -> Option<(str, str)> needs { System } {
+    let word = std.sys.Env.var("HTTPS_PROXY") ?? std.sys.Env.var("https_proxy") ?? ""
+    if !word.starts_with("http://") { return .None }
+    if (try address_bits(host)).ok() is .Some(ip) { if is_near(ip) { return .None } }
+    for skip in (std.sys.Env.var("NO_PROXY") ?? std.sys.Env.var("no_proxy") ?? "").split(",") {
+        let s = skip.trim().replace("*", "")
+        if s != "" && (host == s || (host.ends_with(if s.starts_with(".") { s.clone() } else { ".$s" }))) { return .None }
+    }
+    let bare = word[7..].clone()
+    let rest = bare.split("/")[0].clone()
+    let parts = rest.split("@")
+    if parts.len() != 2 { return .Some((rest, "")) }
+    let login: str = ""
+    std.enc.push_percent_decode_lossy(mut login, parts[0])
+    .Some((parts[1].clone(), std.enc.base64_str(std.bytes.of_str(login), .Standard)))
+}
+
+/// A connection to `host`, through the machine's own proxy when it has one.
+priv fn reach(host: str, port: u16) -> i32 needs { System } fails { Trouble } {
+    if upstream(host) is .Some((address, login)) {
+        let (proxy, proxy_port) = split_host(address, 80)?
+        let fd = dial(find_address(proxy, true)?, proxy_port)?
+        let auth = if login == "" { "" } else { "Proxy-Authorization: Basic $login\r\n" }
+        let _ = write_fd(fd, std.bytes.of_str("CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n$auth\r\n"))
+        let .Some((answer, early)) = read_head(fd, 30_000) else { close_fd(fd); fail trouble("the machine's own proxy did not answer") }
+        if !answer.starts_with("HTTP/1.1 200") && !answer.starts_with("HTTP/1.0 200") || !early.is_empty() {
+            close_fd(fd)
+            fail trouble("the machine's own proxy refused $host:$port: ${answer.split("\r\n")[0]}")
+        }
+        return fd
+    }
+    dial(find_address(host, false)?, port)?
+}
+
+/// The IPv4 address of a name. Unless `near`, a name must not point back at this machine or its network.
+priv fn find_address(host: str, near: bool) -> u32 needs { System } fails { Trouble } {
+    if (try address_bits(host)).ok() is .Some(ip) { return ip }
+    let found = std.sys.Dns.resolve(host) catch { _ => fail trouble("there is no address for $host") }
+    let hidden = false
+    for text in found {
+        if (try address_bits(text)).ok() is .Some(ip) { if near || !is_near(ip) { return ip }; hidden = true }
+    }
+    fail trouble(if hidden { "$host points into a private network, which a sandbox may reach only by its address" } else { "$host has no IPv4 address" })
+}
+
+priv fn tunnel(rules: ProxyRules, guest: i32, head: Head, rest: Vec<u8>) needs { System } fails { Trouble } {
+    let (host, port) = split_host(head.target, 443)?
+    if !check_host(rules, guest, host, port) { return }
+    let there = reach(host, port)?
+    let _ = write_fd(guest, b"HTTP/1.1 200 Connection established\r\n\r\n")
+    let _ = write_fd(there, rest)
+    relay(guest, guest, there)
+}
+
+/// Plain HTTP, which package managers such as apt still use.
+priv fn forward(rules: ProxyRules, guest: i32, head: Head, rest: Vec<u8>) needs { System } fails { Trouble } {
+    let after = head.target[7..]
+    let slash = after.find("/") ?? after.len()
+    let (host, port) = split_host(after[..slash].clone(), 80)?
+    if !check_host(rules, guest, host, port) { return }
+    let there = reach(host, port)?
+    let path = if slash == after.len() { "/" } else { after[slash..].clone() }
+    let text: str = "${head.method} $path HTTP/1.1\r\nHost: ${after[..slash]}\r\nConnection: close\r\n"
+    for (k, v) in head.headers {
+        // The Host header has to say what was checked.
+        if "host connection proxy-connection proxy-authorization keep-alive".split(" ").contains(k.lower()) { continue }
+        text.push("$k: $v\r\n")
+    }
+    text.push("\r\n")
+    let _ = write_fd(there, std.bytes.of_str(text))
+    let _ = write_fd(there, rest)
+    relay(guest, guest, there)
+}
+
+/// `/name/...`: sends the request on to the API that `name` stands for, with its key.
+priv fn add_key(rules: ProxyRules, guest: i32, head: Head, rest: Vec<u8>) needs { System } fails { Trouble } {
+    for (rule, key) in rules.keys {
+        if !head.target.starts_with("/${rule.name}/") { continue }
+        let path = head.target[rule.name.len() + 1..].clone()
+        note(rules, "key", "${head.method} ${rule.host}${path.split("?")[0]}")
+        send_with_key(guest, head, rest, rule, key)?
+        return
+    }
+    refuse(guest, "404 Not Found", "there is no key for ${head.target.split("?")[0]} in this sandbox")
+}
+
+priv fn send_with_key(guest: i32, head: Head, rest: Vec<u8>, rule: KeyRule, key: str) needs { System } fails { Trouble } {
+    if head.get("transfer-encoding") is .Some(_) { refuse(guest, "411 Length Required", "send a Content-Length"); return }
+    let length = number(head.get("content-length") ?? "0", "length")?
+    if length > 64 << 20 { refuse(guest, "413 Content Too Large", "at most 64 MB can be sent at once"); return }
+    let body = rest.clone()
+    let part = [0u8; 65536]
+    if length > 0 && (head.get("expect") ?? "").lower() == "100-continue" { let _ = write_fd(guest, b"HTTP/1.1 100 Continue\r\n\r\n") }
+    while body.len() < length {
+        let n = read_fd(guest, mut part)
+        if n == 0 { return }
+        body.push_bytes(part[..n])
+    }
+    // curl reads the headers from a pipe, so the key never shows in the list of processes.
+    let lines: str = "${rule.header}: ${rule.prefix}$key\nExpect:\n"
+    if head.get("content-type") is .None { lines.push("Content-Type:\n") }
+    for (k, v) in head.headers {
+        let low = k.lower()
+        let ours = low == rule.header.lower() || low == "authorization" || low == "x-api-key" || low.starts_with("proxy-")
+        if ours || "host connection content-length expect keep-alive te upgrade".split(" ").contains(low) { continue }
+        // An empty value is written so for curl.
+        lines.push(if v == "" { "$k;\n" } else { "$k: $v\n" })
+    }
+    let argv = "curl -g -sS -i --raw --no-buffer --http1.1 --path-as-is --suppress-connect-headers --max-redirs 0 --proto =https -H @/dev/fd/3 -X".split(" ")
+    argv.push(head.method.clone())
+    if head.method == "HEAD" { argv.push("--head") }
+    if length > 0 { argv.push("--data-binary"); argv.push("@-") }
+    argv.push("https://${rule.host}${head.target[rule.name.len() + 1..]}")
+
+    let env = [e.to_str() ?? "" for e in std.os.environ_bytes()]
+    let path = find_program("curl", env)?
+    let (head_read, head_write) = pipe_pair()?
+    let (in_read, in_write) = pipe_pair()?
+    let (out_read, out_write) = pipe_pair()?
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            let header_file = copy_fd(head_read)?
+            move_fd(in_read, 0)?
+            move_fd(out_write, 1)?
+            move_fd(header_file, 3)?
+            exec_now(path, argv, env)?
+        } catch { Trouble { .. } => {} }
+        exit_now(127)
+    }
+    for fd in [head_read, in_read, out_write] { close_fd(fd) }
+    let _ = write_fd(head_write, std.bytes.of_str(lines))
+    close_fd(head_write)
+    if length > 0 { let _ = write_fd(in_write, body[..length]) }
+    close_fd(in_write)
+    // The answer as it comes, with one header added after its first line.
+    let first = true
+    loop {
+        let n = read_fd(out_read, mut part)
+        if n == 0 { break }
+        let at: u64 = 0
+        if first {
+            while at < n && part[at] != '\n' { at += 1 }
+            if at < n { at += 1; let _ = write_fd(guest, part[..at]); let _ = write_fd(guest, b"Connection: close\r\n") } else { at = 0 }
+            first = false
+        }
+        if !write_fd(guest, part[at..n]) { let _ = signal_to(pid, SIGTERM)?; break }
+    }
+    close_fd(out_read)
+    if wait_for(pid)? != 0 && first { refuse(guest, "502 Bad Gateway", "${rule.host} cannot be reached") }
+}
+
+/// What the virtual machine starts for each connection: joins it to the proxy's socket.
+pub fn join_proxy(path: str) needs { System } fails { Trouble } {
+    let there = connect_to(path)?
+    relay(0, 1, there)
+}

@@ -1,0 +1,197 @@
+/// The commands for people: pull, images, run, ps, logs, exec, stop and the rest.
+namespace bloodman
+
+priv const DATA: str = "/var/lib/bloodman"
+
+/// The engine for these options. It needs root, because it mounts and makes networks.
+pub fn open_engine(data: str) -> Engine needs { System } fails { Trouble } {
+    if (std.sys.Fs.read_text("/proc/self/status") ?? "").contains("Uid:\t0\t0") == false { fail trouble("this command needs root; try it with sudo") }
+    let given = if data != "" { data.clone() } else { std.sys.Env.var("BLOODMAN_DATA") ?? DATA.clone() }
+    make_dirs("$given/containers")?
+    let full = std.sys.Fs.resolve(given) catch { std.sys.IoError { kind, .. } => fail trouble("open $given: $kind") }
+    chmod(full, 0o711)?
+    // Two data directories must not mix up what runs in them.
+    Engine { setup: Setup { root: "/run/bloodman/engine-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(full)))[..8]}" }, data: full }
+}
+
+/// The image by that name, downloaded first when it is not here.
+pub fn need_image(e: Engine, word: str) -> Image needs { System } fails { Trouble } {
+    let name = parse_image(word)?
+    if find_image(e.data, name) is .Some(i) { i } else { pull(e.data, name)? }
+}
+
+pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    if w.rest.is_empty() { fail trouble("pull: which image?") }
+    for word in w.rest {
+        let i = pull(e.data, parse_image(word)?)?
+        out("${i.name}\n${i.digest}\n")
+    }
+}
+
+pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "quiet", "", "q=quiet", 99)?
+    if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}DOWNLOAD\n") }
+    for i in all_images(e.data) {
+        let id = i.id[7..19].clone()
+        if w.has("quiet") { out("$id\n") } else { out("${pad(i.name, 46)}${pad(id, 14)}${pad("${i.layers.len()}", 8)}${(i.size + 524288) / 1048576} MB\n") }
+    }
+}
+
+pub fn remove_image_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    let used: Vec<str> = []
+    for c in all_containers(e) { for l in c.layers { used.push(l.clone()) } }
+    for word in w.rest { remove_image(e.data, parse_image(word)?, used)? }
+}
+
+pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { System } fails { Trouble } {
+    let w = split_words(
+        args, "detach interactive tty rm read-only init",
+        "name env volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt",
+        "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network", 1,
+    )?
+    if w.rest.is_empty() { fail trouble("run: which image?") }
+    let name = w.get("name")
+    if name != "" { check_id(name)? }
+    let env: Vec<str> = []
+    for v in w.all("env") {
+        // A name alone passes on the value it has here.
+        if v.contains("=") { env.push(v.clone()) } else if std.sys.Env.var(v) is .Some(here) { env.push("$v=$here") }
+    }
+    let network = w.get("network", "bridge")
+    if network != "bridge" && network != "none" && network != "host" { fail trouble("--network is bridge, none or host") }
+    for s in w.all("security-opt") { if s != "no-new-privileges" { fail trouble("--security-opt $s is not known; only no-new-privileges is") } }
+    let wishes = Wishes {
+        command: w.rest.slice(1, w.rest.len()), env, cwd: w.get("workdir"), user: w.get("user"), volumes: w.all("volume"), publish: w.all("publish"),
+        entrypoint: if w.options.lookup("entrypoint") is .Some(x) { .Some(if x == "" { [] } else { [x.clone()] }) } else { .None },
+        network: network.clone(), memory: if w.get("memory") == "" { .None } else { .Some(parse_size(w.get("memory"))?) }, cpus: w.get("cpus"),
+        pids: number(w.get("pids-limit", "2048"), "process")?.to_i64(), cap_add: w.all("cap-add"), cap_drop: w.all("cap-drop"), read_only: w.has("read-only"),
+        no_new_privileges: !w.all("security-opt").is_empty(), tty: w.has("tty"), interactive: w.has("interactive"), remove: w.has("rm"),
+    }
+    for v in wishes.volumes { let _ = parse_volume(v)? }
+    for p in wishes.publish { let _ = parse_port(p)? }
+    if !wishes.publish.is_empty() && network != "bridge" { fail trouble("--publish needs --network bridge") }
+    let image = need_image(e, w.rest[0])?
+
+    let id = new_id()?
+    wishes.hostname = w.get("hostname", id[..12].clone())
+    let c = Container {
+        id: id.clone(), name: name.clone(), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(),
+        defaults: image.defaults.clone(), created: now_text(), wishes,
+    }
+    save_new(e, mut c)?
+    if only_create { out("$id\n"); return 0 }
+    launch(e, mut c, w.has("detach"))?
+}
+
+/// Writes down a new container, with a name and an address that nobody else has.
+pub fn save_new(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    let taken: Vec<str> = []
+    for o in all_containers(e) {
+        if c.name != "" && o.name == c.name { fail trouble("there is a container ${c.name} already; remove it with bloodman rm ${c.name}") }
+        taken.push(o.ip.clone())
+    }
+    if c.wishes.network == "bridge" { c.ip = free_address(taken)? }
+    make_dirs(box_of(e, c.id))?
+    chmod(box_of(e, c.id), 0o710)?
+    save_container(e, c)?
+}
+
+priv fn launch(e: Engine, mut c: Container, detach: bool) -> i32 needs { System } fails { Trouble } {
+    if !detach {
+        return keep(e, mut c, true, -1) catch {
+            // The codes a shell gives for a program that is not there, or cannot be run.
+            Trouble { what } => {
+                std.sys.Stdio.eprintln("bloodman: $what")
+                if what.contains("not found") || what.contains("no such file") { 127 } else if what.contains("permission denied") { 126 } else { 125 }
+            }
+        }
+    }
+    keep_apart(e, mut c)?
+    out("${c.id}\n")
+    0
+}
+
+pub fn start_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    for word in w.rest {
+        let c = find_container(e, word)?
+        if runs_now(e, c) || keeper_lives(c) { fail trouble("$word runs already") }
+        clean_up(e, c)
+        keep_apart(e, mut c)?
+        if c.wishes.sandbox is .Some(_) { wait_ready(e, c)? }
+        out("$word\n")
+    }
+}
+
+pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "all quiet", "", "a=all q=quiet", 99)?
+    if !w.has("quiet") { out("${pad("ID", 14)}${pad("IMAGE", 38)}${pad("COMMAND", 26)}${pad("STATUS", 14)}${pad("KIND", 11)}${pad("PORTS", 22)}NAME\n") }
+    for c in all_containers(e) {
+        let status = status_word(e, c)
+        if !w.has("all") && status != "running" && status != "paused" { continue }
+        if w.has("quiet") { out("${c.id[..12]}\n"); continue }
+        if status == "exited" { status = "exited (${if c.exit is .Some(n) { "$n" } else { "?" }})" }
+        let command = std.text.join(if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }, " ").replace("\n", " ")
+        // By characters, so that none is cut in two.
+        let short = std.text.from_utf8_lossy(std.bytes.of_str(command)[..std.num.min<u64>(command.len(), 24)])
+        let id = c.id[..12].clone()
+        out("${pad(id, 14)}${pad(c.image.replace("docker.io/library/", ""), 38)}${pad(short, 26)}${pad(status, 14)}${pad(if c.wishes.sandbox is .Some(_) { "sandbox" } else { "container" }, 11)}${pad(std.text.join(c.wishes.publish, ","), 22)}${c.name}\n")
+    }
+}
+
+pub fn logs_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "follow", "", "f=follow", 99)?
+    let c = find_container(e, w.id()?)?
+    let path = "${box_of(e, c.id)}/log"
+    let at: u64 = 0
+    loop {
+        let over = !w.has("follow") || !keeper_lives(c)
+        at = print_log(path, at)?
+        if over { return }
+        std.time.sleep(std.time.millis(100))
+    }
+}
+
+pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "time", "t=time", 99)?
+    for word in w.rest {
+        stop_container(e, find_container(e, word)?, number(w.get("time", "10"), "second")?)?
+        out("$word\n")
+    }
+}
+
+pub fn kill_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "signal", "s=signal", 99)?
+    for word in w.rest {
+        kill(e.setup, find_container(e, word)?.id, signal_number(w.get("signal", "KILL"))?, false)?
+        out("$word\n")
+    }
+}
+
+pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "force", "", "f=force", 99)?
+    for word in w.rest {
+        let c = find_container(e, word)?
+        if runs_now(e, c) {
+            if !w.has("force") { fail trouble("$word runs; stop it first, or use rm --force") }
+            stop_container(e, c, 0)?
+        }
+        clean_up(e, c)
+        remove_box(e, c.id)
+        out("$word\n")
+    }
+}
+
+pub fn inspect_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "", "", "", 99)?
+    for word in w.rest {
+        let text = if (try find_container(e, word)).ok() is .Some(c) { std.json.encode(c) } else if find_image(e.data, parse_image(word)?) is .Some(i) { std.json.encode(i) } else {
+            fail trouble("there is no container or image $word")
+        }
+        out("${std.json.format_pretty(text) ?? ""}\n")
+    }
+}

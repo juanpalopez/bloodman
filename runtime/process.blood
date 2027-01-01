@@ -1,0 +1,152 @@
+/// The last steps of a process before it becomes the container's program: its limits, its user, its
+/// rights, and the filter on its system calls.
+namespace bloodman
+
+/// Every capability by its number.
+pub const CAPS: [str; 41] = [
+    "CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SETPCAP",
+    "LINUX_IMMUTABLE", "NET_BIND_SERVICE", "NET_BROADCAST", "NET_ADMIN", "NET_RAW", "IPC_LOCK", "IPC_OWNER",
+    "SYS_MODULE", "SYS_RAWIO", "SYS_CHROOT", "SYS_PTRACE", "SYS_PACCT", "SYS_ADMIN", "SYS_BOOT", "SYS_NICE",
+    "SYS_RESOURCE", "SYS_TIME", "SYS_TTY_CONFIG", "MKNOD", "LEASE", "AUDIT_WRITE", "AUDIT_CONTROL", "SETFCAP",
+    "MAC_OVERRIDE", "MAC_ADMIN", "SYSLOG", "WAKE_ALARM", "BLOCK_SUSPEND", "AUDIT_READ", "PERFMON", "BPF",
+    "CHECKPOINT_RESTORE",
+]
+
+/// Names such as `CAP_CHOWN` as one number, a bit for each. Unknown names are left out, as runc does.
+pub fn cap_bits(names: Vec<str>) -> u64 {
+    let bits: u64 = 0
+    for n in names {
+        for i in 0..CAPS.len() { if n == "CAP_${CAPS[i]}" { bits |= 1u64 << i } }
+    }
+    bits
+}
+
+/// A resource limit's number, by name.
+pub fn limit_number(name: str) -> i32 fails { Trouble } {
+    let all: [str; 16] = [
+        "CPU", "FSIZE", "DATA", "STACK", "CORE", "RSS", "NPROC", "NOFILE", "MEMLOCK", "AS", "LOCKS", "SIGPENDING",
+        "MSGQUEUE", "NICE", "RTPRIO", "RTTIME",
+    ]
+    for i in 0..all.len() { if name == "RLIMIT_${all[i]}" { return i.to_i32() } }
+    fail trouble("there is no limit called $name")
+}
+
+/// The variable `name` of an environment list.
+pub fn env_value(env: Vec<str>, name: str) -> Option<str> {
+    for e in env { if e.starts_with("$name=") { return .Some(e[name.len() + 1..].clone()) } }
+    .None
+}
+
+/// Finds the program to run the way a shell does. The words of the failure are the ones Docker looks
+/// for when it chooses between the exit codes 126 and 127.
+pub fn find_program(name: str, env: Vec<str>) -> str needs { System } fails { Trouble } {
+    if name == "" { fail trouble("exec: no command") }
+    if name.contains("/") {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(name)) catch {
+            std.sys.IoError { .. } => fail trouble("exec: \"$name\": stat $name: no such file or directory"),
+        }
+        if st.kind is .Dir { fail trouble("exec: \"$name\": is a directory: permission denied") }
+        if st.mode & 73 == 0 { fail trouble("exec: \"$name\": permission denied") }
+        return name.clone()
+    }
+    let denied = false
+    for dir in (env_value(env, "PATH") ?? "").split(":") {
+        let path = "${if dir == "" { "." } else { dir }}/$name"
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => continue }
+        if st.kind is .Dir { continue }
+        if st.mode & 73 != 0 { return path }
+        denied = true
+    }
+    if denied { fail trouble("exec: \"$name\": permission denied") }
+    fail trouble("exec: \"$name\": executable file not found in $$PATH")
+}
+
+/// Gives this process a terminal of the container as its input and output. The other end goes to
+/// whoever listens on the socket `console`.
+pub fn attach_terminal(p: Process, console: i32, on_console: bool) needs { System } fails { Trouble } {
+    let (master, number) = new_terminal("/dev/pts")?
+    defer close_fd(master)
+    if p.size is .Some(s) { set_terminal_size(master, s.height, s.width) }
+    let path = "/dev/pts/$number"
+    let slave = open_fd(path, O_RDWR | O_NOCTTY)?
+    give_fd(slave, p.user.uid, p.user.gid)
+    send_fd(console, master, "/dev/ptmx")?
+    close_fd(console)
+    if on_console {
+        if !(std.sys.Fs.exists("/dev/console") ?? false) { close_fd(open_fd("/dev/console", O_WRONLY | O_CREAT)?) }
+        mount(path, "/dev/console", "", MS_BIND, "")?
+    }
+    take_terminal(slave)?
+    for fd in 0..3 { move_fd(slave, fd.to_i32())? }
+    if slave > 2 { close_fd(slave) }
+}
+
+/// Does everything `p` and `seccomp` ask for and becomes the program. Comes back only on failure.
+pub fn become_program(p: Process, seccomp: Option<Seccomp>, in_user_ns: bool, keep_fds: i32) needs { System } fails { Trouble } {
+    let caps = p.capabilities.clone() ?? Caps {}
+    let filter: Option<std.bytes.Bytes> = if seccomp is .Some(s) { .Some(compile_seccomp(s, is_arm())?) } else { .None }
+
+    for l in p.rlimits { set_limit(limit_number(l.kind)?, l.kind, l.soft, l.hard)? }
+    if p.apparmor != "" { set_label("apparmor", "exec ${p.apparmor}")? }
+    if p.selinux != "" { set_label("", p.selinux)? }
+    set_umask(p.user.umask ?? 18)
+
+    chdir(p.cwd) catch {
+        // The person may have more rights to it than root in here has; it is tried again below.
+        Trouble { .. } => if p.user.uid == 0 && !in_user_ns { fail trouble("chdir to cwd (\"${p.cwd}\") set in config.json failed: no such file or directory") },
+    }
+
+    if p.no_new_privileges {
+        let _ = control("set no_new_privs", 38, 1)?
+    } else if filter is .Some(code) {
+        // Without that promise only a privileged process may load a filter, so it comes first.
+        load_filter(code)?
+    }
+
+    // Capabilities outside the bounding set are gone for this process and all it starts.
+    let bounding = cap_bits(caps.bounding)
+    for i in 0..CAPS.len() {
+        // Older kernels do not know the newest ones, and answer so when asked if they are there.
+        if bounding & (1u64 << i) == 0 && (try control("look at a capability", 23, i)).is_ok() { let _ = control("drop a capability", 24, i)? }
+    }
+    let _ = control("keep capabilities", 8, 1)?
+    for i in 0..3 {
+        // Only pipes and terminals: a file or device of the machine keeps its owner.
+        let what = std.sys.Fs.read_link("/proc/self/fd/$i") ?? ""
+        if what.starts_with("pipe:") || what.starts_with("socket:") || what.starts_with("/dev/pts/") { give_fd(i.to_i32(), p.user.uid, p.user.gid) }
+    }
+    let may_group = (std.sys.Fs.read_text("/proc/self/setgroups") ?? "allow").trim() != "deny"
+    become(p.user.uid, p.user.gid, if may_group { .Some(p.user.groups.clone()) } else { .None })?
+    let _ = control("stop keeping capabilities", 8, 0)?
+    chdir(p.cwd) catch { Trouble { what } => fail trouble("${what} (the working directory of the container)") }
+    // A directory handle leaked from the machine would show here (CVE-2024-21626).
+    if where_now() == "" { fail trouble("the working directory is outside of the container") }
+
+    let env = p.env.clone()
+    if env_value(env, "HOME") == .None { env.push("HOME=${home_of(p.user.uid)}") }
+    let program = find_program(p.args[0], env)?
+
+    set_caps(cap_bits(caps.effective), cap_bits(caps.permitted), cap_bits(caps.inheritable))?
+    let _ = try control("clear ambient capabilities", 47, 4)
+    let ambient = cap_bits(caps.ambient)
+    for i in 0..CAPS.len() {
+        if ambient & (1u64 << i) != 0 { let _ = control("keep ${CAPS[i]} as ambient capability", 47, 2, i)? }
+    }
+    close_on_exec_from(3 + keep_fds)
+    if p.no_new_privileges && filter is .Some(code) { load_filter(code)? }
+    exec_now(program, p.args, env)?
+}
+
+priv fn set_label(module: str, label: str) needs { System } fails { Trouble } {
+    let own = "/proc/self/attr/$module/exec"
+    put_file(if module != "" && (std.sys.Fs.exists(own) ?? false) { own } else { "/proc/self/attr/exec" }, label)?
+}
+
+/// The home directory of user `uid` according to the container's own list of users.
+pub fn home_of(uid: u32) -> str needs { System } {
+    for line in (std.sys.Fs.read_text("/etc/passwd") ?? "").lines() {
+        let f = line.split(":")
+        if f.len() >= 6 && f[2] == "$uid" { return f[5].clone() }
+    }
+    "/"
+}

@@ -1,0 +1,141 @@
+/// What Bloodman remembers about a container between two commands: a directory for each, with
+/// `state.json`, the config as it was, and a socket that waits for `start`.
+namespace bloodman
+
+/// The options that come before a command.
+pub struct Setup {
+    pub root: str = "/run/bloodman"
+    pub log: str = ""
+    pub log_json: bool = false
+    pub systemd: bool = false
+}
+
+@derive(std.Json)
+pub struct Record {
+    pub id: str = ""
+    pub pid: i32 = 0
+    /// When the process began, in the kernel's ticks: a number can be used again, both together not.
+    pub began: u64 = 0
+    pub bundle: str = ""
+    pub rootfs: str = ""
+    pub created: str = ""
+    pub cgroup: str = ""
+    /// False when the group could not be made, which only a rootless container accepts.
+    pub has_cgroup: bool = true
+    pub user_ns: bool = false
+}
+
+pub fn check_id(id: str) fails { Trouble } {
+    let ok = id != "" && id != "." && id != ".." && id.len() <= 1024
+    for c in std.bytes.of_str(id) {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '+' || c == '.') { ok = false }
+    }
+    if !ok { fail trouble("invalid container ID \"$id\": use letters, digits, _, -, + and .") }
+}
+
+pub fn dir_of(s: Setup, id: str) -> str { std.path.join(s.root, id) }
+
+pub fn save_record(s: Setup, r: Record) needs { System } fails { Trouble } {
+    std.sys.Fs.write_atomic("${dir_of(s, r.id)}/state.json", std.bytes.of_str(std.json.encode(r))) catch {
+        std.sys.IoError { kind, .. } => fail trouble("save the state of ${r.id}: $kind"),
+    }
+}
+
+pub fn read_record(s: Setup, id: str) -> Record needs { System } fails { Trouble } {
+    check_id(id)?
+    let text = std.sys.Fs.read_text("${dir_of(s, id)}/state.json") catch { _ => fail trouble("container does not exist") }
+    std.json.decode<Record>(text) catch { std.json.Bad { .. } => fail trouble("the saved state of $id is damaged") }
+}
+
+pub fn read_saved_spec(s: Setup, id: str) -> Spec needs { System } fails { Trouble } {
+    let text = std.sys.Fs.read_text("${dir_of(s, id)}/config.json") catch { _ => fail trouble("the saved config of $id is missing") }
+    parse_spec(text)?
+}
+
+/// `(state letter, start time)` of a process, or `.None` once it is gone.
+pub fn process_facts(pid: i32) -> Option<(str, u64)> needs { System } {
+    if pid <= 0 { return .None }
+    let text = std.sys.Fs.read_text("/proc/$pid/stat") ?? ""
+    // The name in brackets may itself hold spaces and brackets, so count from the last one.
+    let at = text.len()
+    while at > 0 && text.byte(at - 1) != ')' { at -= 1 }
+    if at == 0 { return .None }
+    let rest: str = text[at + 1..].clone()
+    let f = rest.split(" ")
+    if f.len() < 20 { return .None }
+    .Some((f[0].clone(), std.num.parse_u64(f[19]) ?? 0))
+}
+
+pub fn is_alive(r: Record) -> bool needs { System } {
+    let .Some((letter, began)) = process_facts(r.pid) else { return false }
+    began == r.began && letter != "Z" && letter != "X"
+}
+
+pub fn status_of(s: Setup, r: Record) -> str needs { System } {
+    if !is_alive(r) { return "stopped" }
+    if std.sys.Fs.exists("${dir_of(s, r.id)}/start") ?? false { return "created" }
+    if r.has_cgroup && is_frozen(r.cgroup) { return "paused" }
+    "running"
+}
+
+pub fn state_json(s: Setup, r: Record, spec: Spec, status: str) -> str {
+    let st = State {
+        version: spec.version.clone(), id: r.id.clone(), status: status.clone(), pid: if status == "stopped" { 0 } else { r.pid },
+        bundle: r.bundle.clone(), rootfs: r.rootfs.clone(), created: r.created.clone(), annotations: spec.annotations.clone(),
+    }
+    std.json.encode(st)
+}
+
+/// Lines of text over a socket between two parts of Bloodman. An empty answer means the other is gone.
+pub fn say(fd: i32, line: str) needs { System } { let _ = write_fd(fd, std.bytes.of_str("${line.replace("\n", " ")}\n")) }
+
+pub fn hear(fd: i32) -> str needs { System } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let one = [0u8; 1]
+    while read_fd(fd, mut one) == 1 && one[0] != '\n' { out.push_byte(one[0]) }
+    out.to_str() ?? ""
+}
+
+/// Runs hooks one after the other, each with the container's state on its input.
+pub fn run_hooks(hooks: Vec<Hook>, state: str, name: str) needs { System } fails { Trouble } {
+    for h in hooks { run_hook(h, state, name)? }
+}
+
+priv fn run_hook(h: Hook, state: str, name: str) needs { System } fails { Trouble } {
+    let (input, feed) = pipe_pair()?
+    let (read_err, err) = pipe_pair()?
+    let pid = fork_now()?
+    if pid == 0 {
+        try {
+            move_fd(input, 0)?
+            move_fd(err, 2)?
+            let args: Vec<str> = if h.args.is_empty() { [h.path.clone()] } else { h.args.clone() }
+            exec_now(h.path, args, h.env)?
+        } catch { Trouble { what } => say(2, what) }
+        exit_now(127)
+    }
+    close_fd(input)
+    close_fd(err)
+    let _ = write_fd(feed, std.bytes.of_str(state))
+    close_fd(feed)
+    let limit: i64 = h.timeout ?? 0
+    let clock = std.time.Timer.start()
+    let words: std.bytes.Bytes = std.bytes.Bytes.new()
+    let part = [0u8; 4096]
+    loop {
+        let left: i64 = if limit > 0 { limit * 1000 - clock.elapsed_ms().to_i64() } else { -1 }
+        if limit > 0 && left <= 0 {
+            let _ = signal_to(pid, SIGKILL)?
+            let _ = wait_for(pid)?
+            close_fd(read_err)
+            fail trouble("$name hook ${h.path}: took longer than $limit seconds")
+        }
+        if wait_fd([read_err], [1], left.to_i32())[0] == 0 { continue }
+        let n = read_fd(read_err, mut part)
+        if n == 0 { break }
+        if words.len() < 4096 { words.push_bytes(part[..n]) }
+    }
+    close_fd(read_err)
+    let code = wait_for(pid)?
+    if code != 0 { fail trouble("$name hook ${h.path}: exit status $code, ${std.text.from_utf8_lossy(words.view_of()).trim()}") }
+}
