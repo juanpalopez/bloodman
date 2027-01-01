@@ -33,6 +33,7 @@ priv const COMPOSE_HELP: str = """
       config [--json] [-q] [--services|--volumes|--networks|--images|--profiles]
                                what the files say together; needs no root
       ls [-a] [-q]             the projects on this machine
+      version [--short]        the version, which is Bloodman's own
     """
 
 /// A command line that was read.
@@ -65,6 +66,7 @@ priv fn options_of(what: str) -> (str, str, str) fails { Trouble } {
         "ls" => ("all quiet json yaml", "", "a=all q=quiet"),
         "build" => ("no-cache pull quiet", "build-arg", "q=quiet"),
         "push" => ("", "", ""),
+        "version" => ("short", "", ""),
         _ => fail trouble("unknown command \"compose $what\"; see bloodman compose help"),
     }
 }
@@ -85,6 +87,7 @@ pub fn read_compose(args: Vec<str>) -> ComposeCall needs { System } fails { Trou
     let what = top.rest[0].clone()
     let (flags, values, short) = options_of(what)?
     let w = split_words(top.rest.slice(1, top.rest.len()), flags, values, short, if what == "exec" || what == "run" { 1 } else { 99 })?
+    if what == "version" { out(if w.has("short") { "$VERSION\n" } else { "bloodman compose version $VERSION\n" }); return ComposeCall { done: true } }
     let call = ComposeCall { what: what.clone(), words: w.clone(), from_mac: top.has("from-mac") }
     if call.from_mac {
         call.plan = std.json.decode<ProjectPlan>(std.text.join(top.all("plan"), "")) catch { _ => fail trouble("the plan of the project is damaged") }
