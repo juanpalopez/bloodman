@@ -68,8 +68,7 @@ mark{background:#4a2026;color:#ffd5da;border-radius:4px;box-shadow:0 0 0 3px #4a
 .play{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px;margin-top:24px;align-items:start}
 .rules h3{display:flex;align-items:center;gap:10px;font-size:18px;line-height:1.3;font-weight:600}
 .yes h3{color:var(--yes)}.no h3{color:var(--no)}
-.rules ul+*{margin-top:22px}
-.no{margin-top:22px}
+.rules section+section{margin-top:22px}
 .rules ul{display:grid;gap:8px;margin-top:10px}
 .rules button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;line-height:1.45}
 .rules button:hover{border-color:var(--edge)}
@@ -137,7 +136,7 @@ footer p{max-width:80ch}
     <div class="play">
       <div class="rules" id="rules"></div>
       <section class="term" id="term" aria-label="Terminal">
-        <p>Your terminal, in ~/my-shop</p>
+        <p>Your terminal, in ~/my-app</p>
         <pre id="screen" tabindex="0" aria-label="Terminal output"></pre>
         <div class="end" id="end" role="status"></div>
       </section>
@@ -146,7 +145,7 @@ footer p{max-width:80ch}
   <section class="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
 </main>
 <footer><div class="wrap">
-  <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. api.example.com is a small test server. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
+  <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. In the bug report example, we typed the agent’s commands ourselves, and bad-package is a harmless package that we wrote. collect.example.com isn’t a real site. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
   <nav aria-label="More"><a href="../docs.html">Docs</a><a href="../guide/commands.html">Commands</a><a href="../guide/security.html">Security and limits</a><a href="https://github.com/juanpalopez/bloodman">Source</a><a href="https://github.com/juanpalopez/bloodman/issues">Report a problem</a></nav>
   <p>Apache 2.0 licensed. Not part of the Blood project.</p>
 </div></footer>
@@ -221,7 +220,7 @@ async function show(i, live) {
   }
   button.querySelector('.show').innerHTML = play + 'Try again';
   $('end').className = `end ${rule.can ? 'yes' : 'no'}`;
-  $('end').innerHTML = `${sign(rule.can)}<span>${rule.can ? 'It can' : 'It can’t'} ${rule.what[0].toLowerCase() + rule.what.slice(1)}</span>`;
+  $('end').innerHTML = `${sign(rule.can)}<span>${rule.you ? 'You can' : rule.can ? 'It can' : 'It can’t'} ${rule.what[0].toLowerCase() + rule.what.slice(1)}</span>`;
 }
 
 function setScenario(s) {
@@ -230,9 +229,9 @@ function setScenario(s) {
   fill($('scenarios'), example.scenarios, s, x => x.name, setScenario);
   $('setup').innerHTML = `<p>${s.line}</p>` + (s.start ? `<pre><span class="p">$</span> <span id="start">${esc(s.start)}</span></pre>` : '');
   document.querySelector('.play').append($('term'));
-  const list = can => `<section class="${can ? 'yes' : 'no'}"><h3>${can ? 'It can' : 'It can’t'}</h3><ul>${s.rules.map((r, i) => r.can !== can ? '' :
-    `<li><button data-i="${i}" aria-pressed="false">${sign(can)}<b>${r.what}</b><span class="why">${r.why}</span><span class="show">${play}Try it</span></button></li>`).join('')}</ul></section>`;
-  $('rules').innerHTML = '<p class="hint">Press “Try it” to see each one happen in the terminal.</p>' + list(true) + list(false);
+  const list = (title, can, you) => s.rules.some(r => r.can === can && !!r.you === you) ? `<section class="${can ? 'yes' : 'no'}"><h3>${title}</h3><ul>${s.rules.map((r, i) => r.can !== can || !!r.you !== you ? '' :
+    `<li><button data-i="${i}" aria-pressed="false">${sign(can)}<b>${r.what}</b><span class="why">${r.why}</span><span class="show">${play}Try it</span></button></li>`).join('')}</ul></section>` : '';
+  $('rules').innerHTML = '<p class="hint">Press “Try it” to see each one happen in the terminal.</p>' + list('It can', true, false) + list('It can’t', false, false) + list('When you come back, you can', true, true);
   $('rules').querySelectorAll('button').forEach(b => b.onclick = () => show(+b.dataset.i, true));
   // Nothing has been tried yet.
   turn++;
@@ -264,7 +263,7 @@ $('install').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
 $('version').textContent = version;
 small.onchange = () => { if (kind) { const on = $('rules').querySelector('[aria-pressed=true]'); if (on) show(+on.dataset.i); else $('term').hidden = small.matches; } };
 
-// A link such as /demo/#sandbox-agent-ready opens that scenario.
+// A link such as /demo/#sandbox-bug-alone opens that scenario.
 const [k, e, s] = location.hash.slice(1).split('-'), at = kinds.find(x => x.id === k);
 setKind(at);
 const ex = at?.examples.find(x => x.id === e), sc = ex?.scenarios.find(x => x.id === s);
