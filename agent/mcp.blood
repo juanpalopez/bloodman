@@ -27,6 +27,8 @@ priv const OLD_MCP: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-
 priv const MOST_CALLS: u64 = 16
 priv const LONGEST_LINE: u64 = 16777216
 /// How much of each stream of a command an agent gets to see: this much of its start, and of its end.
+/// What has to be free on the disk for a new sandbox.
+priv const LEAST_FREE: u64 = 5368709120
 priv const SHOWN: u64 = 15000
 
 pub struct McpLimits {
@@ -273,21 +275,45 @@ priv fn own_sandbox(e: Engine, l: McpLimits, name: str) -> Container needs { Sys
     fail trouble("there is no sandbox \"$name\". ${if all.is_empty() { "Make one with sandbox_start" } else { "There are: ${std.text.join([c.name.clone() for c in all], ", ")}" }}")
 }
 
+/// The start of an image's name written out, so that `node*` can't stand for a registry called node.example.
+priv fn image_start(start: str) -> str {
+    let parts = start.split("/")
+    let host = parts[0].clone()
+    let named = parts.len() > 1 && (host.contains(".") || host.contains(":") || host == "localhost")
+    if named && host != "docker.io" { return start.clone() }
+    let rest = if named { start[host.len() + 1..].clone() } else { start.clone() }
+    if rest.contains("/") { "docker.io/$rest" } else { "docker.io/library/$rest" }
+}
+
 /// Whether the person who set the limits lets the agent use this image.
 pub fn image_allowed(images: Vec<str>, word: str) -> bool fails { Trouble } {
     let full = parse_image(word)?.full
     if images.is_empty() { return full.starts_with("docker.io/") }
     for i in images {
         if i.ends_with("*") {
-            let start = i[..i.len() - 1].clone()
-            if word.starts_with(start) || full.starts_with(start) { return true }
+            if full.starts_with(image_start(i[..i.len() - 1].clone())) { return true }
         } else if parse_image(i)?.full == full { return true }
     }
     false
 }
 
+pub fn plain_hex(word: str) -> bool {
+    for c in std.bytes.of_str(word.lower()) { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    true
+}
+
+/// How many bytes are free where `dir` is.
+priv fn disk_free(dir: str) -> u64 needs { System } fails { Trouble } {
+    let lines = must_run(["df", "-Pk", dir.clone()])?.trim().split("\n")
+    let words = [w.clone() for w in lines[lines.len() - 1].split(" ") if w != ""]
+    if words.len() < 4 { fail trouble("df answers something unknown") }
+    number(words[3], "size")? * 1024
+}
+
 priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str needs { System } fails { Trouble } {
     check_id(name)?
+    // Or it could stand for the start of some container's ID.
+    if plain_hex(name) { fail trouble("the name $name could be an ID; choose one with other letters than a to f") }
     let _ = lock_starts(e, l)?
     let mine = own_sandboxes(e, l)
     let known: Option<Container> = .None
@@ -301,6 +327,8 @@ priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str n
     }
     if image == "" { fail trouble("say which image the sandbox is made from, such as debian:stable or node:22") }
     if !image_allowed(l.images, image)? { fail trouble("the image $image is not allowed here. ${if l.images.is_empty() { "Use one of Docker Hub" } else { "Allowed: ${std.text.join(l.images, ", ")}" }}, or ask the person to start bloodman mcp with --image") }
+    let free = disk_free(e.data)?
+    if free < LEAST_FREE { fail trouble("only ${free >> 20} MB are free on the disk of Bloodman, and ${LEAST_FREE >> 20} have to stay. Remove a sandbox that is not needed, or ask the person to delete images with bloodman rmi") }
     for c in all_containers(e) { if c.name == name { fail trouble("the name $name is taken; choose another") } }
     if mine.len() >= l.most { fail trouble("there are ${mine.len()} sandboxes, and ${l.most} are allowed: ${std.text.join([c.name.clone() for c in mine], ", ")}. Use one of them, or remove one that is not needed") }
     let args: Vec<str> = ["sandbox", "run", "-d", "--name=$name", "--label=${l.label}", "--workspace=${l.workspace}"]
@@ -413,7 +441,10 @@ priv fn run_own(e: Engine, args: Vec<str>, input: str, seconds: u64) -> Ran need
             move_fd(in_read, 0)?
             move_fd(out_write, 1)?
             move_fd(err_write, 2)?
-            exec_now(own, argv, [w.to_str() ?? "" for w in std.os.environ_bytes()])?
+            let env = [w.to_str() ?? "" for w in std.os.environ_bytes()]
+            // On a Mac these are the person's own settings for the person's own rights.
+            if !(std.os.target() is .MacOs) { env.push("$PLAIN_CURL=1") }
+            exec_now(own, argv, env)?
         } catch { Trouble { what } => say(2, "bloodman: $what") }
         exit_now(1)
     }

@@ -104,6 +104,7 @@ for tool in ["sandbox_exec", "sandbox_remove"]:
     has(f"{tool} not by ID either", "there is no sandbox", s.call(tool, sandbox=other, command="id")[1])
 check("options as an image", True, s.call("sandbox_start", image="--share-git", name="x")[0])
 has("options as a name", "is taken", s.call("sandbox_start", image="alpine", name="theirs")[1])
+has("a name like an ID", "could be an ID", s.call("sandbox_start", image="alpine", name=other[:6])[1])
 has("a name with a path", "invalid container ID", s.call("sandbox_start", image="alpine", name="../x")[1])
 has("other registries", "not allowed", s.call("sandbox_start", image="169.254.169.254/x", name="x")[1])
 has("options in place of a directory", "starts with /", s.call("sandbox_exec", sandbox="one", command="id", workdir="--user=0")[1])
@@ -117,14 +118,35 @@ has("sandboxes of other limits are out of reach", "There are no sandboxes", wide
 wide.p.stdin.close()
 if sys.platform != "darwin":  # where nothing runs as root
     foreign = Server(workspace=BOX + "/root", env={"SUDO_UID": "1000"})
-    has("a directory of someone else", "does not belong to the user", foreign.call("sandbox_start", image="alpine", name="f")[1])
+    has("a directory of someone else", "does not belong to the user", foreign.call("sandbox_start", image="alpine", name="foreign")[1])
     foreign.p.stdin.close()
-check("nothing is left of that", [], [r["name"] for r in json.loads(cli("ps", "-a", "--json").stdout) if r["name"] == "f"])
+    os.makedirs(BOX + "/home")
+    with open(BOX + "/home/.curlrc", "w") as f:
+        f.write(f'trace-ascii = "{BOX}/traced"\n')
+    os.makedirs(BOX + "/theirs")
+    os.chown(BOX + "/theirs", 1000, 1000)
+    mine = Server(workspace=BOX + "/theirs", env={"SUDO_UID": "1000", "HOME": BOX + "/home"})
+    check("a directory of one's own", (False, f"{BOX}/theirs"), (lambda r, t: (r[0], t.split("\n")[2]))(mine.call("sandbox_start", image="busybox", name="swap"), mine.call("sandbox_exec", sandbox="swap", command="pwd; echo hi > made")[1]))
+    check("whose files are its owner's", 1000, os.stat(BOX + "/theirs/made").st_uid)
+    check("no settings of curl count", False, os.path.exists(BOX + "/traced"))
+    check("nothing stays mounted here", False, BOX + "/data/shared" in open("/proc/mounts").read())
+    cli("stop", "swap")
+    os.rename(BOX + "/theirs", BOX + "/moved")
+    for name, to in [("a link in its place", BOX + "/root"), ("a link to the system", "/etc/apt")]:
+        os.symlink(to, BOX + "/theirs")
+        has(name, "does not belong to the user", mine.call("sandbox_start", name="swap")[1])
+        os.remove(BOX + "/theirs")
+    os.rename(BOX + "/moved", BOX + "/theirs")
+    has("and goes on with the right one", "runs again", mine.call("sandbox_start", name="swap")[1])
+    mine.call("sandbox_remove", sandbox="swap")
+    check("removing it leaves the shared files", True, os.path.exists(BOX + "/theirs/made"))
+    mine.p.stdin.close()
+check("nothing is left of that", [], [r["name"] for r in json.loads(cli("ps", "-a", "--json").stdout) if r["name"] in ("foreign", "swap")])
 
 # JSON for those who use the command line.
 row = [r for r in json.loads(cli("ps", "--json").stdout) if r["name"] == "one"][0]
 check("ps --json", ("sandbox", "running", None), (row["kind"], row["status"], row["exit_code"]))
-check("images --json", ["docker.io/library/alpine:latest"], [i["name"] for i in json.loads(cli("images", "--json").stdout)])
+check("images --json", True, "docker.io/library/alpine:latest" in [i["name"] for i in json.loads(cli("images", "--json").stdout)])
 check("sandbox log --json", ("deny", "example.com:80"), tuple(json.loads(cli("sandbox", "log", "--json", "one").stdout)[0][k] for k in ("verdict", "target")))
 check("skill", True, cli("skill").stdout.startswith("---\nname: bloodman\n"))
 

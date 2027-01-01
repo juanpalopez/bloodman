@@ -133,7 +133,7 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     make_dirs("$box/run")?
     chmod("$box/run", 0o700)?
     for f in std.sys.Fs.list("$box/run") ?? [] { std.sys.Fs.remove("$box/run/${f.name}") ?? () }
-    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace)? }
+    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace, s.workspace)? }
     save_text("$box/git", std.text.join(git.locked, "\n"))?
     let files = linux_files(e)?
     write_first("$box/first", files[1], GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS, alpine: true })?

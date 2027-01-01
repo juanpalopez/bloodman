@@ -31,8 +31,8 @@ group: Know it
 [It](operate.md) runs as root and takes requests from an agent. The agent chooses an image, a name, and commands that run inside a sandbox. The directory, the hosts, the keys and the number of sandboxes come only from the command line that you wrote, and sandboxes made under other limits are refused.
 
 - **Any image of Docker Hub**, unless you name some with `--image`. Your machine downloads and unpacks it as root.
-- **Disk space** has no limit.
-- **The path of the directory.** Its owner is checked when a sandbox is made. Someone with your user's rights who swaps the directory for a link at the right moment may get a sandbox to show files that others keep in closed directories. Don't count on the `sudo` rule against an attacker who already runs programs as you.
+- **Disk space.** A new sandbox needs 5 GB free, but those that run can fill the disk, up to 64 GB each. Images stay when a sandbox is removed, until you delete them with `bloodman rmi`.
+- **The directory** is opened with your rights and has to belong to you, at every start.
 
 ## What is missing
 

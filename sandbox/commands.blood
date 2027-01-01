@@ -104,7 +104,10 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         s.uid = number(owner[0], "user")?.to_u32()
         s.gid = number(owner[1], "group")?.to_u32()
         // Set by `bloodman mcp`: whoever may start that as root must not get at files of others with it.
-        if w.get("owner") != "" && w.get("owner") != owner[0] { fail trouble("$workspace does not belong to the user who started this, so it is not shared") }
+        // Told here at once. What counts is the check at every start.
+        s.owner = w.get("owner")
+        let (_, fd) = open_shared(s)?
+        close_fd(fd)
     } else {
         // With nothing to share, QEMU needs no rights of anyone here.
         s.uid = NOBODY

@@ -7,6 +7,12 @@ pub fn joined(a: Vec<str>, b: Vec<str>) -> Vec<str> {
     all
 }
 
+/// Set where curl must not read a settings file: it may belong to someone with fewer rights than this process.
+pub const PLAIN_CURL: str = "BLOODMAN_PLAIN_CURL"
+
+/// The first words of every call of curl.
+pub fn curl_words() -> Vec<str> needs { System } { if std.sys.Env.var(PLAIN_CURL) is .Some(_) { ["curl", "-q"] } else { ["curl"] } }
+
 pub struct Told {
     pub code: i32
     pub out: std.bytes.Bytes

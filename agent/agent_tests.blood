@@ -8,6 +8,16 @@ test "an agent uses only the images it may" {
     assert image_allowed(["ghcr.io/me/*"], "ghcr.io/me/tool:1")?
     assert !image_allowed(["ghcr.io/me/*"], "ghcr.io/melon/tool")?
     assert !image_allowed(["node:22"], "node:20")?
+    for pattern in ["node*", "me/*", "localhost*", "ghcr.io*"] { for other in ["node.example/x", "me/../x.example/y", "localhost/x", "localhost:5000/x", "ghcr.io.example/x"] { assert !(image_allowed([pattern.clone()], other) ?? false) } }
+    assert image_allowed(["node*"], "node:20")?
+    assert image_allowed(["docker.io/node*"], "node:20")?
+    assert image_allowed(["me/*"], "me/tool")?
+    assert !image_allowed(["ghcr.io/*"], "ghcr.io.example/x")?
+}
+
+test "a name for an agent is no ID" {
+    for id in ["a", "deadbeef", "0123", "ABC"] { assert plain_hex(id) }
+    for name in ["agent-12", "web", "a_b"] { assert !plain_hex(name) }
 }
 
 test "long output keeps its start and its end" {
