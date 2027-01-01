@@ -41,11 +41,16 @@ priv fn make_bridge() needs { System } fails { Trouble } {
     }
 }
 
-/// Gives the container whose first process is `pid` the address `ip`.
-pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System } fails { Trouble } {
+/// Only one at a time may make the bridge. What follows is each container's own affair.
+priv fn share_bridge(e: Engine) needs { System } fails { Trouble } {
     let lock = take_lock(e)?
     defer close_fd(lock)
     make_bridge()?
+}
+
+/// Gives the container whose first process is `pid` the address `ip`.
+pub fn connect_container(e: Engine, id: str, pid: i32, ip: str) needs { System } fails { Trouble } {
+    share_bridge(e)?
     let name = cable(id)
     let _ = must_run("ip link add $name type veth peer name eth0 netns $pid".split(" "))?
     let _ = must_run("ip link set $name master $BRIDGE up".split(" "))?
