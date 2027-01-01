@@ -1,0 +1,246 @@
+name: Release
+
+# Builds the files of a release and installs them on several systems. It publishes them only when someone
+# starts it by hand from main with "publish" ticked; every other run is a rehearsal. Afterwards, copy
+# bloodman.rb from the release to Formula/ in juanpalopez/homebrew-tap, or Macs don't get the new version.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the version in package.blood (leave off for a rehearsal)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/actions/**
+      - .github/workflows/release.yml
+      - tools/homebrew-formula.sh
+      - CHANGELOG.md
+      - docs/install.sh
+      - package.blood
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: macos-arm64, runner: macos-15, target: aarch64-apple-macosx }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      NAME: bloodman-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GitHub keeps no build records for a private repository, and nobody could download the files.
+      - name: Check that the repository is public
+        if: inputs.publish && github.event.repository.private
+        run: |
+          echo "::error::Make the repository public before you publish a release."
+          exit 1
+      - id: version
+        name: Read the version
+        run: |
+          version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
+          program=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' main.blood)
+          [ -n "$version" ] && [ "$version" = "$program" ] || { echo "::error::package.blood has '$version', main.blood has '$program'"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-blood
+      - run: blood test
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p "out/$NAME"
+          blood build -o "out/$NAME/bloodman" --target "$TARGET"
+          [ "$("out/$NAME/bloodman" --version)" = "bloodman version $VERSION" ]
+      - name: Pack with the licenses
+        run: |
+          cp LICENSE "out/$NAME/"
+          {
+            echo "bloodman contains parts of the Blood runtime, under these terms."
+            for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
+              printf '\n======== Blood: %s ========\n\n' "$file"
+              cat "$HOME/.blood/default/$file"
+            done
+          } > "out/$NAME/NOTICES.txt"
+          tar -czf "out/$NAME.tar.gz" -C out "$NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.NAME }}
+          path: out/${{ env.NAME }}.tar.gz
+          if-no-files-found: error
+
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: bloodman-*
+          merge-multiple: true
+          path: release
+      - run: shellcheck docs/install.sh tools/*.sh
+      - name: Add the Linux program to the Mac download, for its virtual machines
+        run: |
+          mkdir unpacked
+          for name in bloodman-macos-arm64 bloodman-linux-arm64; do tar -xzf "release/$name.tar.gz" -C unpacked; done
+          cp unpacked/bloodman-linux-arm64/bloodman unpacked/bloodman-macos-arm64/bloodman-linux-arm64
+          tar -czf release/bloodman-macos-arm64.tar.gz -C unpacked bloodman-macos-arm64
+      - name: Write the checksums and the Homebrew formula
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cp docs/install.sh release/
+          (cd release && sha256sum bloodman-*.tar.gz install.sh | tee SHA256SUMS)
+          sh tools/homebrew-formula.sh "$VERSION" release/SHA256SUMS > release/bloodman.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  install:
+    name: install (${{ matrix.runner }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      BLOODMAN_BASE_URL: file://${{ github.workspace }}/release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Install as a normal user, and run a container
+        run: |
+          sh < release/install.sh
+          [ "$(sudo bloodman run --rm alpine echo hello)" = hello ]
+      - name: Refuse a changed download
+        run: |
+          sudo rm /usr/local/bin/bloodman
+          for file in release/bloodman-*.tar.gz; do echo changed >> "$file"; done
+          if sh < release/install.sh; then echo "::error::A changed download was installed."; exit 1; fi
+          [ ! -e /usr/local/bin/bloodman ]
+
+  # Checks the names of the packages, which differ from system to system.
+  systems:
+    name: install (${{ matrix.image }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'fedora:latest', 'archlinux:latest', 'opensuse/tumbleweed', 'alpine:latest']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Install with the sandbox tools
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/release:/release:ro" -e BLOODMAN_BASE_URL=file:///release "$IMAGE" sh -euc '
+            # What a person needs to have to fetch the script at all.
+            if ! command -v curl; then
+              if command -v apt-get; then apt-get update -qq; apt-get install -y -qq curl; else apk add curl; fi
+            fi
+            # The image has no package lists, which every installed Arch system has.
+            if command -v pacman; then pacman -Sy; fi
+            if command -v zypper; then zypper --non-interactive install tar gzip gawk; fi
+            sh -s -- --sandboxes < /release/install.sh
+            PATH=$PATH:/usr/sbin:/sbin
+            for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4 xz; do command -v "$tool"; done
+            ip -V | grep iproute2'
+
+  # These machines can't run virtual machines, so this stops short of running a container.
+  homebrew:
+    name: install (Homebrew)
+    needs: [build, pack]
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Install from a tap of our own, with the files of this run
+        run: |
+          # The same path as on GitHub, because Homebrew reads the version from it.
+          files="$PWD/github.com/juanpalopez/bloodman/releases/download/v$VERSION"
+          mkdir -p "$files"
+          cp release/bloodman-macos-arm64.tar.gz "$files/"
+          brew tap-new --no-git juanpalopez/tap
+          formula="$(brew --repository juanpalopez/tap)/Formula/bloodman.rb"
+          cp release/bloodman.rb "$formula"
+          brew style juanpalopez/tap/bloodman
+          sed -i '' "/^  url /s|https://github.com/|file://$PWD/github.com/|" "$formula"
+          sh < release/install.sh
+          brew test juanpalopez/tap/bloodman
+      - name: Check what was installed
+        run: |
+          [ "$(bloodman --version)" = "bloodman version $VERSION" ]
+          codesign --verify --strict "$(brew --prefix bloodman)/bin/bloodman"
+          file "$(brew --prefix bloodman)/libexec/bloodman/bloodman-linux-arm64" | grep 'ELF.*aarch64'
+          command -v qemu-system-aarch64 qemu-img
+          bloodman machine status
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: [build, install, systems, homebrew]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      # Lets anyone check where a file was built: gh attestation verify FILE -R juanpalopez/bloodman
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release/*
+      # gh uploads to a draft and publishes last, so a failed run leaves no half-filled release.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          awk -v heading="## [$VERSION]" '/^## / { inside = (index($0, heading) == 1); next } inside' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "::error::CHANGELOG.md has no notes for $VERSION"; exit 1; }
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Bloodman $VERSION" --notes-file notes.md release/*
+          echo "Released $VERSION. For Macs, copy bloodman.rb from the release to Formula/ in juanpalopez/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"

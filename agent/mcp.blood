@@ -57,6 +57,22 @@ priv struct Call {
     said: Vec<u8>
 }
 
+/// One run of the server, as the sandboxes' watcher and other runs see it.
+priv struct Session {
+    /// Where the watcher hears which sandboxes this run uses.
+    keeper: i32
+    /// A file of their names for other runs, which is locked for as long as this one lives.
+    file: i32
+    names: Vec<str>
+}
+
+/// Says that this run uses the sandbox from now on.
+priv fn Session.uses(mut s: Session, name: str) needs { System } {
+    if s.names.contains(name) { return }
+    s.names.push(name.clone())
+    for fd in [s.file, s.keeper] { let _ = write_fd(fd, std.bytes.of_str("$name\n")) }
+}
+
 pub fn mcp_help() -> i32 needs { System } { out("$MCP_HELP\n"); 0 }
 
 pub fn mcp_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
@@ -92,13 +108,12 @@ priv fn read_limits(w: Words) -> McpLimits needs { System } fails { Trouble } {
 }
 
 priv fn serve_mcp(e: Engine, l: McpLimits) needs { System } fails { Trouble } {
-    let keeper = watch_over(e, l)?
+    let session = open_session(e, l)?
     let calls: Vec<Call> = []
     let line: Vec<u8> = []
     let part = [0u8; 65536]
     loop {
-        // With too many calls at work, what comes next waits in the pipe.
-        let fds: Vec<i32> = [if calls.len() < MOST_CALLS { 0 } else { -1 }]
+        let fds: Vec<i32> = [0]
         for c in calls { fds.push(c.from) }
         let has = wait_fd(fds, [1u32 for _ in fds], -1)
         let left: Vec<Call> = []
@@ -124,7 +139,7 @@ priv fn serve_mcp(e: Engine, l: McpLimits) needs { System } fails { Trouble } {
             if part[i] != '\n' { continue }
             line.push_bytes(part[from..i])
             from = i + 1
-            hear_line(e, l, std.text.from_utf8_lossy(line), keeper, mut calls)?
+            hear_line(e, l, std.text.from_utf8_lossy(line), mut session, mut calls)?
             line = []
         }
         line.push_bytes(part[from..n])
@@ -141,6 +156,8 @@ priv fn rpc_result(id: str, modern: bool, body: str) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$more$body}}"
 }
 
+priv fn tool_result(id: str, modern: bool, text: str, bad: bool) -> str { rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${json_text(text)}}],\"isError\":$bad") }
+
 priv fn server_info() -> str { "{\"name\":\"bloodman\",\"title\":\"Bloodman sandboxes\",\"version\":\"$VERSION\"}" }
 
 /// The text at `path` in `v`, one key after the other.
@@ -150,7 +167,7 @@ priv fn text_at(v: std.json.Value, path: Vec<str>) -> Option<str> {
     here.as_str()
 }
 
-priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Vec<Call>) needs { System } fails { Trouble } {
+priv fn hear_line(e: Engine, l: McpLimits, line: str, mut session: Session, mut calls: Vec<Call>) needs { System } fails { Trouble } {
     if line.trim() == "" { return }
     let v = std.json.Value.parse(line) catch { _ => { reply_line(rpc_error("null", -32700, "this is not JSON")); return } }
     let id = if v.get_view("id") is .Some(i) { i.encode() } else { "" }
@@ -165,7 +182,9 @@ priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Ve
             let left: Vec<Call> = []
             for c in calls {
                 if c.id == which && c.may_end {
+                    // Both, because it may not have its own group yet.
                     let _ = try signal_to(-c.pid, SIGKILL)
+                    let _ = try signal_to(c.pid, SIGKILL)
                     close_fd(c.from)
                     let _ = try wait_for(c.pid)
                 } else { left.push(Call { id: c.id.clone(), pid: c.pid, from: c.from, may_end: c.may_end, said: c.said.clone() }) }
@@ -190,21 +209,24 @@ priv fn hear_line(e: Engine, l: McpLimits, line: str, keeper: i32, mut calls: Ve
         "server/discover" => reply_line(rpc_result(id, true, "\"supportedVersions\":[\"$NEW_MCP\"],\"capabilities\":{\"tools\":{}},\"instructions\":${json_text(told_to_agent(l))},\"ttlMs\":0,\"cacheScope\":\"private\"")),
         "ping" => reply_line(rpc_result(id, modern, "")),
         "tools/list" => reply_line(rpc_result(id, modern, "\"tools\":${tool_list(l)}${if modern { ",\"ttlMs\":0,\"cacheScope\":\"private\"" } else { "" }}")),
-        "tools/call" => begin_call(e, l, id, modern, v, keeper, mut calls)?,
+        "tools/call" => begin_call(e, l, id, modern, v, mut session, mut calls)?,
         _ => reply_line(rpc_error(id, -32601, "there is no method $method")),
     }
 }
 
 /// Works on a call in a process of its own, so that others can go on meanwhile.
-priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.Value, keeper: i32, mut calls: Vec<Call>) needs { System } fails { Trouble } {
+priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.Value, mut session: Session, mut calls: Vec<Call>) needs { System } fails { Trouble } {
     let name = text_at(v, ["params", "name"]) ?? ""
     if !"sandbox_start sandbox_exec sandbox_list sandbox_remove".split(" ").contains(name) { reply_line(rpc_error(id, -32602, "Unknown tool: $name")); return }
+    if calls.len() >= MOST_CALLS { reply_line(tool_result(id, modern, "$MOST_CALLS calls are being worked on already. Wait for one to end, and try again", true)); return }
     let given = (try (v.get("params") ?? v.clone()).get("arguments")).ok() ?? std.json.Value.from_u64(0)
     let sandbox = text_at(given, [if name == "sandbox_start" { "name" } else { "sandbox" }]) ?? ""
     if name == "sandbox_start" {
         if sandbox == "" { sandbox = "agent-${new_id()?[..8]}" }
         // Said before it starts, so that it is stopped later whatever happens here.
-        if (try check_id(sandbox)).is_ok() { let _ = write_fd(keeper, std.bytes.of_str("$sandbox\n")) }
+        if name_trouble(sandbox) == "" { session.uses(sandbox) }
+    } else if name == "sandbox_exec" {
+        if (try own_sandbox(e, l, sandbox)).ok() is .Some(c) { session.uses(c.name) }
     }
     let (ours, theirs) = pipe_pair()?
     let pid = fork_now()?
@@ -212,7 +234,8 @@ priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.V
         // With its programs it is a group of its own, so that they can be ended together.
         new_session()
         end_with_parent()
-        close_fd(keeper)
+        close_fd(session.keeper)
+        close_fd(session.file)
         close_fd(ours)
         let (text, bad) = match try {
             match name {
@@ -222,19 +245,46 @@ priv fn begin_call(e: Engine, l: McpLimits, id: str, modern: bool, v: std.json.V
                 _ => remove_for_agent(e, l, sandbox)?,
             }
         } { .Ok(t) => (t, false), .Err(t) => (t.what.clone(), true) }
-        let _ = write_fd(theirs, std.bytes.of_str(rpc_result(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${json_text(text)}}],\"isError\":$bad")))
+        let _ = write_fd(theirs, std.bytes.of_str(tool_result(id, modern, text, bad)))
         exit_now(0)
     }
     close_fd(theirs)
     calls.push(Call { id: id.clone(), pid, from: ours, may_end: name == "sandbox_exec" || name == "sandbox_list", said: [] })
 }
 
+/// Makes the file that tells other runs what this one uses, and starts its watcher.
+priv fn open_session(e: Engine, l: McpLimits) -> Session needs { System } fails { Trouble } {
+    make_dirs("${e.data}/sessions")?
+    loop {
+        let path = "${e.data}/sessions/${l.label.replace("=", "-")}.${new_id()?[..16]}"
+        let file = open_fd(path, O_RDWR | O_CREAT)?
+        // Before the lock is there, a watcher can take the file for one that was left, and delete it.
+        if try_lock_fd(file) && (std.sys.Fs.exists(path) ?? false) { return Session { keeper: watch_over(e, l, path, file)?, file, names: [] } }
+        close_fd(file)
+    }
+}
+
+/// The names of the sandboxes that other runs of the server use. Deletes what ended runs left.
+priv fn used_by_others(e: Engine, l: McpLimits, own: str) -> Vec<str> needs { System } {
+    let names: Vec<str> = []
+    for f in std.sys.Fs.list("${e.data}/sessions") ?? [] {
+        let path = "${e.data}/sessions/${f.name}"
+        if path == own || !f.name.starts_with("${l.label.replace("=", "-")}.") { continue }
+        let fd = (try open_fd(path, O_RDWR)).ok() ?? -1
+        if fd < 0 { continue }
+        if try_lock_fd(fd) { std.sys.Fs.remove(path) ?? () } else { for n in (std.sys.Fs.read_text(path) ?? "").split("\n") { names.push(n.clone()) } }
+        close_fd(fd)
+    }
+    names
+}
+
 /// Starts a process that outlives this one, however it ends, and then stops the sandboxes whose names
-/// it was told. Answers where to tell them.
-priv fn watch_over(e: Engine, l: McpLimits) -> i32 needs { System } fails { Trouble } {
+/// it was told, except those that another run still uses. Answers where to tell them.
+priv fn watch_over(e: Engine, l: McpLimits, path: str, file: i32) -> i32 needs { System } fails { Trouble } {
     let (ours, theirs) = pipe_pair()?
     if fork_now()? > 0 { close_fd(ours); return theirs }
     close_fd(theirs)
+    close_fd(file)
     new_session()
     let _ = try {
         let nothing = open_fd("/dev/null", O_RDWR)?
@@ -251,10 +301,14 @@ priv fn watch_over(e: Engine, l: McpLimits) -> i32 needs { System } fails { Trou
         // and is stopped once it runs.
         let _ = lock_starts(e, l)?
         std.time.sleep(std.time.millis(200))
+        let others = used_by_others(e, l, path)
+        std.sys.Fs.remove(path) ?? ()
         for c in own_sandboxes(e, l) {
-            if !names.contains(c.name) || !keeper_lives(c) { continue }
-            for _ in 0..200 { if runs_now(e, c) || !keeper_lives(c) { break }; std.time.sleep(std.time.millis(50)) }
-            let _ = try run_own(e, ["stop", c.id.clone()], "", 60)
+            if !names.contains(c.name) || others.contains(c.name) { continue }
+            while keeper_lives(c) && !runs_now(e, c) { std.time.sleep(std.time.millis(50)) }
+            if !keeper_lives(c) { continue }
+            // Nobody reads this now, so whoever uses the sandbox next is told.
+            if (try run_own(e, ["stop", c.id.clone()], "", 60)).ok() is .Some(t) { keep_warnings(e, c, t.err.text()) }
         }
     }
     exit_now(0)
@@ -289,6 +343,7 @@ priv fn image_start(start: str) -> str {
     let named = parts.len() > 1 && (host.contains(".") || host.contains(":") || host == "localhost")
     if named && host != "docker.io" { return start.clone() }
     let rest = if named { start[host.len() + 1..].clone() } else { start.clone() }
+    if rest == "" { return "docker.io/" }
     if rest.contains("/") { "docker.io/$rest" } else { "docker.io/library/$rest" }
 }
 
@@ -309,6 +364,16 @@ pub fn plain_hex(word: str) -> bool {
     true
 }
 
+/// What is wrong with a name that an agent chose, or nothing.
+pub fn name_trouble(name: str) -> str {
+    if (try check_id(name)) is .Err(t) { return t.what.clone() }
+    // It becomes the host's name in there, which Linux limits.
+    if name.len() > 63 { return "the name is longer than 63 letters" }
+    // Or it could stand for the start of some container's ID.
+    if plain_hex(name) { return "the name $name could be an ID; choose one with other letters than a to f" }
+    ""
+}
+
 /// How many bytes are free where `dir` is.
 priv fn disk_free(dir: str) -> u64 needs { System } fails { Trouble } {
     let lines = must_run(["df", "-Pk", dir.clone()])?.trim().split("\n")
@@ -318,9 +383,7 @@ priv fn disk_free(dir: str) -> u64 needs { System } fails { Trouble } {
 }
 
 priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str needs { System } fails { Trouble } {
-    check_id(name)?
-    // Or it could stand for the start of some container's ID.
-    if plain_hex(name) { fail trouble("the name $name could be an ID; choose one with other letters than a to f") }
+    if name_trouble(name) != "" { fail trouble(name_trouble(name)) }
     let _ = lock_starts(e, l)?
     let mine = own_sandboxes(e, l)
     let known: Option<Container> = .None
@@ -330,7 +393,7 @@ priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str n
         if runs_now(e, c) { return "$name is running already.\n${rules_of(c)}" }
         let t = run_own(e, ["start", c.id.clone()], "", 300)?
         if t.code != 0 { fail trouble(t.err.text()) }
-        return "$name runs again, with its files as they were.\n${rules_of(c)}"
+        return "$name runs again, with its files as they were.\n${rules_of(c)}${careful_lines(t.err.text())}"
     }
     if image == "" { fail trouble("say which image the sandbox is made from, such as debian:stable or node:22") }
     if !image_allowed(l.images, image)? { fail trouble("the image $image is not allowed here. ${if l.images.is_empty() { "Use one of Docker Hub" } else { "Allowed: ${std.text.join(l.images, ", ")}" }}, or ask the person to start bloodman mcp with --image") }
@@ -347,8 +410,18 @@ priv fn start_for_agent(e: Engine, l: McpLimits, name: str, image: str) -> str n
     args.push("--")
     args.push(image.clone())
     let t = run_own(e, args, "", 900)?
-    if t.code != 0 { fail trouble(if t.late { "the sandbox was not ready after 15 minutes" } else { t.err.text() }) }
-    "$name is ready.\n${rules_of(own_sandbox(e, l, name)?)}"
+    if t.code != 0 {
+        // Or it would count as one of those that are allowed.
+        if (try own_sandbox(e, l, name)).ok() is .Some(c) { let _ = try run_own(e, ["rm", "-f", c.id.clone()], "", 60) }
+        fail trouble(if t.late { "the sandbox was not ready after 15 minutes" } else { t.err.text() })
+    }
+    "$name is ready.\n${rules_of(own_sandbox(e, l, name)?)}${careful_lines(t.err.text())}"
+}
+
+/// The warnings among what a command printed, for the agent to pass on.
+pub fn careful_lines(text: str) -> str {
+    let all = [l.clone() for l in text.split("\n") if l.contains("bloodman: careful: ")]
+    if all.is_empty() { "" } else { "\nTell the person:\n${std.text.join(all, "\n")}" }
 }
 
 /// What a sandbox may do, for the agent to know before it tries.
@@ -393,7 +466,8 @@ priv fn list_for_agent(e: Engine, l: McpLimits) -> str needs { System } {
     let all = own_sandboxes(e, l)
     if all.is_empty() { return "There are no sandboxes. Up to ${l.most} are allowed." }
     let lines = ["${c.name}: ${if runs_now(e, c) { "running" } else { "stopped" }}, from ${c.image}, made ${c.created}" for c in all]
-    "${std.text.join(lines, "\n")}\n${all.len()} of ${l.most} allowed"
+    let careful = std.text.join([kept_warnings(e, c) for c in all], "\n")
+    "${std.text.join(lines, "\n")}\n${all.len()} of ${l.most} allowed${careful_lines(careful)}"
 }
 
 priv fn remove_for_agent(e: Engine, l: McpLimits, name: str) -> str needs { System } fails { Trouble } {
@@ -402,7 +476,7 @@ priv fn remove_for_agent(e: Engine, l: McpLimits, name: str) -> str needs { Syst
     let s = run_own(e, ["stop", c.id.clone()], "", 60)?
     let t = run_own(e, ["rm", "-f", c.id.clone()], "", 60)?
     if t.code != 0 { fail trouble(t.err.text()) }
-    "${c.name} is removed.${if s.err.text() == "" { "" } else { "\n${s.err.text()}" }}"
+    "${c.name} is removed.${careful_lines("${s.err.text()}\n${t.err.text()}")}"
 }
 
 /// The start and the end of what may be a long text.
@@ -428,9 +502,27 @@ pub fn Ends.cut(mut s: Ends, room: u64) {
 }
 
 pub fn Ends.text(s: Ends) -> str {
-    let first = std.text.from_utf8_lossy(s.first)
-    let last = std.text.from_utf8_lossy(s.last)
-    if s.dropped == 0 { "$first$last" } else { "$first\n[... ${s.dropped} bytes left out; write long output to a file and read parts of it ...]\n$last" }
+    if s.dropped == 0 {
+        // Together, because a character can lie across the two.
+        let all = s.first.clone()
+        all.push_bytes(s.last)
+        return std.text.from_utf8_lossy(all)
+    }
+    // Neither part begins or ends within a character. One has at most four bytes, and all but its first are 10xxxxxx.
+    let end = s.first.len()
+    for back in 1..5u64 {
+        if back > s.first.len() { break }
+        let b = s.first[s.first.len() - back]
+        if b & 0xc0 == 0x80 { continue }
+        let size: u64 = if b >= 0xf0 { 4 } else if b >= 0xe0 { 3 } else if b >= 0xc0 { 2 } else { 1 }
+        if size > back { end = s.first.len() - back }
+        break
+    }
+    let begin: u64 = 0
+    while begin < 3 && begin < s.last.len() && s.last[begin] & 0xc0 == 0x80 { begin += 1 }
+    let first = std.text.from_utf8_lossy(s.first[..end])
+    let last = std.text.from_utf8_lossy(s.last[begin..])
+    "$first\n[... ${s.dropped + s.first.len() - end + begin} bytes left out; write long output to a file and read parts of it ...]\n$last"
 }
 
 priv struct Ran { code: i32, late: bool, out: Ends, err: Ends }

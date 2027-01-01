@@ -64,7 +64,7 @@ pub fn GitPlaces.lock(mut g: GitPlaces, path: str) {
 /// Looks through the whole shared directory, because Git also goes into the modules of a project.
 pub fn find_git(root: str, at: str) -> GitPlaces needs { System } fails { Trouble } {
     let g = GitPlaces {}
-    if is_store(at) { fail trouble("$root is a bare Git repository, so the sandbox could change Git's settings in it; share another directory, or give --share-git to allow that") }
+    if is_store(at) { fail trouble(one_line("$root is a bare Git repository, so the sandbox could change Git's settings in it; share another directory, or give --share-git to allow that")) }
     let todo: Vec<str> = [""]
     while (try todo.pop()).ok() is .Some(dir) {
         let here = if dir == "" { at.clone() } else { "$at/$dir" }
@@ -72,7 +72,7 @@ pub fn find_git(root: str, at: str) -> GitPlaces needs { System } fails { Troubl
             let path = if dir == "" { f.name.clone() } else { "$dir/${f.name}" }
             // The disk of a Mac takes .GIT for the same name.
             if f.name == ".git" || (on_mac() && f.name.lower() == ".git") {
-                if f.kind is .Symlink { fail trouble("$root/$path is a link, so the sandbox could change Git's data through it; share another directory, or give --share-git to allow that") }
+                if f.kind is .Symlink { fail trouble(one_line("$root/$path is a link, so the sandbox could change Git's data through it; share another directory, or give --share-git to allow that")) }
                 g.lock(path)
                 if f.kind is .Dir { lock_store(mut g, root, at, dir, path) } else { lock_named_store(mut g, root, at, dir, path)? }
                 lock_named(mut g, root, at, dir, path, read_some("$here/.gitmodules"))
@@ -139,10 +139,10 @@ priv fn real_place(mut g: GitPlaces, root: str, at: str, from: str, named: str) 
         std.sys.IoError { .. } => { if written is .Some(p) { if on_mac() { g.lock(p) } else { g.missing.push(p.clone()) } }; return .None }
     }
     if full == real_at { full = root.clone() } else if full.starts_with("$real_at/") { full = "$root/${full[real_at.len() + 1..]}" }
-    if full == root { fail trouble("the Git directory of a project in $root is $root itself, so the sandbox could change Git's settings; share another directory, or give --share-git to allow that") }
+    if full == root { fail trouble(one_line("the Git directory of a project in $root is $root itself, so the sandbox could change Git's settings; share another directory, or give --share-git to allow that")) }
     let inside = full.starts_with("$root/")
     // By way of a link that the sandbox can change, it could lead Git somewhere else.
-    if written is .Some(p) { if !inside || full != "$root/$p" { fail trouble("$root/$p, where Git's data is, goes through a link that the sandbox could change; share another directory, or give --share-git to allow that") } }
+    if written is .Some(p) { if !inside || full != "$root/$p" { fail trouble(one_line("$root/$p, where Git's data is, goes through a link that the sandbox could change; share another directory, or give --share-git to allow that")) } }
     if inside { .Some(full[root.len() + 1..].clone()) } else { .None }
 }
 
@@ -184,7 +184,7 @@ pub fn git_mounts(from: str, at: str, g: GitPlaces) -> Vec<Mount> {
 /// The Git data that was there before the sandbox. To be read before the container ends, because
 /// `--rm` deletes the list with everything else.
 pub fn known_git(e: Engine, c: Container) -> Vec<str> needs { System } {
-    (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
+    (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\0")
 }
 
 /// Warns of Git data that came to be in the sandbox, which Git would trust like any other.
@@ -196,7 +196,35 @@ pub fn warn_of_new_git(c: Container, old: Vec<str>) needs { System } {
     let now = find_git(s.workspace, place) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
     for p in now.locked {
         if (last_part(p).lower() == ".git" || now.stores.contains(p)) && !old.contains(p) {
-            std.sys.Stdio.eprintln("bloodman: careful: the sandbox made ${s.workspace}/$p. Its settings and hooks can run commands on this machine when you use Git there, so look at them first")
+            std.sys.Stdio.eprintln("bloodman: careful: the sandbox made ${one_line("${s.workspace}/$p")}. Its settings and hooks can run commands on this machine when you use Git there, so look at them first")
         }
     }
+}
+
+/// Keeps warnings that nobody saw, for `tell_warnings`.
+pub fn keep_warnings(e: Engine, c: Container, text: str) needs { System } {
+    let all = [l.clone() for l in text.split("\n") if l.contains("bloodman: careful: ")]
+    if !all.is_empty() { let _ = try save_text("${box_of(e, c.id)}/warnings", std.text.join(all, "\n")) }
+}
+
+pub fn kept_warnings(e: Engine, c: Container) -> str needs { System } { std.sys.Fs.read_text("${box_of(e, c.id)}/warnings") ?? "" }
+
+/// Prints the warnings that were kept, once.
+pub fn tell_warnings(e: Engine, c: Container) needs { System } {
+    let text = kept_warnings(e, c)
+    if text == "" { return }
+    std.sys.Stdio.eprintln(text)
+    std.sys.Fs.remove("${box_of(e, c.id)}/warnings") ?? ()
+}
+
+/// A text with a path that a sandbox may have chosen, so that it can't add lines or codes for the terminal.
+pub fn one_line(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let n: u32 = c
+        // Also the signs that turn the direction of writing.
+        let bad = n < 0x20 || (n >= 0x7f && n < 0xa0) || (n >= 0x2028 && n <= 0x202e) || (n >= 0x2066 && n <= 0x2069)
+        if bad { out.push("?") } else { out.push_char(c) }
+    }
+    out
 }

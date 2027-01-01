@@ -54,7 +54,9 @@ pub fn open_shared(s: SandboxWishes) -> (str, i32) needs { System } fails { Trou
         if fd < 0 { fail trouble("${s.workspace} cannot be opened by its owner, so it is not shared") }
     }
     let place = "/proc/${my_pid()}/fd/$fd"
-    if s.owner != "" && must_run(["stat", "-L", "-c", "%u %F", place.clone()])?.trim() != "${s.owner.split(":")[0]} directory" {
+    // The mode in hex, because the word for a directory depends on the language.
+    let facts = if s.owner == "" { "" } else { must_run(["stat", "-L", "-c", "%u %f", place.clone()])?.trim() }
+    if s.owner != "" && !(facts.starts_with("${s.owner.split(":")[0]} 4") && facts.len() == s.owner.split(":")[0].len() + 5) {
         close_fd(fd)
         fail trouble("${s.workspace} does not belong to the user who started this, so it is not shared")
     }
@@ -170,8 +172,8 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
     chmod("$box/kernel", 0o644)?
     let shared = if s.workspace == "" { "" } else { mount_shared(e, s)? }
     let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace, shared)? }
-    for p in git.missing { std.sys.Stdio.eprintln("bloodman: careful: ${s.workspace}/$p is named in Git's settings but missing, so the sandbox could make it, and Git would run what is there") }
-    save_text("$box/git", std.text.join(git.locked, "\n"))?
+    for p in git.missing { std.sys.Stdio.eprintln("bloodman: careful: ${one_line("${s.workspace}/$p")} is named in Git's settings but missing, so the sandbox could make it, and Git would run what is there") }
+    save_text("$box/git", std.text.join(git.locked, "\0"))?
     make_first_files("$box/first", kernel, GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS })?
     let own = std.sys.Fs.read("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("read this program: $kind") }
     std.sys.Fs.write_atomic("$box/bloodman", own) catch { std.sys.IoError { kind, .. } => fail trouble("copy this program: $kind") }

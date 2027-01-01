@@ -12,12 +12,19 @@ test "an agent uses only the images it may" {
     assert image_allowed(["node*"], "node:20")?
     assert image_allowed(["docker.io/node*"], "node:20")?
     assert image_allowed(["me/*"], "me/tool")?
+    for all in ["*", "docker.io/*"] {
+        assert image_allowed([all.clone()], "me/tool")?
+        assert image_allowed([all.clone()], "node:20")?
+        assert !image_allowed([all.clone()], "ghcr.io/me/tool")?
+    }
     assert !image_allowed(["ghcr.io/*"], "ghcr.io.example/x")?
 }
 
 test "a name for an agent is no ID" {
     for id in ["a", "deadbeef", "0123", "ABC"] { assert plain_hex(id) }
     for name in ["agent-12", "web", "a_b"] { assert !plain_hex(name) }
+    assert name_trouble("x".repeat(63)) == ""
+    for name in ["x".repeat(64), "", "../x", "beef"] { assert name_trouble(name) != "" }
 }
 
 test "long output keeps its start and its end" {
@@ -30,6 +37,23 @@ test "long output keeps its start and its end" {
     assert s.text().starts_with("abcd\n[... ")
     assert s.text().ends_with("]\nwxyz")
     assert s.dropped == 300002
+}
+
+test "no character is cut in two" {
+    let whole = Ends {}
+    whole.add(std.bytes.of_str("aé🎉b"), 2)
+    assert whole.text() == "aé🎉b"
+    for room in 1..12u64 {
+        let s = Ends {}
+        s.add(std.bytes.of_str("é🎉é🎉é🎉é🎉é🎉é🎉"), room)
+        s.cut(room)
+        assert !s.text().contains("\u{fffd}")
+    }
+}
+
+test "warnings are picked out" {
+    assert careful_lines("pulling\n") == ""
+    assert careful_lines("pulling\nbloodman: careful: x\n") == "\nTell the person:\nbloodman: careful: x"
 }
 
 test "the proxy log as rows" {

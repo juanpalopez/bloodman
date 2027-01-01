@@ -18,3 +18,8 @@ test "what leads to a locked place may not move, and comes first" {
     g.lock(".git")
     assert [m.destination.clone() for m in git_mounts("/w", "/x", g)] == ["/x/a", "/x/a/b", "/x/.git", "/x/a/b/.git"]
 }
+
+test "a path can't add lines or terminal codes" {
+    assert one_line("a\nbloodman: careful: b\r\t\u{1b}[2J\u{7f}\u{9b}\u{202e}") == "a?bloodman: careful: b???[2J???"
+    assert one_line("/w/é 🎉/.git") == "/w/é 🎉/.git"
+}

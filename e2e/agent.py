@@ -94,6 +94,21 @@ time.sleep(1)
 s.raw(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": n}}))
 time.sleep(1.5)
 has("nothing is left of both", "--- stdout\n0\n", s.call("sandbox_exec", sandbox="one", command="ps | grep -c '[s]leep 4321'")[1])
+for i in range(5):  # at once, when the call may not have begun
+    n = s.begin("sandbox_exec", sandbox="one", command="sleep 4321")
+    s.raw(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": n}}))
+began = time.time()
+s.ask("ping")
+check("nor does an early cancellation hold anything up", True, time.time() - began < 2)
+many = [s.begin("sandbox_exec", sandbox="one", command="sleep 3") for _ in range(17)]
+has("too many calls are turned down", "16 calls are being worked on", s.end(many[16])[1])
+began = time.time()
+s.ask("ping")
+check("and the server still listens", True, time.time() - began < 1.5)
+for n in many[:16]:
+    s.end(n)
+text = s.call("sandbox_exec", sandbox="one", command="head -c 14999 /dev/zero | tr '\\0' a; printf 'é'; echo; echo end")[1]
+has("a character in the middle stays whole", "aé\nend", text)
 has("background work goes on", "up", s.call("sandbox_exec", sandbox="one", command="(sleep 2; echo up > /tmp/up) >/dev/null 2>&1 & sleep 0; exit 0")[1] and (time.sleep(4) or s.call("sandbox_exec", sandbox="one", command="cat /tmp/up")[1]))
 has("refused hosts are named", "--- refused hosts\nexample.com:80\n", s.call("sandbox_exec", sandbox="one", command="wget -T 5 -qO- http://example.com/")[1])
 
@@ -105,12 +120,18 @@ for tool in ["sandbox_exec", "sandbox_remove"]:
 check("options as an image", True, s.call("sandbox_start", image="--share-git", name="x")[0])
 has("options as a name", "is taken", s.call("sandbox_start", image="alpine", name="theirs")[1])
 has("a name like an ID", "could be an ID", s.call("sandbox_start", image="alpine", name=other[:6])[1])
+has("a name too long for a host", "longer than 63", s.call("sandbox_start", image="alpine", name="x" * 64)[1])
 has("a name with a path", "invalid container ID", s.call("sandbox_start", image="alpine", name="../x")[1])
 has("other registries", "not allowed", s.call("sandbox_start", image="169.254.169.254/x", name="x")[1])
 has("options in place of a directory", "starts with /", s.call("sandbox_exec", sandbox="one", command="id", workdir="--user=0")[1])
 check("odd types", [True, True], [s.call("sandbox_exec", sandbox=["one"], command="id")[0], s.call("sandbox_exec", sandbox="one", command="id", timeout_seconds=-1)[0]])
 both = [s.begin("sandbox_start", image="alpine", name=f"more{i}") for i in range(2)]
 check("no more than allowed, at the same time too", [False, True], sorted(s.end(n)[0] for n in both))
+if KERNEL:
+    broken = Server("--kernel", "/etc/hostname", "--max", "1")
+    check("a start that fails", True, broken.call("sandbox_start", image="alpine", name="broken")[0])
+    has("takes no place", "There are no sandboxes", broken.call("sandbox_list")[1])
+    broken.p.stdin.close()
 strict = Server("--max", "3")
 strict.p.stdin.close()
 wide = Server("--allow", "example.com")
@@ -155,6 +176,8 @@ check("sandbox log --json", ("deny", "example.com:80"), tuple(json.loads(cli("sa
 check("skill", True, cli("skill").stdout.startswith("---\nname: bloodman\n"))
 
 s.call("sandbox_exec", sandbox="one", command="echo kept > /root/file")
+second = Server("--max", "2")  # the same limits, at the same time
+second.call("sandbox_exec", sandbox="one", command="git --version; mkdir -p planted/.git/hooks planted/.git/objects planted/.git/refs; echo ref: refs/heads/main > planted/.git/HEAD; echo '[core]' > planted/.git/config; cp -r planted \"$(printf 'x\\nforged')\"")
 s.call("sandbox_remove", sandbox="more0")
 s.call("sandbox_remove", sandbox="more1")
 s.begin("sandbox_start", image="alpine", name="late")
@@ -162,12 +185,24 @@ time.sleep(0.3)
 s.p.kill()
 for _ in range(60):
     time.sleep(0.5)
+    if sorted(r["name"] for r in json.loads(cli("ps", "--json").stdout)) == ["one", "theirs"]:
+        break
+time.sleep(2)
+check("its sandboxes stop when it is killed, and others don't", ["one", "theirs"], sorted(r["name"] for r in json.loads(cli("ps", "--json").stdout)))
+has("nor one that another session uses", "still", second.call("sandbox_exec", sandbox="one", command="echo still")[1])
+second.p.stdin.close()
+for _ in range(60):
+    time.sleep(0.5)
     if [r["name"] for r in json.loads(cli("ps", "--json").stdout)] == ["theirs"]:
         break
-check("its sandboxes stop when it is killed, and others don't", ["theirs"], [r["name"] for r in json.loads(cli("ps", "--json").stdout)])
+check("until that one goes too", ["theirs"], [r["name"] for r in json.loads(cli("ps", "--json").stdout)])
 s = Server("--max", "2")
 has("a stopped one says so", "Call sandbox_start", s.call("sandbox_exec", sandbox="one", command="id")[1])
-has("goes on", "one runs again", s.call("sandbox_start", name="one")[1])
+has("Git data that it made is reported later", f"the sandbox made {BOX}/work/planted/.git", s.call("sandbox_list")[1])
+has("on one line, whatever its name", f"{BOX}/work/x?forged/.git", s.call("sandbox_list")[1])
+text = s.call("sandbox_start", name="one")[1]
+has("goes on", "one runs again", text)
+has("and says so once more", f"the sandbox made {BOX}/work/planted/.git", text)
 has("with its files", "kept", s.call("sandbox_exec", sandbox="one", command="cat /root/file")[1])
 check("remove", (False, "one is removed."), s.call("sandbox_remove", sandbox="one"))
 s.p.stdin.close()
