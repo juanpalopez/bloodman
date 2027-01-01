@@ -7,7 +7,7 @@ group: Use Bloodman
 
 # Containers
 
-If you know Docker's commands, you know most of these. All of them need root.
+If you know Docker's commands, you know most of these. The examples use `sudo`. Leave it out if Bloodman is set up to run [without root](install.md#without-root), and stay with one of the two, because each has its own images and containers.
 
 ## Run a service
 

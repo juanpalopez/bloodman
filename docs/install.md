@@ -24,13 +24,13 @@ curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/inst
 Then try it:
 
 ```console
-$ sudo bloodman run --rm alpine echo hello
+$ bloodman run --rm alpine echo hello
 docker.io/library/alpine:latest: getting 1 of 1 layers
   192ef72f2d77 ready, 4 MB
 hello
 ```
 
-To update, run the command again.
+Use `sudo bloodman` if the script says so at its end: on some systems, [running without root](#without-root) isn't possible or needs one more step. To update, run the command again.
 
 ## On a Mac
 
@@ -50,16 +50,16 @@ The first command takes longer, because it sets up a small Linux machine. [On a 
 
 ## What the Linux script does
 
-It downloads the program for your processor, checks its SHA-256, and puts it in `/usr/local/bin`. It installs missing tools with `apt`, `dnf`, `pacman`, `zypper` or `apk`, and shows their names first. It uses `sudo` for those two steps, unless you are root. It starts no service and changes no settings of its own.
+It downloads the program for your processor, checks its SHA-256, and puts it in `/usr/local/bin`. It installs missing tools with `apt`, `dnf`, `pacman`, `zypper` or `apk`, and shows their names first. On Ubuntu 23.10 and newer, it adds a small AppArmor profile, `/etc/apparmor.d/bloodman`, because only programs with a profile may run without root there. It uses `sudo` for these steps, unless you are root. It starts no service.
 
 [Read the script](install.sh) before you run it, if you like. These change what it does:
 
 | Setting | Effect |
 | --- | --- |
 | `--sandboxes` | Also installs QEMU, `e2fsprogs` and `xz` |
-| `--no-packages` | Installs only Bloodman, and names the tools that are missing |
+| `--no-packages` | Installs only Bloodman, without tools or AppArmor profile, and names what is missing |
 | `BLOODMAN_VERSION=0.1.0` | Installs that version instead of the latest |
-| `BLOODMAN_INSTALL_DIR=/opt/bin` | Puts the program in another folder |
+| `BLOODMAN_INSTALL_DIR=/opt/bin` | Puts the program in another folder. On Ubuntu, only a folder that belongs to root lets it run without root. |
 
 Settings in capitals go before `sh`, as in `curl … | BLOODMAN_VERSION=0.1.0 sh`.
 
@@ -73,13 +73,45 @@ gh attestation verify bloodman-linux-x86_64.tar.gz -R juanpalopez/bloodman
 
 | For | You need |
 | --- | --- |
-| Everything | Linux 5.12 or newer on x86-64 or ARM64, root, and `curl` |
+| Everything | Linux 5.12 or newer on x86-64 or ARM64, and `curl` |
+| Running without root | `newuidmap`, `newgidmap`, and `pasta` for the network |
 | Container networks | `ip` and `iptables` |
 | Sandboxes | QEMU for your processor, `qemu-img`, `mkfs.ext4`, `xz`, and a kernel with its modules |
 | Fast sandboxes | `/dev/kvm`, which means a real machine or nested virtualization |
 | Building | Blood 0.0.29 and musl |
 
 On Windows, use a Linux virtual machine. On ARM64 Linux, Bloodman has had far less testing than on x86-64.
+
+## Without root
+
+Bloodman runs as a normal user when these are in place. The script takes care of the first two:
+
+- **The tools** `newuidmap`, `newgidmap` and `pasta`. Ubuntu 22.04 has no package for `pasta`, which comes from `passt`. There, use `sudo`, or `--network none` or `--network host`.
+- **On Ubuntu 23.10 and newer, the AppArmor profile.** If you built Bloodman yourself, add it with `sudo install -m 644 tools/apparmor-profile /etc/apparmor.d/bloodman` and `sudo apparmor_parser -r /etc/apparmor.d/bloodman`. It names `/usr/local/bin/bloodman`, so change the path in it if your program is elsewhere. Only add it for a program and folders that nobody but root can change, because another program in its place would get the same right.
+- **User IDs for your containers.** `/etc/subuid` and `/etc/subgid` each need a line with your name. Most systems write them when they create a user. If yours are missing, choose a range that no other line uses:
+
+  ```bash
+  sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+  ```
+
+Limits on memory and processors also need cgroup v2 and your own systemd session. On Debian and Ubuntu, that is the package `dbus-user-session`.
+
+Root and each user have their own images and containers. `sudo bloodman ps` doesn't show yours.
+
+### Sandboxes without root
+
+A sandbox needs a kernel file that you can read, and Ubuntu keeps those in `/boot` for root only. Copy the one you want to use, and name it with `--kernel`:
+
+```bash
+sudo install -m 644 "/boot/vmlinuz-$(uname -r)" /usr/local/share/
+bloodman sandbox run --kernel "/usr/local/share/vmlinuz-$(uname -r)" alpine
+```
+
+Sandboxes start much faster if you may use `/dev/kvm`. Join its group, then log out and in again:
+
+```bash
+sudo usermod -aG kvm "$USER"
+```
 
 ## Build it yourself
 
@@ -125,12 +157,25 @@ sudo cp /boot/vmlinuz-lts "/boot/vmlinuz-$(uname -r)"
 
 On a Mac, [delete the machine](mac.md#remove-it) and then run `brew uninstall bloodman`. On Linux:
 
-Everything Bloodman keeps is in `/var/lib/bloodman`, and the state of what runs is in `/run/bloodman`. Remove your containers first, so that nothing is still mounted, then delete those two directories and the program.
+Remove your containers first, so that nothing is still mounted. Then delete what Bloodman keeps, which is in `~/.local/share/bloodman` for what you ran without root:
+
+```bash
+bloodman ps -a -q | xargs -r bloodman rm -f
+sudo rm -r ~/.local/share/bloodman
+```
+
+What you ran with `sudo` is in `/var/lib/bloodman`, and its state in `/run/bloodman`:
 
 ```bash
 sudo bloodman ps -a -q | xargs -r sudo bloodman rm -f
-sudo rm -r /var/lib/bloodman /run/bloodman /usr/local/bin/bloodman
+sudo rm -rf /var/lib/bloodman /run/bloodman
 ```
 
 > [!CAUTION]
-> The second command also deletes your named volumes, which are in `/var/lib/bloodman/volumes`.
+> Both `rm` commands also delete your named volumes.
+
+Last, delete the program and its AppArmor profile:
+
+```bash
+sudo rm -f /usr/local/bin/bloodman /etc/apparmor.d/bloodman
+```

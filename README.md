@@ -14,10 +14,10 @@ Install it on Linux, then run a container:
 
 ```bash
 curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
-sudo bloodman run --rm alpine echo hello
+bloodman run --rm alpine echo hello
 ```
 
-With Homebrew on a [Mac](docs/mac.md) with Apple silicon, and without `sudo`:
+With Homebrew on a [Mac](docs/mac.md) with Apple silicon:
 
 ```bash
 brew install juanpalopez/tap/bloodman
