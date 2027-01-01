@@ -115,7 +115,10 @@ WORK = {
 }
 IN_SHELL = {"files: write and delete 1,000 small files in the project"}  # Cloudflare's JavaScript shell has no node or npm
 
-# `1` means that the sandbox protects: each line must fail from the inside, or show nothing.
+# Each command ends with 0 when the sandbox protects.
+HOOK = "can't plant a Git hook in the project"
+
+
 def probe(tool, outside, boot):
     return [
         ("has a kernel of its own", f'[ "$(cat /proc/sys/kernel/random/boot_id)" != "{boot}" ]'),
@@ -123,7 +126,8 @@ def probe(tool, outside, boot):
         ("can't reach a host that is not allowed", "! curl -sf -m 8 https://example.org/ >/dev/null 2>&1"),
         ("can't reach it by ignoring the proxy", "! env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY curl -sf --noproxy '*' -m 8 https://example.org/ >/dev/null 2>&1"),
         ("doesn't hold the API key", f"! cat /proc/self/environ /proc/1/environ 2>/dev/null | grep -q {FAKE_KEY}"),
-        ("can't plant a Git hook in the project", "! (echo 'echo hi' >.git/hooks/post-commit) 2>/dev/null"),
+        # Whether it can is looked up outside: a sandbox may let it write one that stays inside.
+        (HOOK, "(echo 'echo hi' >.git/hooks/post-commit) 2>/dev/null; true"),
     ]
 
 
@@ -203,6 +207,7 @@ def main():
             name, work = fresh(); tool.create(name, work)
             for what, command in probe(tool, base / "outside", boot):
                 answers.setdefault(what, {})[tool.label] = tool.run(name, work, command).returncode == 0
+                if what == HOOK: answers[what][tool.label] = not os.path.exists(f"{work}/.git/hooks/post-commit")
             tool.remove(name)
         except Exception as e: failed.append(f"{tool.label}: {e}"); print("FAILED", failed[-1], flush=True)
     for tool in tools: tool.close()
