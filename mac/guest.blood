@@ -120,7 +120,7 @@ pub fn join_mac(m: MachineFacts) needs { System } fails { Trouble } {
     save_text(SHARED_NOW, std.text.join(m.shares, "\n"))?
     save_text(MARK, "")?
     // The Mac may have an older list, when the machine was not ended in good order.
-    tell_names(open_engine("")?)
+    tell_names(open_engine("", "")?)
 }
 
 /// Sets the clock to what the Mac says, because it stands still while the Mac sleeps.
@@ -175,7 +175,7 @@ pub fn close_on_mac(id: str) needs { System } {
 /// What the Mac asks for with words of its own, which people do not need.
 pub fn mac_request(args: Vec<str>) -> Option<i32> needs { System } fails { Trouble } {
     if args.is_empty() || !in_mac_machine() { return .None }
-    let e = open_engine("")?
+    let e = open_engine("", "")?
     match args[0] {
         // Ends all containers, before the machine is switched off.
         "stop-all" => {

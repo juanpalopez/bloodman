@@ -137,7 +137,7 @@ strict.p.stdin.close()
 wide = Server("--allow", "example.com")
 has("sandboxes of other limits are out of reach", "There are no sandboxes", wide.call("sandbox_list")[1])
 wide.p.stdin.close()
-if sys.platform != "darwin":  # where nothing runs as root
+if sys.platform != "darwin" and os.getuid() == 0:  # without root there is nobody behind sudo
     foreign = Server(workspace=BOX + "/root", env={"SUDO_UID": "1000", "SUDO_GID": "1001"})
     has("a directory of someone else", "does not belong to the user", foreign.call("sandbox_start", image="alpine", name="foreign")[1])
     foreign.p.stdin.close()

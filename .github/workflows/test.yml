@@ -105,3 +105,49 @@ jobs:
         env:
           TEST: ${{ matrix.test }}
         run: sudo --preserve-env=KERNEL bash "e2e/$TEST.sh" out/bloodman
+
+  # The same tests as a user without root, on a system that restricts user namespaces as Ubuntu does.
+  rootless:
+    name: ${{ matrix.test }} without root
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [engine, sandbox, agent, podman]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bloodman
+          path: out
+      - name: Install it as a person would
+        run: |
+          sudo install -m 755 out/bloodman /usr/local/bin/bloodman
+          sudo install -m 644 tools/apparmor-profile /etc/apparmor.d/bloodman
+          sudo apparmor_parser -r /etc/apparmor.d/bloodman
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq uidmap passt dbus-user-session
+          grep "^$USER:" /etc/subuid /etc/subgid
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Get QEMU and a kernel for sandboxes
+        if: matrix.test == 'sandbox' || matrix.test == 'agent'
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs linux-image-virtual
+          kernel=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)
+          sudo install -m 644 "$kernel" /usr/local/share/
+          echo "KERNEL=/usr/local/share/${kernel##*/}" >> "$GITHUB_ENV"
+          sudo usermod -aG kvm "$USER"
+          ls -l /dev/kvm
+      - name: Test
+        timeout-minutes: 5
+        env:
+          TEST: ${{ matrix.test }}
+          DRIVER: systemd
+        # Through sudo only to be in the group kvm, which a running session does not notice.
+        run: sudo --preserve-env=KERNEL,DRIVER,XDG_RUNTIME_DIR -u "$USER" bash "e2e/$TEST.sh" /usr/local/bin/bloodman

@@ -41,13 +41,21 @@ group: Know it
 | Commands | `build`, `push`, `load`, `login`, `cp`, compose, restart policies |
 | Network | UDP ports, IPv6, lookup of containers by name, published ports for sandboxes |
 | Platforms | There is no version for Windows or for Macs with Intel processors. ARM was only tested in the virtual machines on a Mac. |
-| Rights | Running without root |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |
 | Runtime | SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
 
+## Without root
+
+On Linux, Bloodman also runs as an ordinary user. Root in a container is then you outside, and the container's other users are numbers that `/etc/subuid` sets aside for you. Who breaks out of a container has your rights, which means your files, but not root's.
+
+- **Your containers are better separated from root than from each other.** All of them share one user namespace, and so does the process that looks after each. Use a sandbox for what you don't trust.
+- **A container can't reach your machine's own `127.0.0.1`.** `pasta` carries its traffic, as you.
+- **Limits need cgroup v2 and your own systemd**, which most distributions have. Without them, Bloodman warns and runs the container without limits.
+- **A sandbox can share only directories that belong to you.**
+- **Ubuntu keeps user namespaces from ordinary programs.** The installer adds an AppArmor profile that allows them for `/usr/local/bin/bloodman`. Any user of the machine can use them through Bloodman then.
+
 ## What is untested
 
-- Sandboxes with `/dev/kvm`. So far they ran on an emulated processor.
 - OCI hooks, which have nothing to do with Git's, and user namespaces.
 - A real Kubernetes cluster. Pods were only tested through containerd.
 - A full agent session with a real API key.

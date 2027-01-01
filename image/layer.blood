@@ -248,7 +248,7 @@ priv fn unpack_entry(mut s: Stream, root: i32, e: Entry, mut dirs: Vec<(str, i64
     let at = "/proc/self/fd/$dir/$name"
     if name == ".wh..wh..opq" {
         // Nothing that lower layers have in this directory shows through.
-        set_attribute("/proc/self/fd/$dir/.", "trusted.overlay.opaque", b"y")?
+        set_attribute("/proc/self/fd/$dir/.", if in_user_ns() { "user.overlay.opaque" } else { "trusted.overlay.opaque" }, b"y")?
         return
     }
     if name.starts_with(".wh.") {
@@ -294,13 +294,23 @@ priv fn unpack_entry(mut s: Stream, root: i32, e: Entry, mut dirs: Vec<(str, i64
         '2' => { clear(at); symlink(e.link, at)? }
         '3' | '4' | '6' => {
             clear(at)
+            // Without root nobody makes devices, and a container has its own in /dev.
+            if e.kind != '6' && in_user_ns() { return }
             make_node(at, match e.kind { '3' => 0o20000, '4' => 0o60000, _ => 0o10000 }, e.major, e.minor)?
         }
         _ => fail trouble("the layer has an entry of the unknown type ${e.kind}"),
     }
-    lchown(at, e.uid, e.gid)?
+    lchown(at, e.uid, e.gid) catch { Trouble { what } => {
+        if in_user_ns() && what.ends_with("invalid argument") { fail trouble("${e.path} in the image belongs to user ${e.uid} and group ${e.gid}, which are more than /etc/subuid and /etc/subgid give you") }
+        fail trouble(what)
+    } }
     if e.kind != '2' { chmod(at, e.mode)? }
     // Last, because a new owner takes away a file's capabilities.
-    for (key, value) in e.attributes { set_attribute(at, key, value)? }
+    for (key, value) in e.attributes {
+        // These would tell overlayfs what to show, and only this program may.
+        if key.starts_with("trusted.overlay.") || key.starts_with("user.overlay.") { continue }
+        if in_user_ns() && key.starts_with("trusted.") { continue }
+        set_attribute(at, key, value)?
+    }
     if e.kind != '5' { set_time(at, e.mtime) }
 }

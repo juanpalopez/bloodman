@@ -9,14 +9,21 @@ pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged 
 pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label"
 pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
 
-/// The engine for these options. It needs root, because it mounts and makes networks.
-pub fn open_engine(data: str) -> Engine needs { System } fails { Trouble } {
-    if (std.sys.Fs.read_text("/proc/self/status") ?? "").contains("Uid:\t0\t0") == false { fail trouble("this command needs root; try it with sudo") }
-    let given = if data != "" { data.clone() } else { std.sys.Env.var("BLOODMAN_DATA") ?? DATA.clone() }
+/// Opens the data directory, as root of the machine or, for another user, of their own namespaces.
+/// `group` is the cgroup such a user may put containers in.
+pub fn open_engine(data: str, group: str) -> Engine needs { System } fails { Trouble } {
+    let own = !is_root()
+    if !own && std.sys.Env.var(INSIDE) is .Some(inside) { if in_user_ns() { return engine_inside(inside, std.sys.Env.var(INSIDE_GROUP) ?? "") } }
+    let given = if data != "" { data.clone() } else { std.sys.Env.var("BLOODMAN_DATA") ?? (if own { own_data()? } else { DATA.clone() }) }
     make_dirs("$given/containers")?
     let full = std.sys.Fs.resolve(given) catch { std.sys.IoError { kind, .. } => fail trouble("open $given: $kind") }
     // Layers and volumes hold programs that run as root for whoever starts them, so nobody else may come in.
     chmod(full, 0o700)?
+    if own {
+        make_dirs("$full/run")?
+        go_inside(full)?
+        return engine_inside(full, group)
+    }
     // Two data directories must not mix up what runs in them.
     Engine { setup: Setup { root: "/run/bloodman/engine-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(full)))[..8]}" }, data: full }
 }
@@ -96,6 +103,7 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
+    warn_of_limits(e, wishes, w.get("pids-limit") != "")
     let c = Container {
         id: id.clone(), name: name.clone(), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(),
         defaults: image.defaults.clone(), created: now_text(), wishes,

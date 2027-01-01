@@ -100,7 +100,7 @@ priv fn build(s: Setup, o: CreateOptions, spec: Spec, text: str, mut r: Record) 
     if helper == 0 {
         close_fd(ours)
         let _ = (try control("name the process", 15, 0)).ok()
-        enter_namespaces(s, o, spec, r, theirs, door, console)
+        enter_namespaces(s, o, spec, mut r, theirs, door, console)
         exit_now(1)
     }
     close_fd(theirs)
@@ -121,7 +121,7 @@ priv fn build(s: Setup, o: CreateOptions, spec: Spec, text: str, mut r: Record) 
                 r.pid = (std.num.parse_u64(words[1]) ?? 0).to_i32()
                 let _ = wait_for(helper)?
                 r.began = if process_facts(r.pid) is .Some((_, began)) { began } else { 0 }
-                r.has_cgroup = enter_cgroup(spec, r)?
+                r.has_cgroup = enter_cgroup(spec, mut r)?
                 if p.oom_score_adj is .Some(n) { put_file("/proc/${r.pid}/oom_score_adj", "$n")? }
                 save_record(s, r)?
                 say(ours, "ok")
@@ -147,24 +147,24 @@ pub fn connect_to(path: str) -> i32 needs { System } fails { Trouble } {
     std.os.into_raw(move std.sys.Unix.connect(path) catch { std.sys.IoError { kind, .. } => fail trouble("connect to $path: $kind") })
 }
 
-priv fn enter_cgroup(spec: Spec, r: Record) -> bool needs { System } fails { Trouble } {
+priv fn enter_cgroup(spec: Spec, mut r: Record) -> bool needs { System } fails { Trouble } {
     let res = spec.linux.resources.clone() ?? Resources {}
-    if r.scope { start_scope(r.cgroup, r.id, r.pid, res)? }
+    if r.scope { r.cgroup = start_scope(r.cgroup, r.id, r.pid, res)? }
     let made = r.scope || make_cgroup(r.cgroup)
     let joined: Result<(), Trouble> = if r.scope { .Ok(()) } else if made { try join_cgroup(r.cgroup, r.pid) } else { .Err(trouble("make the cgroup ${r.cgroup}: permission denied")) }
     if joined is .Err(e) {
-        if (std.os.current_euid() ?? 0) != 0 { return false }
+        if (std.os.current_euid() ?? 0) != 0 || in_user_ns() { return false }
         fail trouble(e.what)
     }
     limit_cgroup(r.cgroup, res)?
     let rules = res.devices.clone()
     rules.append_move(usual_devices())
-    limit_devices(r.cgroup, rules) catch { Trouble { what } => if !r.user_ns { fail trouble(what) } }
+    limit_devices(r.cgroup, rules) catch { Trouble { what } => if !r.user_ns && !in_user_ns() { fail trouble(what) } }
     true
 }
 
 /// Tells the kernel which users of the machine the container's users are.
-priv fn write_maps(pid: i32, l: LinuxPart) needs { System } fails { Trouble } {
+pub fn write_maps(pid: i32, l: LinuxPart) needs { System } fails { Trouble } {
     let me = std.os.current_euid() ?? 0
     for (all, file, tool) in [(l.uids.clone(), "uid_map", "newuidmap"), (l.gids.clone(), "gid_map", "newgidmap")] {
         if all.is_empty() { continue }
@@ -181,7 +181,7 @@ priv fn write_maps(pid: i32, l: LinuxPart) needs { System } fails { Trouble } {
 }
 
 /// The helper. It may only end by `exit_now`: it is a copy of the process that waits for it.
-priv fn enter_namespaces(s: Setup, o: CreateOptions, spec: Spec, r: Record, line: i32, door: i32, console: i32) needs { System } {
+priv fn enter_namespaces(s: Setup, o: CreateOptions, spec: Spec, mut r: Record, line: i32, door: i32, console: i32) needs { System } {
     try {
         // Nothing in the container may look into this process or reach its files through /proc.
         let _ = control("hide the process", 4, 0)?
@@ -217,7 +217,7 @@ priv fn enter_namespaces(s: Setup, o: CreateOptions, spec: Spec, r: Record, line
             say(line, "pid $pid")
             exit_now(0)
         }
-        prepare(s, o, spec, r, line, door, console)?
+        prepare(s, o, spec, mut r, line, door, console)?
     } catch {
         // Before "ready" the line leads to `create`, after it to `start`.
         Trouble { what } => say(line, "error $what"),
@@ -226,8 +226,13 @@ priv fn enter_namespaces(s: Setup, o: CreateOptions, spec: Spec, r: Record, line
 }
 
 /// The container's first process. Returns only when something fails before "ready".
-priv fn prepare(s: Setup, o: CreateOptions, spec: Spec, r: Record, line: i32, door: i32, console: i32) needs { System } fails { Trouble } {
+priv fn prepare(s: Setup, o: CreateOptions, spec: Spec, mut r: Record, line: i32, door: i32, console: i32) needs { System } fails { Trouble } {
     if hear(line) != "ok" { exit_now(1) }
+    if r.scope {
+        // By now systemd has put this process where it really belongs.
+        let now = (std.sys.Fs.read_text("/proc/self/cgroup") ?? "").trim().clone()
+        if now.starts_with("0::/") { r.cgroup = now[3..].clone() }
+    }
     let _ = control("hide the process", 4, 0)?
     new_session()
     if o.new_keyring { new_keyring() }
