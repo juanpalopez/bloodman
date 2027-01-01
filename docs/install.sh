@@ -2,7 +2,8 @@
 # Installs Bloodman from its GitHub releases, after checking the download's SHA-256.
 #   curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
 # For agent sandboxes too, end it with: | sh -s -- --sandboxes
-# On Linux it also installs the missing tools that Bloodman calls, with the system's package manager.
+# On Linux it also installs the missing tools that Bloodman calls, with the system's package manager, and
+# on Ubuntu an AppArmor profile, without which Bloodman can't run as a normal user there.
 # On a Mac it hands over to Homebrew, which brings QEMU along.
 #   BLOODMAN_VERSION      version to install, such as 0.1.0 (default: the latest release)
 #   BLOODMAN_INSTALL_DIR  where to put the program (default: /usr/local/bin)
@@ -40,9 +41,11 @@ on_mac() {
   say "Try it: bloodman run --rm alpine echo hello"
 }
 
-# Sets `missing` to the tools that are not there. Root's PATH has the sbin folders, yours may not.
+# Sets `missing` to the tools that are not there, and `lacking` to those that only running without root
+# needs. Root's PATH has the sbin folders, yours may not.
 find_missing() {
   missing=
+  lacking=
   tools="curl ip iptables"
   # Some distributions compress the kernel's modules with xz, which Bloodman leaves to xz itself.
   [ "$sandboxes" = no ] || tools="$tools qemu-system-$machine qemu-img mkfs.ext4 xz"
@@ -53,6 +56,10 @@ find_missing() {
       # Alpine has an ip from BusyBox, which can't connect a container.
       [ "$tool" != ip ] || ip -V 2>&1 | grep -q iproute2
     ) || missing="$missing $tool"
+  done
+  [ "$person" != root ] || return 0
+  for tool in newuidmap newgidmap pasta; do
+    have "$tool" || lacking="$lacking $tool"
   done
 }
 
@@ -74,6 +81,11 @@ package_of() {
     dnf:iptables) echo iptables-nft ;;
     *:ip) echo iproute2 ;;
     *:mkfs.ext4) echo e2fsprogs ;;
+    *:pasta) echo passt ;;
+    apt-get:new?idmap) echo uidmap ;;
+    dnf:new?idmap) echo shadow-utils ;;
+    apk:new?idmap) echo shadow-subids ;;
+    *:new?idmap) echo shadow ;;
     apt-get:qemu-img) echo qemu-utils ;;
     apt-get:xz) echo xz-utils ;;
     zypper:qemu-img) echo qemu-tools ;;
@@ -85,28 +97,64 @@ package_of() {
   esac
 }
 
+# Installs packages with the package manager.
+add_packages() {
+  say "Installing with $manager: $*"
+  case "$manager" in
+    apt-get) as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" ;;
+    dnf) as_root dnf install -y "$@" ;;
+    pacman) as_root pacman -S --needed --noconfirm "$@" ;;
+    zypper) as_root zypper --non-interactive install "$@" ;;
+    apk) as_root apk add "$@" ;;
+  esac
+}
+
 install_packages() {
   find_missing
-  [ -n "$missing" ] || return 0
+  [ -n "$missing$lacking" ] || return 0
   manager=
   for candidate in apt-get dnf pacman zypper apk; do
     if have "$candidate"; then manager=$candidate; break; fi
   done
   if [ "$packages" = no ] || [ -z "$manager" ]; then
-    say "Bloodman needs these tools, which are missing:$missing"
+    [ -z "$missing" ] || say "Bloodman needs these tools, which are missing:$missing"
     return 0
   fi
+  [ "$manager" != apt-get ] || (as_root apt-get update -qq) || say "apt-get could not get new package lists"
   wanted=
   for tool in $missing; do wanted="$wanted $(package_of "$manager" "$tool")"; done
-  say "Installing with $manager:$wanted"
   # shellcheck disable=SC2086  # a list of package names
-  case "$manager" in
-    apt-get) as_root apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $wanted ;;
-    dnf) as_root dnf install -y $wanted ;;
-    pacman) as_root pacman -S --needed --noconfirm $wanted ;;
-    zypper) as_root zypper --non-interactive install $wanted ;;
-    apk) as_root apk add $wanted ;;
-  esac || die "$manager could not install:$wanted. Bloodman was not installed. Install the tools yourself, or use --no-packages"
+  [ -z "$wanted" ] || add_packages $wanted ||
+    die "$manager could not install:$wanted. Bloodman was not installed. Install the tools yourself, or use --no-packages"
+  # One by one, because Bloodman works with sudo where a system does not have them.
+  for tool in $lacking; do
+    have "$tool" || (add_packages "$(package_of "$manager" "$tool")") || say "$manager did not install $tool"
+  done
+}
+
+# Ubuntu lets only programs with a profile make user namespaces, which running without root needs.
+allow_namespaces() {
+  [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || return 0
+  case "$dir" in
+    *[!0-9A-Za-z/._-]*) return 1 ;;
+    /usr/bin | /usr/local/bin) cp "$work/$name/apparmor-profile" "$work/profile" ;;
+    *) sed "s|^profile bloodman [^ ]*|profile bloodman $dir/bloodman|" "$work/$name/apparmor-profile" > "$work/profile" ;;
+  esac
+  say "Adding the AppArmor profile /etc/apparmor.d/bloodman"
+  as_root install -m 644 "$work/profile" /etc/apparmor.d/bloodman && as_root apparmor_parser -r /etc/apparmor.d/bloodman
+}
+
+# Sets `obstacle` to what keeps Bloodman from running without root, or to nothing.
+find_obstacle() {
+  obstacle=
+  if [ "$person" = root ]; then obstacle="you are root"; return; fi
+  (allow_namespaces) || { obstacle="the AppArmor profile could not be added"; return; }
+  find_missing
+  if [ -n "$lacking" ]; then obstacle="these tools are missing:$lacking"; return; fi
+  for file in /etc/subuid /etc/subgid; do
+    grep -q -e "^$person:" -e "^$(id -u "$person"):" "$file" 2>/dev/null ||
+      { obstacle="$file has no line for $person"; return; }
+  done
 }
 
 on_linux() {
@@ -124,6 +172,10 @@ on_linux() {
   dir=${BLOODMAN_INSTALL_DIR:-/usr/local/bin}
   [ ! -d "$dir/bloodman" ] || die "$dir/bloodman is a directory"
 
+  page=https://github.com/juanpalopez/bloodman/blob/main/docs/install.md
+  # Whoever will use Bloodman, also where they started this script with sudo.
+  person=${SUDO_USER:-$(id -un)}
+
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   trap 'exit 130' INT
@@ -140,11 +192,12 @@ on_linux() {
   [ "${#expected}" -eq 64 ] || die "SHA256SUMS has no single entry for $name.tar.gz"
   actual=$(sha256_of "$work/$name.tar.gz")
   [ "$actual" = "$expected" ] || die "the SHA-256 of $name.tar.gz is $actual, expected $expected; nothing was installed"
-  tar -xzf "$work/$name.tar.gz" -C "$work" "$name/bloodman"
+  tar -xzf "$work/$name.tar.gz" -C "$work" "$name/bloodman" "$name/apparmor-profile"
 
   install_packages
 
   # Copy beside the old program and rename, so that there is a whole program at every moment.
+  mkdir -p "$dir" 2>/dev/null || :
   if [ -d "$dir" ] && [ -w "$dir" ]; then root=; else root=as_root; fi
   $root mkdir -p "$dir"
   $root install -m 755 "$work/$name/bloodman" "$dir/.bloodman.new"
@@ -156,15 +209,22 @@ on_linux() {
   $root mv -f "$dir/.bloodman.new" "$dir/bloodman"
 
   say "Installed $installed to $dir/bloodman"
+  find_obstacle
   sudo=
-  [ "$(id -u)" -eq 0 ] || sudo="sudo "
   program=bloodman
-  # Some systems leave /usr/local/bin out of the PATH that sudo uses.
-  found=$(as_root sh -c 'command -v bloodman' 2>/dev/null) || found=
+  if [ -z "$obstacle" ] || [ "$person" = root ]; then
+    found=$(command -v bloodman) || found=
+  else
+    sudo="sudo "
+    say "Without root it does not run yet, because $obstacle. See $page#without-root"
+    # Some systems leave /usr/local/bin out of the PATH that sudo uses.
+    found=$(as_root sh -c 'command -v bloodman' 2>/dev/null) || found=
+  fi
   [ "$found" = "$dir/bloodman" ] || program=$dir/bloodman
   say "Try it: $sudo$program run --rm alpine echo hello"
   if [ "$sandboxes" = yes ]; then
-    have_kernel || say "Sandboxes also need a Linux kernel with its modules, and Bloodman finds none here; see https://github.com/juanpalopez/bloodman/blob/main/docs/install.md#a-kernel-for-sandboxes"
+    have_kernel || say "Sandboxes also need a Linux kernel with its modules, and Bloodman finds none here; see $page#a-kernel-for-sandboxes"
+    [ -n "$obstacle" ] || say "For sandboxes without sudo, see $page#sandboxes-without-root"
   fi
 }
 
