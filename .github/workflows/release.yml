@@ -140,6 +140,10 @@ jobs:
           path: release
       - name: Install as a normal user, and run the container that it says to try
         run: |
+          # Anyone may write to it on GitHub's machines, which is not so on an installed system.
+          ls -ld /usr/local/bin
+          sudo chown root:root / /usr /usr/local /usr/local/bin
+          sudo chmod go-w / /usr /usr/local /usr/local/bin
           sh < release/install.sh | tee said
           try=$(sed -n 's/^Try it: //p' said)
           # Ubuntu 22.04 has no package for the network without root, so there it has to say sudo.

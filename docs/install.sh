@@ -17,7 +17,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 usage() {
   say "usage: install.sh [--sandboxes] [--no-packages]"
   say "  --sandboxes    also install what agent sandboxes need (QEMU and e2fsprogs)"
-  say "  --no-packages  install only Bloodman, and name the tools that are missing"
+  say "  --no-packages  install only Bloodman, and name what is missing"
 }
 
 sha256_of() {
@@ -132,27 +132,48 @@ install_packages() {
   done
 }
 
-# Ubuntu lets only programs with a profile make user namespaces, which running without root needs.
+# Whether only root can change the program: it and every folder above it are root's.
+only_root_changes_it() {
+  place=$dir/bloodman
+  while :; do
+    [ -n "$(find "$place" -maxdepth 0 -user 0 ! -perm /022)" ] || return 1
+    [ "$place" != / ] || return 0
+    place=$(dirname "$place")
+  done
+}
+
+# Ubuntu lets only programs with a profile make user namespaces, which running without root needs. Sets
+# `obstacle` if that does not work out.
 allow_namespaces() {
   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || return 0
+  profile=/etc/apparmor.d/bloodman
+  if [ "$packages" = no ]; then
+    [ -e "$profile" ] || obstacle="--no-packages also leaves out the AppArmor profile"
+    return 0
+  fi
+  # Otherwise any program could take its place, and with it the right that Ubuntu withholds.
+  only_root_changes_it || { obstacle="others than root can change $dir/bloodman, so it gets no AppArmor profile"; return 0; }
   case "$dir" in
-    *[!0-9A-Za-z/._-]*) return 1 ;;
+    *[!0-9A-Za-z/._-]*) obstacle="the AppArmor profile can't name the folder $dir"; return 0 ;;
     /usr/bin | /usr/local/bin) cp "$work/$name/apparmor-profile" "$work/profile" ;;
     *) sed "s|^profile bloodman [^ ]*|profile bloodman $dir/bloodman|" "$work/$name/apparmor-profile" > "$work/profile" ;;
   esac
-  say "Adding the AppArmor profile /etc/apparmor.d/bloodman"
-  as_root install -m 644 "$work/profile" /etc/apparmor.d/bloodman && as_root apparmor_parser -r /etc/apparmor.d/bloodman
+  say "Adding the AppArmor profile $profile"
+  # Read it once without loading it, so that no broken file gets in.
+  (as_root apparmor_parser -Q -K "$work/profile" && as_root install -m 644 "$work/profile" "$profile" && as_root apparmor_parser -r "$profile") ||
+    obstacle="the AppArmor profile could not be added"
 }
 
 # Sets `obstacle` to what keeps Bloodman from running without root, or to nothing.
 find_obstacle() {
   obstacle=
   if [ "$person" = root ]; then obstacle="you are root"; return; fi
-  (allow_namespaces) || { obstacle="the AppArmor profile could not be added"; return; }
+  allow_namespaces
+  [ -z "$obstacle" ] || return 0
   find_missing
   if [ -n "$lacking" ]; then obstacle="these tools are missing:$lacking"; return; fi
   for file in /etc/subuid /etc/subgid; do
-    grep -q -e "^$person:" -e "^$(id -u "$person"):" "$file" 2>/dev/null ||
+    awk -F: -v name="$person" -v id="$(id -u "$person")" '$1 == name || $1 == id { found = 1 } END { exit !found }' "$file" 2>/dev/null ||
       { obstacle="$file has no line for $person"; return; }
   done
 }
@@ -170,6 +191,7 @@ on_linux() {
   esac
   base=${BLOODMAN_BASE_URL:-$base}
   dir=${BLOODMAN_INSTALL_DIR:-/usr/local/bin}
+  case "$dir" in /*) ;; *) die "BLOODMAN_INSTALL_DIR has to start with /, and '$dir' does not" ;; esac
   [ ! -d "$dir/bloodman" ] || die "$dir/bloodman is a directory"
 
   page=https://github.com/juanpalopez/bloodman/blob/main/docs/install.md
@@ -200,6 +222,7 @@ on_linux() {
   mkdir -p "$dir" 2>/dev/null || :
   if [ -d "$dir" ] && [ -w "$dir" ]; then root=; else root=as_root; fi
   $root mkdir -p "$dir"
+  dir=$(cd -P "$dir" && pwd -P) || die "$dir cannot be opened"
   $root install -m 755 "$work/$name/bloodman" "$dir/.bloodman.new"
   # Run it before replacing anything, so an unsupported machine keeps the version it has.
   installed=$("$dir/.bloodman.new" --version) || {
