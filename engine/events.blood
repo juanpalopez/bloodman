@@ -68,7 +68,7 @@ pub struct EventWishes {
 pub fn parse_moment(word: str, now: i64) -> i64 fails { Trouble } {
     if word == "now" { return now }
     if (try std.time.parse_rfc3339(word)).ok() is .Some(t) { return nanos_of(t) }
-    now - (parse_span(word) catch { Trouble { .. } => fail trouble("\"$word\" is not a time: write how long ago, such as 10m, or 2027-01-01T12:00:00Z, or now") })
+    now - (parse_span(word) catch { Trouble { .. } => fail misuse("\"$word\" is not a time: write how long ago, such as 10m, or 2027-01-01T12:00:00Z, or now") })
 }
 
 pub fn event_fits(v: Event, w: EventWishes) -> bool {
@@ -129,13 +129,13 @@ priv fn read_rest(fd: i32, mut left: std.bytes.Bytes) needs { System } {
 
 pub fn events_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "json", "since until filter", "f=filter", 99)?
-    if !w.rest.is_empty() { fail trouble("events takes only options; to see one container, use --filter container=${w.rest[0]}") }
+    if !w.rest.is_empty() { fail misuse("events takes only options; to see one container, use --filter container=${w.rest[0]}") }
     let now = nanos_now()
     let wishes = EventWishes { since: if w.get("since") == "" { now } else { parse_moment(w.get("since"), now)? } }
     if w.get("until") != "" { wishes.until = .Some(parse_moment(w.get("until"), now)?) }
     for f in w.all("filter") {
         let eq = f.find("=") ?? 0
-        if !"kind type event action container image label".split(" ").contains(f[..eq]) { fail trouble("--filter \"$f\" should be container=, event=, kind=, image= or label=, and a value") }
+        if !"kind type event action container image label".split(" ").contains(f[..eq]) { fail misuse("--filter \"$f\" should be container=, event=, kind=, image= or label=, and a value") }
         wishes.filters.push((f[..eq].clone(), f[eq + 1..].clone()))
     }
     let path = "${e.data}/events"

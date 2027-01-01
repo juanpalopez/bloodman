@@ -51,7 +51,7 @@ priv struct Builder {
 
 pub fn build_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, BUILD_FLAGS, BUILD_VALUES, BUILD_SHORT, 99)?
-    if w.rest.len() != 1 { fail trouble("build takes one directory, often just a dot: bloodman build -t NAME .") }
+    if w.rest.len() != 1 { fail misuse("build takes one directory, often just a dot: bloodman build -t NAME .") }
     let names = [parse_image(t)? for t in w.all("tag")]
     for n in names { if is_digest(n.reference) { fail trouble("--tag ${n.full}: a digest cannot be chosen") } }
     if w.all("platform").len() > 1 || w.get("platform").contains(",") { fail trouble("build makes an image for one platform at a time") }
@@ -157,7 +157,7 @@ priv fn read_within(root: i32, name: str) -> Option<str> needs { System } fails 
     } }
     defer close_fd(fd)
     let facts = facts_at(fd, "") catch { std.os.Errno { code } => fail trouble("read $name: ${why(code)}") }
-    if facts.kind() != '0' { fail trouble("$name is not a file") }
+    if facts.kind() != '0' { fail misuse("$name is not a file") }
     .Some(std.sys.Fs.read_text("/proc/self/fd/$fd") catch { _ => fail trouble("cannot read $name as text") })
 }
 
@@ -354,11 +354,11 @@ priv fn shown_list(words: Vec<str>) -> str { std.json.encode(words) }
 pub fn exposed_ports(word: str) -> Vec<str> fails { Trouble } {
     let p = word.split("/")
     let kind = if p.len() == 1 { "tcp" } else { p[1].lower() }
-    if p.len() > 2 || (kind != "tcp" && kind != "udp" && kind != "sctp") { fail trouble("\"$word\" should look like 80 or 53/udp") }
+    if p.len() > 2 || (kind != "tcp" && kind != "udp" && kind != "sctp") { fail misuse("\"$word\" should look like 80 or 53/udp") }
     let ends = p[0].split("-")
     let low = port_number(ends[0])?
     let high = if ends.len() == 2 { port_number(ends[1])? } else { low }
-    if ends.len() > 2 || high < low { fail trouble("\"$word\" should look like 80, 53/udp or 8000-8010") }
+    if ends.len() > 2 || high < low { fail misuse("\"$word\" should look like 80, 53/udp or 8000-8010") }
     ["$n/$kind" for n in low.to_u64()..high.to_u64() + 1]
 }
 
@@ -370,10 +370,10 @@ pub fn parse_duration(word: str) -> i64 fails { Trouble } {
     while i < b.len() {
         let from = i
         while i < b.len() && ((b[i] >= '0' && b[i] <= '9') || b[i] == '.') { i += 1 }
-        let n = std.num.parse_f64(word[from..i]) catch { _ => fail trouble("\"$word\" is not a time such as 30s or 1m30s") }
+        let n = std.num.parse_f64(word[from..i]) catch { _ => fail misuse("\"$word\" is not a time such as 30s or 1m30s") }
         let at = i
         while i < b.len() && b[i] >= 'a' && b[i] <= 'z' { i += 1 }
-        let unit = match word[at..i].clone() { "ns" => 1.0, "us" => 1e3, "ms" => 1e6, "s" => 1e9, "m" => 6e10, "h" => 3.6e12, _ => fail trouble("\"$word\" is not a time such as 30s or 1m30s") }
+        let unit = match word[at..i].clone() { "ns" => 1.0, "us" => 1e3, "ms" => 1e6, "s" => 1e9, "m" => 6e10, "h" => 3.6e12, _ => fail misuse("\"$word\" is not a time such as 30s or 1m30s") }
         if n * unit > 1e17 { fail trouble("\"$word\" is too long a time") }
         total += (n * unit).to_i64()
     }
@@ -395,7 +395,7 @@ priv fn parse_health(m: Made, s: Step) -> Healthcheck fails { Trouble } {
     }
     let first = s.text.split(" ")[0].upper()
     if first == "NONE" { h.test_words = ["NONE"]; return h }
-    if first != "CMD" { fail trouble("should look like HEALTHCHECK CMD command, or HEALTHCHECK NONE") }
+    if first != "CMD" { fail misuse("should look like HEALTHCHECK CMD command, or HEALTHCHECK NONE") }
     let rest = s.text[3..].trim().clone()
     if rest == "" { fail trouble("CMD needs a command") }
     h.test_words = if json_words(rest) is .Some(l) { joined(["CMD"], l) } else if m.config.config.shell.is_empty() { ["CMD-SHELL", rest] } else { joined(joined(["CMD"], m.shell()), [rest]) }
@@ -601,7 +601,7 @@ priv fn download(url: str, into: str) needs { System } fails { Trouble } {
 priv fn check_sum(s: Step, file: str) needs { System } fails { Trouble } {
     let want = s.flag("checksum")
     if want == "" { return }
-    if !is_digest(want) { fail trouble("--checksum should look like sha256:...") }
+    if !is_digest(want) { fail misuse("--checksum should look like sha256:...") }
     let got = digest_of_file(file)?
     if got != want { fail trouble("the download has the digest $got, and not $want") }
 }

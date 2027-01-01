@@ -64,7 +64,7 @@ pub fn parse_size(word: str) -> i64 fails { Trouble } {
         if low.ends_with(letter) { unit = size; low = low[..low.len() - 1].clone(); break }
     }
     let n = number(low, "size")?
-    if n == 0 || n > 1 << 30 && unit > 1 << 20 { fail trouble("\"$word\" is not a sensible size") }
+    if n == 0 || n > 1 << 30 && unit > 1 << 20 { fail misuse("\"$word\" is not a sensible size") }
     (n * unit).to_i64()
 }
 
@@ -77,7 +77,7 @@ pub fn parse_cpus(word: str) -> i64 fails { Trouble } {
         let digits = "${parts[1]}00000"[..5].clone()
         rest = number(digits, "cpu")?
     }
-    if parts.len() > 2 || whole > 100_000 || whole * 100_000 + rest < 1000 { fail trouble("\"$word\" is not a number of CPUs") }
+    if parts.len() > 2 || whole > 100_000 || whole * 100_000 + rest < 1000 { fail misuse("\"$word\" is not a number of CPUs") }
     (whole * 100_000 + rest).to_i64()
 }
 
@@ -89,7 +89,7 @@ pub fn parse_volume(word: str) -> Volume fails { Trouble } {
     // A place inside alone gets a volume of its own, whose name comes with the container.
     if p.len() == 1 && word.starts_with("/") && word != "/" { return Volume { source: "", target: word.clone(), read_only: false } }
     let bad = p.len() < 2 || p.len() > 3 || p[0] == "" || !p[1].starts_with("/") || p[1] == "/"
-    if bad || (p.len() == 3 && p[2] != "ro" && p[2] != "rw") { fail trouble("\"$word\" should look like /here:/there or name:/there, with :ro to keep it from being changed") }
+    if bad || (p.len() == 3 && p[2] != "ro" && p[2] != "rw") { fail misuse("\"$word\" should look like /here:/there or name:/there, with :ro to keep it from being changed") }
     if !p[0].starts_with("/") && !p[0].starts_with(".") { check_id(p[0])? }
     Volume { source: p[0].clone(), target: p[1].clone(), read_only: p.len() == 3 && p[2] == "ro" }
 }
@@ -148,7 +148,7 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
     for v in c.defaults.env { add_env(mut env, v) }
     for v in w.env { add_env(mut env, v) }
     let cwd = if w.cwd != "" { w.cwd.clone() } else if c.defaults.cwd != "" { c.defaults.cwd.clone() } else { "/" }
-    if !cwd.starts_with("/") { fail trouble("the working directory \"$cwd\" is not an absolute path") }
+    if !cwd.starts_with("/") { fail misuse("the working directory \"$cwd\" is not an absolute path") }
     let caps = choose_caps(if w.privileged { ["ALL"] } else { w.cap_add.clone() }, w.cap_drop)?
     if w.privileged || w.cap_add.contains("ALL") { caps = held_caps(caps) }
     let plain = user.uid != 0
@@ -229,7 +229,7 @@ priv fn limit_value(t: str) -> u64 fails { Trouble } { if t == "-1" || t == "unl
 /// Reads `NAME=SOFT[:HARD]`.
 pub fn parse_ulimit(word: str) -> Rlimit fails { Trouble } {
     let p = word.split("=")
-    if p.len() != 2 || p[0] == "" { fail trouble("\"$word\" should look like nofile=1024:4096") }
+    if p.len() != 2 || p[0] == "" { fail misuse("\"$word\" should look like nofile=1024:4096") }
     let n = p[1].split(":")
     let soft = limit_value(n[0])?
     let hard = if n.len() > 1 { limit_value(n[1])? } else { soft }
@@ -240,7 +240,7 @@ pub fn parse_ulimit(word: str) -> Rlimit fails { Trouble } {
 /// The line in /etc/hosts for `NAME:ADDRESS`.
 pub fn hosts_line(word: str) -> str fails { Trouble } {
     let p = word.split(":")
-    if p.len() != 2 || p[0] == "" || p[0].contains(" ") || p[0].contains("\n") { fail trouble("\"$word\" should look like name:1.2.3.4") }
+    if p.len() != 2 || p[0] == "" || p[0].contains(" ") || p[0].contains("\n") { fail misuse("\"$word\" should look like name:1.2.3.4") }
     let _ = address_bits(p[1])?
     "${p[1]}\t${p[0]}\n"
 }
@@ -249,7 +249,7 @@ pub fn hosts_line(word: str) -> str fails { Trouble } {
 priv fn named_device(word: str) -> (Device, str) needs { System } fails { Trouble } {
     let p = word.split(":")
     let facts = must_run(["stat", "-L", "-c", "%F|%Hr|%Lr|%a|%u|%g", p[0].clone()])?.trim().split("|")
-    if !facts[0].contains("special") { fail trouble("${p[0]} is not a device") }
+    if !facts[0].contains("special") { fail misuse("${p[0]} is not a device") }
     let access = if p.len() > 2 { p[2].clone() } else { "rwm" }
     for x in std.bytes.of_str(access) { if x != 'r' && x != 'w' && x != 'm' { fail trouble("\"$word\": what may be done with a device is some of rwm") } }
     (Device {

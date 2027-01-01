@@ -92,7 +92,7 @@ pub fn usual_size() -> (i64, u64) needs { System } {
 /// A program that Homebrew may have installed where this shell does not look.
 pub fn mac_tool(name: str) -> str needs { System } fails { Trouble } {
     find_program(name, ["PATH=${std.sys.Env.var("PATH") ?? ""}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) catch {
-        Trouble { .. } => fail trouble("Bloodman needs QEMU on a Mac, and $name is not there; install it with: brew install qemu"),
+        Trouble { .. } => fail problem("program_missing", "Bloodman needs QEMU on a Mac, and $name is not there; install it with: brew install qemu"),
     }
 }
 
@@ -240,7 +240,7 @@ pub fn need_machine(e: Engine) needs { System } fails { Trouble } {
 
 priv fn wait_machine(e: Engine) needs { System } fails { Trouble } {
     let dir = machine_dir(e)
-    if !answers_soon(e, machine_place(e)) { fail trouble("the Linux machine did not start: ${last_words("$dir/log")}") }
+    if !answers_soon(e, machine_place(e)) { fail problem("machine_failed", "the Linux machine did not start: ${last_words("$dir/log")}") }
     save_text("$dir/made", "")?
     save_text("$dir/run/ready", "")?
 }
@@ -283,6 +283,7 @@ pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bo
     if logins != "" { env.push("$LOGINS=$logins") }
     for m in more { env.push(m.clone()) }
     for p in proxy_settings() { env.push(p.clone()) }
+    if e.voice.json { env.push("BLOODMAN_JSON=1") }
     let code = run_at(e, machine_place(e), Request { args: joined(["/usr/local/bin/bloodman"], args), env, cwd: "/", tty, patient }, input)?
     // The older program in there may not know what this one asks for.
     if code != 0 && !is_current(e) { std.sys.Stdio.eprintln("bloodman: the Linux machine still runs the version from before the update, because something runs in it. bloodman machine stop ends that, and the next command starts the new one") }

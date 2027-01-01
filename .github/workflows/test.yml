@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [engine, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad, platform]
+        test: [engine, answers, build, docker, systemd, podman, containerd, sandbox, agent, files, networks, compose, events, kubernetes, nomad, platform]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -146,7 +146,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [engine, build, sandbox, agent, podman, files, networks, compose, events]
+        test: [engine, answers, build, sandbox, agent, podman, files, networks, compose, events]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

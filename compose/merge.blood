@@ -30,7 +30,7 @@ priv const MAY_BE_WORD: str = "env_file dns dns_search tmpfs"
 
 /// A service in the one form of the several that Compose allows, and with full paths, so that two can be merged.
 pub fn same_form(service: Tree, dir: str, home: str) -> Tree fails { Trouble } {
-    let .Map(all) = service else { fail trouble("a service should be a map, with image: and its settings") }
+    let .Map(all) = service else { fail problem("bad_file", "a service should be a map, with image: and its settings") }
     let out: Vec<(str, Tree)> = []
     for (key, v) in all {
         let bare = key.replace("!override ", "")
@@ -63,7 +63,7 @@ pub fn same_form(service: Tree, dir: str, home: str) -> Tree fails { Trouble } {
 /// What `build:` says, as a map in which the directory has its full path.
 priv fn build_form(v: Tree, dir: str, home: str) -> Tree fails { Trouble } {
     let t = if v is .Word(w) { Tree.Map([("context", .Word(w.clone()))]) } else { v.clone() }
-    if !(t is .Map(_)) { fail trouble("build should be a directory, or a map with context:") }
+    if !(t is .Map(_)) { fail problem("bad_file", "build should be a directory, or a map with context:") }
     for key in ["args", "labels"] {
         let .List(_) = t.at(key) else { continue }
         let pairs: Vec<(str, Tree)> = []

@@ -50,6 +50,7 @@ class Server:
 
     def end(self, n):
         r = self.get(n)["result"]
+        self.data = r.get("structuredContent")
         return r["isError"], r["content"][0]["text"]
 
     def call(self, tool, **args):
@@ -119,6 +120,11 @@ for tool in ["sandbox_exec", "sandbox_remove"]:
     has(f"{tool} not by ID either", "there is no sandbox", s.call(tool, sandbox=other, command="id")[1])
 check("options as an image", True, s.call("sandbox_start", image="--share-git", name="x")[0])
 has("options as a name", "is taken", s.call("sandbox_start", image="alpine", name="theirs")[1])
+check("a failure as JSON", (False, "name_taken"), (s.data["ok"], s.data["error"]))
+s.call("sandbox_exec", sandbox="nope", command="id")
+check("with the sandboxes that there are", ("sandbox_not_found", [("one", "running")], 2), (s.data["error"], [(x["name"], x["status"]) for x in s.data["state"]["sandboxes"]], s.data["state"]["most"]))
+s.call("sandbox_list")
+check("the list as JSON", [("one", "running", BOX + "/work", [])], [(x["name"], x["status"], x["workspace"], x["hosts"]) for x in s.data["sandboxes"]])
 has("a name like an ID", "could be an ID", s.call("sandbox_start", image="alpine", name=other[:6])[1])
 has("a name too long for a host", "longer than 63", s.call("sandbox_start", image="alpine", name="x" * 64)[1])
 has("a name with a path", "invalid container ID", s.call("sandbox_start", image="alpine", name="../x")[1])
@@ -145,7 +151,8 @@ both = [s.begin("sandbox_start", image="alpine", name=f"more{i}") for i in range
 check("no more than allowed, at the same time too", [False, True], sorted(s.end(n)[0] for n in both))
 if KERNEL:
     broken = Server("--kernel", "/etc/hostname", "--max", "1")
-    check("a start that fails", True, broken.call("sandbox_start", image="alpine", name="broken")[0])
+    error, text = broken.call("sandbox_start", image="alpine", name="broken")
+    check("a start that fails", (True, False), (error, text.startswith("{")))
     has("takes no place", "There are no sandboxes", broken.call("sandbox_list")[1])
     broken.p.stdin.close()
 strict = Server("--max", "3")

@@ -79,3 +79,72 @@ test "the tools are valid JSON" {
     assert std.json.Value.parse(tool_list(l))?.len() == 4
     assert json_text("a\"\n") == "\"a\\\"\\n\""
 }
+
+test "the guide has the pages of docs" {
+    provide { System } {
+        for t in TOPICS.split(" ") {
+            // If this fails: python3 tools/guide.py
+            assert page_of(t) == std.sys.Fs.read_text("docs/$t.md")?
+            let p = read_page(page_of(t))
+            assert p.title != "" && p.about != "" && p.text.starts_with("# ")
+        }
+    }
+}
+
+test "the guide finds a part of a page" {
+    let text = "# A\n\n## Run it\n\none\n\n```bash\n## no heading\n```\n\n### More\n\ntwo\n\n## Exit codes\n\nthree"
+    assert sections_of(text) == ["Run it", "More", "Exit codes"]
+    assert section_of(text, "run") == .Some("## Run it\n\none\n\n```bash\n## no heading\n```\n\n### More\n\ntwo")
+    assert section_of(text, "codes") == .Some("## Exit codes\n\nthree")
+    assert section_of(text, "nothing") is .None
+    for c in COMMANDS.split(" ") {
+        let w = guide_for(c).split(" ")
+        if w.len() == 3 { assert section_of(read_page(page_of(w[1])).text, w[2]) is .Some(_) } else { assert c == "oci" }
+    }
+}
+
+test "how a call wants its answers" {
+    assert voice_of(["--json", "stop", "web"], "bloodman", "") == Voice { json: true, call: "stop" }
+    assert voice_of(["--data", "/x", "run", "--json"], "bloodman", "") == Voice { call: "run" }
+    assert voice_of(["ps"], "bloodman", "1").json
+    assert !voice_of(["ps"], "bloodman", "0").json
+    assert voice_of(["compose", "-f", "up.yaml", "down"], "bloodman", "").call == "compose down"
+    assert voice_of(["network", "ls"], "bloodman", "").call == "network ls"
+    // What Docker and containerd read stays as runc's.
+    for v in [voice_of(["--json", "oci", "state", "x"], "bloodman", "1"), voice_of(["state", "x"], "bloodman-runc", "1")] { assert v.plain && !v.json }
+    assert listed_as_json(voice_of(["--json", "ps"], "bloodman", ""), ["ps", "-a"]) == ["ps", "-a", "--json"]
+    assert listed_as_json(voice_of(["--json", "ps"], "bloodman", ""), ["ps", "--yaml"]) == ["ps", "--yaml"]
+    assert listed_as_json(voice_of(["--json", "run"], "bloodman", ""), ["run", "x"]) == ["run", "x"]
+}
+
+test "a failure as text and as JSON" {
+    let t = Trouble { what: "web runs\n\u{1b}[2J", kind: "still_running", now: "web is running", state: "{\"name\":\"web\"}", next: ["bloodman stop web"] }
+    let v = Voice { json: true, call: "rm" }
+    let line = trouble_json(v, t, 1)
+    assert !line.contains("\n") && !line.contains("\u{1b}")
+    let read = std.json.Value.parse(line)?
+    assert text_at(read, ["error"]) == .Some("still_running")
+    assert text_at(read, ["state", "name"]) == .Some("web")
+    assert text_at(read, ["guide"]) == .Some("bloodman guide commands container")
+    let .Some(back) = told_trouble("getting 2 layers\n$line\n") else { assert false; return }
+    assert back.kind == "still_running"
+    assert told_trouble("{\"error\":\"x\",\"message\":\"y\"}") is .None
+    assert told_trouble("no JSON") is .None
+    let plain = Trouble { what: "no web; see bloodman ps -a", next: ["bloodman ps -a", "bloodman rm web"], now: "x" }
+    assert trouble_text(Voice {}, plain) == "bloodman: no web; see bloodman ps -a\n  now:  x\n  next: bloodman rm web"
+    assert trouble_text(Voice { plain: true }, plain) == "bloodman: no web; see bloodman ps -a"
+}
+
+test "kinds of failure that come as text" {
+    assert kind_of(trouble("exec: \"x\": executable file not found in $$PATH")) == "program_not_found"
+    assert kind_of(trouble("exec: \"x\": permission denied")) == "program_not_runnable"
+    assert kind_of(trouble("listen on port 80: Address already in use")) == "port_taken"
+    assert kind_of(trouble("listen on port 80: Permission denied")) == "failed"
+}
+
+test "words that were meant" {
+    assert similar("sotp", COMMANDS.split(" ")) == ["stop"]
+    assert similar("--nmae", ["--name", "--network"]) == ["--name"]
+    assert similar("frobnicate", COMMANDS.split(" ")) == []
+    assert similar("", COMMANDS.split(" ")) == []
+}

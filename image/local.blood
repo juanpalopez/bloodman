@@ -82,14 +82,14 @@ pub fn image_by_id(data: str, word: str) -> Option<Image> needs { System } fails
     let out: Option<Image> = .None
     for i in all_images(data) {
         if !i.id.starts_with("sha256:$id") { continue }
-        if out is .Some(o) { if o.id != i.id { fail trouble("more than one image starts with $word") } }
+        if out is .Some(o) { if o.id != i.id { fail problem("ambiguous_name", "more than one image starts with $word") } }
         out = .Some(i.clone())
     }
     out
 }
 
 pub fn known_image(data: str, word: str) -> Image needs { System } fails { Trouble } {
-    let .Some(i) = local_image(data, word)? else { fail trouble("there is no image $word here") }
+    let .Some(i) = local_image(data, word)? else { fail problem("image_not_found", "there is no image $word here", ["bloodman images", "bloodman pull $word"]) }
     i
 }
 
@@ -151,7 +151,7 @@ pub fn clear_layers(data: str, used: Vec<str>) -> u64 needs { System } fails { T
     close_fd(lock)
     let alone = open_fd("$data/layers.lock", O_RDWR | O_CREAT)?
     defer close_fd(alone)
-    if !try_lock_fd(alone) { fail trouble("something is being pulled, built or pushed now; try again when it is done") }
+    if !try_lock_fd(alone) { fail problem("busy", "something is being pulled, built or pushed now; try again when it is done") }
     for d in ["cache", "cache-mounts"] { std.sys.Fs.remove_tree("$data/$d") ?? () }
     for f in std.sys.Fs.list("$data/tmp") ?? [] {
         // Only what these commands left behind when they were ended. Others work in there too.

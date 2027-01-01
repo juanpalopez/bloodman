@@ -95,7 +95,7 @@ pub fn parse_dockerfile(text: str) -> Dockerfile fails { Trouble } {
         let key = word[..at].trim().lower()
         let value = word[at + 1..].trim().clone()
         if key == "escape" {
-            if value != "\\" && value != "`" { fail trouble("line ${i + 1}: the escape character is \\ or `, and not $value") }
+            if value != "\\" && value != "`" { fail problem("bad_file", "line ${i + 1}: the escape character is \\ or `, and not $value") }
             d.escape = value.byte(0)
         } else if key != "syntax" && key != "check" { break }
         i += 1
@@ -122,7 +122,7 @@ pub fn parse_dockerfile(text: str) -> Dockerfile fails { Trouble } {
             for (name, tabs, expand) in named_docs(step.text, d.escape) {
                 let doc = HereDoc { name: name.clone(), raw: "", body: "", expand }
                 loop {
-                    if i >= lines.len() { fail trouble("line $line: the text after <<$name has no end; a line with only $name ends it") }
+                    if i >= lines.len() { fail problem("bad_file", "line $line: the text after <<$name has no end; a line with only $name ends it") }
                     let l = lines[i].clone()
                     i += 1
                     doc.raw.push("$l\n")
@@ -135,7 +135,7 @@ pub fn parse_dockerfile(text: str) -> Dockerfile fails { Trouble } {
         }
         d.steps.push(move step)
     }
-    if d.steps.is_empty() { fail trouble("the Dockerfile has no instructions") }
+    if d.steps.is_empty() { fail problem("bad_file", "the Dockerfile has no instructions") }
     d
 }
 
@@ -146,7 +146,7 @@ pub fn parse_step(whole: str, line: u64, escape: u8) -> Step fails { Trouble } {
     let b = std.bytes.of_str(text)
     while at < b.len() && !is_blank(b[at]) { at += 1 }
     let name = text[..at].upper()
-    if !KNOWN.split(" ").contains(name) { fail trouble("line $line: there is no instruction ${text[..at]}") }
+    if !KNOWN.split(" ").contains(name) { fail problem("bad_file", "line $line: there is no instruction ${text[..at]}") }
     let rest = text[at..].trim().clone()
     let flags: Vec<(str, str)> = []
     while rest.starts_with("--") && "ADD COPY FROM HEALTHCHECK RUN".split(" ").contains(name) {
@@ -157,7 +157,7 @@ pub fn parse_step(whole: str, line: u64, escape: u8) -> Step fails { Trouble } {
         let value = if eq < word.len() { word[eq + 1..].clone() } else { "true" }
         flags.push((word[2..eq].clone(), value.replace("\"", "")))
     }
-    if rest == "" { fail trouble("line $line: $name needs something after it") }
+    if rest == "" { fail problem("bad_file", "line $line: $name needs something after it") }
     Step { line, name, flags, list: json_words(rest), text: rest.clone() }
 }
 
@@ -167,7 +167,7 @@ pub fn Step.flag(s: Step, name: str) -> str {
 }
 
 pub fn Step.only_flags(s: Step, known: str) fails { Trouble } {
-    for (n, _) in s.flags { if !known.split(" ").contains(n) { fail trouble("line ${s.line}: ${s.name} --$n is not supported") } }
+    for (n, _) in s.flags { if !known.split(" ").contains(n) { fail problem("bad_file", "line ${s.line}: ${s.name} --$n is not supported") } }
 }
 
 /// The instruction on one line, for people and for the history of the image.
@@ -196,11 +196,11 @@ priv fn Swell.run(mut s: Swell, vars: Map<str, str>, until: u8, mut out: std.byt
         if until != 0 && c == until { return }
         if c == '\'' {
             while s.at < b.len() && b[s.at] != '\'' { out.push_bytes([b[s.at]]); s.at += 1 }
-            if s.at >= b.len() { fail trouble("a quote (') has no end") }
+            if s.at >= b.len() { fail problem("bad_file", "a quote (') has no end") }
             s.at += 1
         } else if c == '"' {
             loop {
-                if s.at >= b.len() { fail trouble("a quote (\") has no end") }
+                if s.at >= b.len() { fail problem("bad_file", "a quote (\") has no end") }
                 let q = b[s.at]
                 s.at += 1
                 if q == '"' { break }
@@ -212,7 +212,7 @@ priv fn Swell.run(mut s: Swell, vars: Map<str, str>, until: u8, mut out: std.byt
         else if c == s.escape { if s.at < b.len() { out.push_bytes([b[s.at]]); s.at += 1 } }
         else { out.push_bytes([c]) }
     }
-    if until != 0 { fail trouble("a variable with $${ has no }") }
+    if until != 0 { fail problem("bad_file", "a variable with $${ has no }") }
 }
 
 /// Reads on behind a `$`.
@@ -228,7 +228,7 @@ priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Byt
         out.push_str(vars.lookup(name) ?? "")
         return
     }
-    if name == "" || s.at >= b.len() { fail trouble("a variable with $${ has no name or no }") }
+    if name == "" || s.at >= b.len() { fail problem("bad_file", "a variable with $${ has no name or no }") }
     let value = vars.lookup(name)
     let c = b[s.at]
     s.at += 1
@@ -236,7 +236,7 @@ priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Byt
     // With a colon, an empty value counts as none.
     let colon = c == ':'
     if colon {
-        if s.at >= b.len() { fail trouble("$${$name: has no }") }
+        if s.at >= b.len() { fail problem("bad_file", "$${$name: has no }") }
         c = b[s.at]
         s.at += 1
     }
@@ -248,11 +248,11 @@ priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Byt
         let pattern = expand(std.text.from_utf8_lossy(b[s.at..end]), vars, s.escape)?
         s.at = end
         let with: std.bytes.Bytes = std.bytes.Bytes.new()
-        if c == '/' && end < b.len() && b[end] == '/' { s.at += 1; s.run(vars, '}', mut with)? } else if end < b.len() { s.at += 1 } else { fail trouble("$${$name: has no }") }
+        if c == '/' && end < b.len() && b[end] == '/' { s.at += 1; s.run(vars, '}', mut with)? } else if end < b.len() { s.at += 1 } else { fail problem("bad_file", "$${$name: has no }") }
         out.push_str(trimmed(value ?? "", c, twice, pattern, std.text.from_utf8_lossy(with.view_of())))
         return
     }
-    if c != '-' && c != '+' && c != '?' { fail trouble("$${$name...}: is no change to a variable that Dockerfiles know") }
+    if c != '-' && c != '+' && c != '?' { fail problem("bad_file", "$${$name...}: is no change to a variable that Dockerfiles know") }
     let other: std.bytes.Bytes = std.bytes.Bytes.new()
     s.run(vars, '}', mut other)?
     let has = if value is .Some(v) { !colon || v != "" } else { false }
@@ -260,7 +260,7 @@ priv fn Swell.variable(mut s: Swell, vars: Map<str, str>, mut out: std.bytes.Byt
     match c {
         '-' => out.push_str(if has { value ?? "" } else { word }),
         '+' => if has { out.push_str(word) },
-        _ => if has { out.push_str(value ?? "") } else { fail trouble("$name: ${if word == "" { "is not set" } else { word }}") }
+        _ => if has { out.push_str(value ?? "") } else { fail problem("bad_file", "$name: ${if word == "" { "is not set" } else { word }}") }
     }
 }
 
@@ -320,13 +320,13 @@ pub fn expand_body(text: str, vars: Map<str, str>, escape: u8) -> str fails { Tr
 pub fn pairs(s: Step, vars: Map<str, str>, escape: u8) -> Vec<(str, str)> fails { Trouble } {
     let words = cut_words(s.text, escape)
     if !words[0].contains("=") {
-        if words.len() < 2 { fail trouble("line ${s.line}: ${s.name} needs a name and a value, as in ${s.name} NAME=value") }
+        if words.len() < 2 { fail problem("bad_file", "line ${s.line}: ${s.name} needs a name and a value, as in ${s.name} NAME=value") }
         return [(expand(words[0], vars, escape)?, expand(s.text[words[0].len()..].trim(), vars, escape)?)]
     }
     let out: Vec<(str, str)> = []
     for w in words {
         let at = w.find("=") ?? 0
-        if at == 0 { fail trouble("line ${s.line}: \"$w\" should look like NAME=value") }
+        if at == 0 { fail problem("bad_file", "line ${s.line}: \"$w\" should look like NAME=value") }
         out.push((expand(w[..at], vars, escape)?, expand(w[at + 1..], vars, escape)?))
     }
     out
@@ -373,16 +373,16 @@ pub fn plan_stages(d: Dockerfile, given: Map<str, str>, facts: Map<str, str>, pl
             let vars = facts.clone()
             p.args.for_each { k, v => vars.insert(k.clone(), v.clone()) }
             let words: Vec<str> = []
-            for w in cut_words(s.text, d.escape) { words.push(expand(w, vars, d.escape) catch { Trouble { what } => fail trouble("line ${s.line}: $what") }) }
-            if words.len() != 1 && !(words.len() == 3 && words[1].lower() == "as") { fail trouble("line ${s.line}: FROM should look like FROM image, or FROM image AS name") }
-            if words[0] == "" { fail trouble("line ${s.line}: FROM names no image. An argument in it needs a value: ARG NAME=value before the first FROM, or --build-arg") }
+            for w in cut_words(s.text, d.escape) { words.push(expand(w, vars, d.escape) catch { Trouble { what } => fail problem("bad_file", "line ${s.line}: $what") }) }
+            if words.len() != 1 && !(words.len() == 3 && words[1].lower() == "as") { fail problem("bad_file", "line ${s.line}: FROM should look like FROM image, or FROM image AS name") }
+            if words[0] == "" { fail problem("bad_file", "line ${s.line}: FROM names no image. An argument in it needs a value: ARG NAME=value before the first FROM, or --build-arg") }
             let asked = expand(s.flag("platform"), vars, d.escape)?
-            let arch = read_platform(if asked != "" { asked } else { platform.clone() }) catch { Trouble { what } => fail trouble("line ${s.line}: $what") }
+            let arch = read_platform(if asked != "" { asked } else { platform.clone() }) catch { Trouble { what } => fail problem("bad_file", "line ${s.line}: $what") }
             p.stages.push(StageText { name: if words.len() == 3 { words[2].lower() } else { "" }, base: words[0].clone(), line: s.line, arch })
             continue
         }
         if p.stages.is_empty() {
-            if s.name != "ARG" { fail trouble("line ${s.line}: only ARG can stand before the first FROM") }
+            if s.name != "ARG" { fail problem("bad_file", "line ${s.line}: only ARG can stand before the first FROM") }
             let vars = facts.clone()
             p.args.for_each { k, v => vars.insert(k.clone(), v.clone()) }
             for (name, value) in arg_words(s, vars, d.escape)? {
@@ -393,7 +393,7 @@ pub fn plan_stages(d: Dockerfile, given: Map<str, str>, facts: Map<str, str>, pl
         let last = p.stages.len() - 1
         p.stages[last].steps.push(s.clone())
     }
-    if p.stages.is_empty() { fail trouble("the Dockerfile has no FROM") }
+    if p.stages.is_empty() { fail problem("bad_file", "the Dockerfile has no FROM") }
     p
 }
 
@@ -403,8 +403,8 @@ pub fn arg_words(s: Step, vars: Map<str, str>, escape: u8) -> Vec<(str, Option<s
     let known = vars.clone()
     for w in cut_words(s.text, escape) {
         let at = w.find("=") ?? w.len()
-        if at == 0 { fail trouble("line ${s.line}: \"$w\" should look like NAME or NAME=value") }
-        let value: Option<str> = if at == w.len() { .None } else { .Some(expand(w[at + 1..], known, escape) catch { Trouble { what } => fail trouble("line ${s.line}: $what") }) }
+        if at == 0 { fail problem("bad_file", "line ${s.line}: \"$w\" should look like NAME or NAME=value") }
+        let value: Option<str> = if at == w.len() { .None } else { .Some(expand(w[at + 1..], known, escape) catch { Trouble { what } => fail problem("bad_file", "line ${s.line}: $what") }) }
         if value is .Some(v) { known.insert(w[..at].clone(), v.clone()) }
         out.push((w[..at].clone(), value))
     }
