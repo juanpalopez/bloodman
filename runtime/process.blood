@@ -82,7 +82,7 @@ pub fn attach_terminal(p: Process, console: i32, on_console: bool) needs { Syste
 }
 
 /// Does everything `p` and `seccomp` ask for and becomes the program. Comes back only on failure.
-pub fn become_program(p: Process, seccomp: Option<Seccomp>, in_user_ns: bool, keep_fds: i32) needs { System } fails { Trouble } {
+pub fn become_program(p: Process, seccomp: Option<Seccomp>, own_user_ns: bool, keep_fds: i32) needs { System } fails { Trouble } {
     let caps = p.capabilities.clone() ?? Caps {}
     let filter: Option<std.bytes.Bytes> = if seccomp is .Some(s) { .Some(compile_seccomp(s, is_arm())?) } else { .None }
 
@@ -93,7 +93,7 @@ pub fn become_program(p: Process, seccomp: Option<Seccomp>, in_user_ns: bool, ke
 
     chdir(p.cwd) catch {
         // The person may have more rights to it than root in here has; it is tried again below.
-        Trouble { .. } => if p.user.uid == 0 && !in_user_ns { fail trouble("chdir to cwd (\"${p.cwd}\") set in config.json failed: no such file or directory") },
+        Trouble { .. } => if p.user.uid == 0 && !own_user_ns { fail trouble("chdir to cwd (\"${p.cwd}\") set in config.json failed: no such file or directory") },
     }
 
     if p.no_new_privileges {
@@ -116,7 +116,9 @@ pub fn become_program(p: Process, seccomp: Option<Seccomp>, in_user_ns: bool, ke
         let what = std.sys.Fs.read_link("/proc/self/fd/$i") ?? ""
         if what.starts_with("pipe:") || what.starts_with("socket:") { give_fd(i.to_i32(), p.user.uid, p.user.gid) }
     }
-    let may_group = (std.sys.Fs.read_text("/proc/self/setgroups") ?? "allow").trim() != "deny"
+    let keeps = p.user.keep_groups ?? false
+    if !in_user_ns() { keeps = false }
+    let may_group = !keeps && (std.sys.Fs.read_text("/proc/self/setgroups") ?? "allow").trim() != "deny"
     become(p.user.uid, p.user.gid, if may_group { .Some(p.user.groups.clone()) } else { .None })?
     let _ = control("stop keeping capabilities", 8, 0)?
     chdir(p.cwd) catch { Trouble { what } => fail trouble("${what} (the working directory of the container)") }

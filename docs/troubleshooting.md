@@ -11,9 +11,13 @@ Find the message you got. `bloodman logs NAME` shows what a container or a sandb
 
 ## Any command
 
-### `this command needs root; try it with sudo`
+### `without root, containers need ...`
 
-Bloodman mounts file systems and makes networks, which only root may do.
+Something that running without root depends on is missing, and the message names it: a package, or numbers for your user in `/etc/subuid` and `/etc/subgid`. Add it, or use `sudo`. What changes [without root](security.md#without-root) is on the page on security.
+
+### My images or containers are gone
+
+Root and each user have their own. What you made with `sudo`, only `sudo bloodman ps -a` shows.
 
 ### `unknown option --...`
 

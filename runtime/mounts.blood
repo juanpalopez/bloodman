@@ -173,6 +173,8 @@ priv fn mount_cgroups(root: i32, m: Mount, p: MountPlan, cgroup: str, own_view: 
     }
     mount("tmpfs", at, "tmpfs", p.flags & ~MS_RDONLY, "mode=755")?
     for dir in cgroup_dirs(cgroup) {
+        // Without root there may be no group of its own.
+        if !(std.sys.Fs.exists(dir) ?? false) { continue }
         let name = dir.split("/").get(4) ?? ""
         let sub = "${m.destination}/$name"
         let inner = open_place(root, sub, false)?
