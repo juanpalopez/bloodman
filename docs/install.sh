@@ -44,10 +44,27 @@ on_mac() {
 find_missing() {
   missing=
   tools="curl ip iptables"
-  [ "$sandboxes" = no ] || tools="$tools qemu-system-$machine qemu-img mkfs.ext4"
+  # Some distributions compress the kernel's modules with xz, which Bloodman leaves to xz itself.
+  [ "$sandboxes" = no ] || tools="$tools qemu-system-$machine qemu-img mkfs.ext4 xz"
   for tool in $tools; do
-    PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin" command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+    (
+      PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+      command -v "$tool" >/dev/null 2>&1 || exit 1
+      # Alpine has an ip from BusyBox, which can't connect a container.
+      [ "$tool" != ip ] || ip -V 2>&1 | grep -q iproute2
+    ) || missing="$missing $tool"
   done
+}
+
+# Whether there is a kernel that Bloodman finds: one with its modules, under the names it looks for.
+have_kernel() {
+  for kernel in /boot/vmlinu[xz]-*; do
+    [ ! -e "/lib/modules/${kernel#/boot/vmlinu?-}/modules.dep" ] || return 0
+  done
+  for kernel in /lib/modules/*/vmlinuz; do
+    [ ! -e "$kernel" ] || [ ! -e "${kernel%vmlinuz}modules.dep" ] || return 0
+  done
+  return 1
 }
 
 # The package that has tool $2, for package manager $1.
@@ -58,6 +75,7 @@ package_of() {
     *:ip) echo iproute2 ;;
     *:mkfs.ext4) echo e2fsprogs ;;
     apt-get:qemu-img) echo qemu-utils ;;
+    apt-get:xz) echo xz-utils ;;
     zypper:qemu-img) echo qemu-tools ;;
     apt-get:qemu-system-aarch64) echo qemu-system-arm ;;
     zypper:qemu-system-x86_64) echo qemu-x86 ;;
@@ -123,8 +141,6 @@ on_linux() {
   actual=$(sha256_of "$work/$name.tar.gz")
   [ "$actual" = "$expected" ] || die "the SHA-256 of $name.tar.gz is $actual, expected $expected; nothing was installed"
   tar -xzf "$work/$name.tar.gz" -C "$work" "$name/bloodman"
-  # Run it before replacing anything, so an unsupported machine keeps the version it has.
-  installed=$("$work/$name/bloodman" --version) || die "the program does not run on this machine; nothing was installed"
 
   install_packages
 
@@ -132,6 +148,11 @@ on_linux() {
   if [ -d "$dir" ] && [ -w "$dir" ]; then root=; else root=as_root; fi
   $root mkdir -p "$dir"
   $root install -m 755 "$work/$name/bloodman" "$dir/.bloodman.new"
+  # Run it before replacing anything, so an unsupported machine keeps the version it has.
+  installed=$("$dir/.bloodman.new" --version) || {
+    $root rm -f "$dir/.bloodman.new"
+    die "the program does not run on this machine; Bloodman was not installed"
+  }
   $root mv -f "$dir/.bloodman.new" "$dir/bloodman"
 
   say "Installed $installed to $dir/bloodman"
@@ -143,8 +164,7 @@ on_linux() {
   [ "$found" = "$dir/bloodman" ] || program=$dir/bloodman
   say "Try it: $sudo$program run --rm alpine echo hello"
   if [ "$sandboxes" = yes ]; then
-    set -- /boot/vmlinuz-*
-    [ -e "$1" ] || say "Sandboxes also need a Linux kernel in /boot, and there is none; see https://github.com/juanpalopez/bloodman/blob/main/docs/install.md#a-kernel-for-sandboxes"
+    have_kernel || say "Sandboxes also need a Linux kernel with its modules, and Bloodman finds none here; see https://github.com/juanpalopez/bloodman/blob/main/docs/install.md#a-kernel-for-sandboxes"
   fi
 }
 

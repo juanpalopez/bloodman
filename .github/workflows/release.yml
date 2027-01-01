@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the files of a release and installs them on several systems. It publishes them only when someone
-# starts it by hand from main with "publish" ticked; every other run is a rehearsal.
+# starts it by hand from main with "publish" ticked; every other run is a rehearsal. Afterwards, copy
+# bloodman.rb from the release to Formula/ in juanpalopez/homebrew-tap, or Macs don't get the new version.
 on:
   workflow_dispatch:
     inputs:
@@ -45,6 +46,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # GitHub keeps no build records for a private repository, and nobody could download the files.
+      - name: Check that the repository is public
+        if: inputs.publish && github.event.repository.private
+        run: |
+          echo "::error::Make the repository public before you publish a release."
+          exit 1
       - id: version
         name: Read the version
         run: |
@@ -168,7 +175,8 @@ jobs:
             if command -v zypper; then zypper --non-interactive install tar gzip gawk; fi
             sh -s -- --sandboxes < /release/install.sh
             PATH=$PATH:/usr/sbin:/sbin
-            for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4; do command -v "$tool"; done'
+            for tool in bloodman curl ip iptables qemu-system-x86_64 qemu-img mkfs.ext4 xz; do command -v "$tool"; done
+            ip -V | grep iproute2'
 
   # These machines can't run virtual machines, so this stops short of running a container.
   homebrew:
@@ -235,3 +243,4 @@ jobs:
           awk -v heading="## [$VERSION]" '/^## / { inside = (index($0, heading) == 1); next } inside' CHANGELOG.md > notes.md
           grep -q . notes.md || { echo "::error::CHANGELOG.md has no notes for $VERSION"; exit 1; }
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Bloodman $VERSION" --notes-file notes.md release/*
+          echo "Released $VERSION. For Macs, copy bloodman.rb from the release to Formula/ in juanpalopez/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"

@@ -56,7 +56,7 @@ It downloads the program for your processor, checks its SHA-256, and puts it in 
 
 | Setting | Effect |
 | --- | --- |
-| `--sandboxes` | Also installs QEMU and `e2fsprogs` |
+| `--sandboxes` | Also installs QEMU, `e2fsprogs` and `xz` |
 | `--no-packages` | Installs only Bloodman, and names the tools that are missing |
 | `BLOODMAN_VERSION=0.1.0` | Installs that version instead of the latest |
 | `BLOODMAN_INSTALL_DIR=/opt/bin` | Puts the program in another folder |
@@ -75,7 +75,7 @@ gh attestation verify bloodman-linux-x86_64.tar.gz -R juanpalopez/bloodman
 | --- | --- |
 | Everything | Linux 5.12 or newer on x86-64 or ARM64, root, and `curl` |
 | Container networks | `ip` and `iptables` |
-| Sandboxes | QEMU for your processor, `qemu-img`, `mkfs.ext4`, and a kernel with its modules |
+| Sandboxes | QEMU for your processor, `qemu-img`, `mkfs.ext4`, `xz`, and a kernel with its modules |
 | Fast sandboxes | `/dev/kvm`, which means a real machine or nested virtualization |
 | Building | Blood 0.0.29 and musl |
 
@@ -114,6 +114,12 @@ sudo apt install linux-image-virtual
 ```
 
 You can also point to a kernel with `--kernel FILE`. Its modules must be in `/lib/modules/VERSION`, or in `../lib/modules/VERSION` next to the file, as in an unpacked package. `VERSION` is what follows the first dash in the file's name: `vmlinuz-6.8.0-163-generic` needs `6.8.0-163-generic`.
+
+On Arch Linux, Bloodman takes the kernel that lies beside its modules in `/lib/modules`. On Alpine, whose kernel file is named without its version, give it a second name that Bloodman recognizes:
+
+```bash
+sudo cp /boot/vmlinuz-lts "/boot/vmlinuz-$(uname -r)"
+```
 
 ## Remove it
 
