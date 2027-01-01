@@ -30,7 +30,7 @@ docker.io/library/alpine:latest: getting 1 of 1 layers
 hello
 ```
 
-Use `sudo bloodman` if the script says so at its end: on some systems, [running without root](#without-root) isn't possible or needs one more step. To update, run the command again.
+Use `sudo bloodman` if the script says so at its end: on some systems, [running without root](#without-root) isn't possible or needs one more step.
 
 ## On a Mac
 
@@ -46,7 +46,23 @@ Containers and sandboxes both work then, without `sudo`:
 bloodman run --rm alpine echo hello
 ```
 
-The first command takes longer, because it sets up a small Linux machine. [On a Mac](mac.md) explains it. To update, run `brew upgrade bloodman`. The next command starts the virtual machine for containers again with the new version, unless something runs in it. Then it keeps the old version until you run `bloodman machine stop`. This ends running containers, but keeps them and their files. `bloodman start NAME` starts one again.
+The first command takes longer, because it sets up a small Linux machine. [On a Mac](mac.md) explains it.
+
+## Upgrade
+
+From version 0.2.0 on, Bloodman gets its newest release itself, on Linux and on a Mac:
+
+```bash
+bloodman upgrade
+```
+
+`bloodman upgrade --check` only says whether there is one. Bloodman never looks for new versions unless you ask.
+
+On Linux, this downloads the install script of the new release and runs it for the folder that your program is in. The script does [what it did the first time](#what-the-linux-script-does), and asks for your password through `sudo` if it needs root. If something fails before the new program is in place, you keep the old one. With `--no-packages` it installs no tools. On a Mac, it runs `brew update` and `brew upgrade juanpalopez/tap/bloodman`.
+
+Containers keep running during an upgrade on Linux, and use the new version when you start them again. On a Mac, the next command starts the virtual machine for containers again with the new version, unless something runs in it. Then it keeps the old version until you run `bloodman machine stop`. This ends running containers, but keeps them and their files. `bloodman start NAME` starts one again.
+
+Older versions don't have this command. There, run the install command again on Linux, or `brew upgrade bloodman` on a Mac. If you built Bloodman yourself, build it again.
 
 ## What the Linux script does
 

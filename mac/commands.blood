@@ -31,6 +31,7 @@ priv fn mac_command(args: Vec<str>, voice: Voice) -> i32 needs { System } fails 
     }
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
     if top.rest[0] == "guide" { guide_command(voice, top.rest.slice(1, top.rest.len()))?; return 0 }
+    if top.rest[0] == "upgrade" { upgrade_command(voice, top.rest.slice(1, top.rest.len()))?; return 0 }
     if top.rest[0] == "mcp" && top.rest.contains("--help") { return mcp_help() }
     if top.rest[0] == "compose" {
         let call = read_compose(top.rest.slice(1, top.rest.len()))?

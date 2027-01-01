@@ -56,6 +56,9 @@ pub const HELP: str = """
                                BLOODMAN_JSON=1 in the environment does the same
       ps, images and sandbox log also take --json after them, as inspect always prints, and all four --yaml
 
+    Bloodman itself:
+      upgrade [--check]        get the newest release; --check only says whether there is one
+
     For Docker, containerd and Podman:
       oci COMMAND ...          the command line of runc; see bloodman oci --help
     """
@@ -231,6 +234,7 @@ priv fn command(args: Vec<str>, mut s: Setup, voice: Voice) -> i32 needs { Syste
     }
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
     if top.rest[0] == "guide" { guide_command(voice, more)?; return 0 }
+    if top.rest[0] == "upgrade" { upgrade_command(voice, more)?; return 0 }
     if top.rest[0] == "compose" {
         // This starts the program anew, so it comes before the files are read, which may be the input.
         let group = ""

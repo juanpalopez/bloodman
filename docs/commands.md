@@ -272,6 +272,7 @@ If `run` or `exec` end with a code and no such line, it is the program's own.
 | `program_missing`, `setup_missing` | This machine lacks something that Bloodman needs, and the message names it |
 | `login_needed`, `registry_failed`, `wrong_platform` | The registry wants a login, didn't answer as it should, or has no image for this processor |
 | `sandbox_failed`, `machine_failed` | The virtual machine did not start |
+| `download_failed`, `upgrade_failed`, `not_upgradable` | `upgrade` could not reach the releases, could not install the new one, or this program was installed in another way |
 | `failed` | Anything else: read `message` |
 
 The words stay the same from one version to the next, and there may be new ones. `message` may change. Under `bloodman oci`, failures look as those of `runc`.
@@ -287,6 +288,16 @@ Only [on a Mac](mac.md#the-machine-for-containers), for the virtual machine that
 | `bloodman machine stop` | Ends its containers and switches it off |
 | `bloodman machine shell [COMMAND]` | A shell or a command in it |
 | `bloodman machine rm --force` | Deletes it, with its images, containers and volumes |
+
+## Upgrade
+
+| Command | Does |
+| --- | --- |
+| `bloodman upgrade` | Gets the newest release in place of this program, as [Install](install.md#upgrade) explains. Never an older version. |
+| `bloodman upgrade --check` | Only says whether there is a newer one |
+| `bloodman upgrade --no-packages` | On Linux, installs no missing tools and leaves the AppArmor profile alone |
+
+With `--json` before it, `bloodman upgrade` prints an object with `version`, which is the one installed now, `latest`, and `upgraded`.
 
 ## OCI commands
 

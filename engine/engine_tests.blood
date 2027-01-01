@@ -128,3 +128,19 @@ test "which events were asked for" {
     assert parse_moment("1970-01-01T00:00:02Z", 7)? == 2_000_000_000
     assert (try parse_moment("yesterday", 7)).is_err()
 }
+
+test "which release is newer" {
+    for (a, b) in [("0.2.0", "0.1.2"), ("0.10.0", "0.9.9"), ("1.0.0", "0.99.99")] {
+        assert is_newer(a, b)
+        assert !is_newer(b, a)
+    }
+    assert !is_newer("0.2.0", "0.2.0")
+    for bad in ["", "1.2", "1.2.3.4", "1.2.x", "1..3", "1.2.-3", "1.2.3\n", "1.2.3; true", "9999999999.0.0"] { assert version_numbers(bad) is .None }
+    assert (version_at("https://github.com/juanpalopez/bloodman/releases/tag/v0.1.2\n") ?? "") == "0.1.2"
+    for bad in ["https://github.com/juanpalopez/bloodman/releases", "https://github.com/x/tag/v1.2.3/../y", ""] { assert version_at(bad) is .None }
+    assert (homebrew_of("/opt/homebrew/Cellar/bloodman/0.1.2/bin/bloodman") ?? "") == "/opt/homebrew"
+    assert homebrew_of("/Users/me/bloodman/out/bloodman") is .None
+    let digest = "192ef72f2d77192ef72f2d77192ef72f2d77192ef72f2d77192ef72f2d77abcd"
+    assert listed_digest("$digest  other\n$digest  install.sh\n", "install.sh") == digest
+    assert listed_digest("$digest  other-install.sh\n", "install.sh") == ""
+}
