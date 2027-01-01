@@ -13,6 +13,8 @@ A container runtime written in [Blood](https://blood-lang.org), that also runs s
 | `bloodman run`, `pull`, `ps` ... | images, containers, networks, logs | docker, podman |
 | `bloodman sandbox` | an image in a virtual machine, with one shared directory and a list of hosts it may reach | Docker Sandboxes (`sbx`) |
 
+**[Read the docs](docs/index.md)**: [install](docs/install.md), [containers](docs/containers.md), [sandboxes](docs/sandboxes.md), [running an AI agent](docs/agents.md) and [every command](docs/commands.md). `python3 docs/site/build.py` turns them into a website of one file.
+
 ## Build
 
 With Blood 0.0.29 and musl (`apt install musl-dev`):

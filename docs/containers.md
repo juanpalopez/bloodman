@@ -1,0 +1,118 @@
+# Containers
+
+If you know Docker's commands, you know most of these. All of them need root.
+
+## Run a service
+
+This starts nginx in the background and opens it on port 8080 of your machine:
+
+```console
+$ sudo bloodman run -d --name web -p 8080:80 nginx
+6d384255c61ca1d091339e54d80e12e1
+$ curl -s localhost:8080 | head -4
+<!DOCTYPE html>
+<html>
+<head>
+<title>Welcome to nginx!</title>
+```
+
+See what runs, read its output, and run a command in it:
+
+```console
+$ sudo bloodman ps
+ID            IMAGE                                 COMMAND                   STATUS        KIND       PORTS                 NAME
+6d384255c61c  nginx:latest                          /docker-entrypoint.sh ng  running       container  8080:80               web
+$ sudo bloodman logs -f web
+$ sudo bloodman exec -it web sh
+```
+
+Stop it and remove it:
+
+```bash
+sudo bloodman stop web
+sudo bloodman rm web
+```
+
+`rm -f` does both at once. A stopped container keeps its files, and `bloodman start web` goes on with them.
+
+## Work in a container
+
+Use `-it` for a shell, and `--rm` to delete the container when you leave:
+
+```bash
+sudo bloodman run --rm -it alpine sh
+```
+
+Any command after the image replaces the image's own. The exit code of that command becomes the exit code of `bloodman run`.
+
+## Share files
+
+`-v` shows a directory of your machine inside the container. Give the full path, and add `:ro` to keep it from being changed:
+
+```console
+$ sudo bloodman run --rm -v "$PWD:/work:ro" -w /work alpine touch x
+touch: x: Read-only file system
+```
+
+> [!IMPORTANT]
+> Write `"$PWD/src:/app"`, not `./src:/app`. Version 0.1.0 doesn't look up relative paths: the container gets an empty directory and no error.
+
+A name in place of a path makes a volume that Bloodman keeps for you, in `/var/lib/bloodman/volumes`. It outlives the containers that use it:
+
+```console
+$ sudo bloodman run --rm -v cache:/c alpine sh -c 'echo hi > /c/f'
+$ sudo bloodman run --rm -v cache:/c alpine cat /c/f
+hi
+```
+
+## Connect to the network
+
+| Option | The container gets |
+| --- | --- |
+| `--network bridge` | An address of its own in `10.213.0.0/16` and a way out to the internet. This is the default. |
+| `--network none` | Only its own loopback |
+| `--network host` | Your machine's network, unseparated |
+
+`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge network.
+
+Containers on the bridge can reach each other by address. There is no lookup by container name. To find an address, look for `ip` in `bloodman inspect NAME`.
+
+## Set limits
+
+```bash
+sudo bloodman run --rm --memory 512m --cpus 1.5 --pids-limit 200 alpine sh
+```
+
+`--memory` takes `k`, `m` or `g`, and leaves no swap beyond it. Without `--pids-limit` a container can have 2048 processes. Without the others it can use what the machine has.
+
+## Take privileges away
+
+```bash
+sudo bloodman run --rm -u 1000 --read-only --cap-drop ALL \
+  --security-opt no-new-privileges alpine id
+```
+
+Each container already starts with 14 of Linux's capabilities and a filter on system calls. These options narrow it further. `--cap-add` gives a single capability back. There is no `--privileged`.
+
+## Use images
+
+```console
+$ sudo bloodman pull node:22 ghcr.io/owner/tool:1.2
+$ sudo bloodman images
+IMAGE                                         ID            LAYERS  DOWNLOAD
+docker.io/library/alpine:latest               846446f1570e  1       4 MB
+docker.io/library/node:22                     d20e0f18835b  8       390 MB
+$ sudo bloodman rmi node:22
+```
+
+A name without a registry means Docker Hub, and one without a tag means `latest`. `name@sha256:...` pins an exact image. Every download is checked against its digest.
+
+`run` only downloads an image that isn't there yet. Use `pull` to get a newer one.
+
+**Private registries.** Bloodman has no `login` command. It reads logins that `docker login` saved in `~/.docker/config.json`, for the user it runs as. With `sudo` that is usually root, so point it at yours with `sudo DOCKER_CONFIG=$HOME/.docker bloodman pull ...`. Logins kept in a credential helper are not read.
+
+Bloodman can't build or push images yet. Build with another tool, push to a registry, and pull from there.
+
+## After a restart
+
+Bloodman has no daemon, so nothing restarts containers when the machine reboots or a program crashes. Use `bloodman start NAME`, or a systemd unit that runs `bloodman run` in the foreground.

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="15 15 931 370" class="bmd" role="img" aria-label="On your machine, a sandbox holds the agent and one shared directory. Its requests go through a proxy. github.com is allowed, api.anthropic.com gets the API key added, and example.org is refused.">
+<style>
+.bmd{font-family:Inter,system-ui,-apple-system,sans-serif;background:#100f14}
+.bmd .m{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+.bmd text{fill:#f8f8f8;font-size:17px}.bmd .q{fill:#a1a1a3;font-size:16px}.bmd .r{fill:#f4a1ab;font-size:16px}
+.bmd .b{fill:#18171c;stroke:#36353a}.bmd .s{fill:#252429;stroke:#36353a}.bmd .l{fill:none;stroke:#77767d;stroke-width:1.5}
+.bmd .k{stroke:#d71c2a;stroke-width:2}.bmd .d{stroke-dasharray:5 6}
+.bmd .p{fill:#f8f8f8;opacity:0;offset-rotate:0deg;animation:6s linear infinite}
+.bmd .p1{offset-path:path("M316 170C380 170 370 150 446 150L720 150");animation-name:bmd-go}
+.bmd .p2{offset-path:path("M316 170C380 170 370 212 446 212L720 212");animation-name:bmd-key;animation-delay:2s}
+.bmd .p3{offset-path:path("M316 170C380 170 370 274 446 274L594 274");animation-name:bmd-stop;animation-delay:4s}
+@keyframes bmd-go{0%{offset-distance:0%;opacity:0}3%{opacity:1}14%,18%{offset-distance:45%}30%{offset-distance:100%;opacity:1}33%,100%{offset-distance:100%;opacity:0}}
+@keyframes bmd-key{0%{offset-distance:0%;opacity:0}3%{opacity:1}14%{offset-distance:45%;fill:#f8f8f8}18%{offset-distance:45%;fill:#d71c2a;r:10px}30%{offset-distance:100%;opacity:1;fill:#d71c2a;r:8px}33%,100%{offset-distance:100%;opacity:0;fill:#d71c2a}}
+@keyframes bmd-stop{0%{offset-distance:0%;opacity:0}3%{opacity:1}18%{offset-distance:100%;opacity:1;r:7px}24%,100%{offset-distance:100%;opacity:0;r:18px}}
+@media (prefers-reduced-motion:reduce){.bmd .p{animation:none}}
+</style>
+<rect class="b" x="16.5" y="16.5" width="640" height="367" rx="14"/><text class="q" x="40" y="47">Your machine</text>
+<rect x="40" y="66" width="300" height="294" rx="12" fill="#100f14" stroke="#d71c2a" stroke-width="2"/><text x="64" y="99" font-weight="600">Sandbox</text><text class="q" x="140" y="99">with its own kernel</text>
+<rect class="s" x="64.5" y="120.5" width="252" height="100" rx="10"/><text class="m" x="84" y="160">$ claude</text><text class="q" x="84" y="192">The agent, free to act</text>
+<rect class="s" x="64.5" y="240.5" width="252" height="96" rx="10"/><text class="m" x="84" y="279">~/my-project</text><text class="q" x="84" y="311">The one shared directory</text>
+<path class="l" d="M316 170C380 170 370 150 446 150M316 170C380 170 370 212 446 212M316 170C380 170 370 274 446 274"/>
+<rect x="430" y="66" width="202" height="294" rx="12" fill="#100f14" stroke="#77767d"/><text x="454" y="99" font-weight="600">Proxy</text>
+<path class="l" d="M632 150H720"/><path class="l k" d="M632 212H720"/><path class="l d" d="M632 274H720"/>
+<text x="454" y="156">Allowed</text><text class="r" x="454" y="218">API key added</text><text class="q" x="454" y="280">Refused</text>
+<path d="M587 267l14 14M601 267l-14 14" stroke="#f4a1ab" stroke-width="2.5" stroke-linecap="round"/>
+<text class="q" x="454" y="330">Logs every try</text>
+<text class="q" x="720" y="99">Internet</text>
+<rect class="b" x="720.5" y="128.5" width="224" height="44" rx="10"/><text class="m" x="738" y="156" style="font-size:16px">github.com</text>
+<rect class="b" x="720.5" y="190.5" width="224" height="44" rx="10"/><text class="m" x="738" y="218" style="font-size:16px">api.anthropic.com</text>
+<rect class="b d" x="720.5" y="252.5" width="224" height="44" rx="10"/><text class="m q" x="738" y="280">example.org</text>
+<circle class="p p1" r="7"/><circle class="p p2" r="7"/><circle class="p p3" r="7"/>
+</svg>

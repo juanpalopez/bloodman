@@ -1,0 +1,95 @@
+# Troubleshooting
+
+Find the message you got. `bloodman logs NAME` shows what a container or a sandbox printed.
+
+## Any command
+
+### `this command needs root; try it with sudo`
+
+Bloodman mounts file systems and makes networks, which only root may do.
+
+### `unknown option --...`
+
+The option doesn't exist here, or it stands after the image name. Options go before the image. [Commands](commands.md) lists them all.
+
+## Images
+
+### `there is no such image, or it needs a login`
+
+Check the name and the tag. For a private image, run `docker login` and see [private registries](containers.md#use-images).
+
+### `there is no image for linux/amd64`
+
+The image was only made for other processors.
+
+### `download: curl: ...`
+
+`curl` could not reach the registry. If your machine needs a proxy, set `HTTPS_PROXY` and use `sudo -E`.
+
+## Containers
+
+### `exec: "...": executable file not found in $PATH`
+
+The image doesn't have that program. Small images often have `sh` but not `bash`.
+
+### `there is a container ... already`
+
+The name is taken, maybe by a stopped container. See `bloodman ps -a`, then remove it with `bloodman rm NAME`.
+
+### `..., which should show as ..., does not exist`
+
+The directory you gave to `-v` is not there. Bloodman doesn't create it.
+
+### A shared directory is empty inside
+
+The path was relative. Use `-v "$PWD/dir:/dir"`.
+
+### `listen on port ...`
+
+Something else uses that port. Choose another, as in `-p 8081:80`.
+
+### No internet inside
+
+Bloodman adds its `iptables` rules when a container starts. If a firewall was reloaded since, restart the container.
+
+## Sandboxes
+
+### `sandboxes need ...; install the packages for QEMU, qemu-utils and e2fsprogs`
+
+See [what you need](install.md#what-you-need).
+
+### `no kernel for sandboxes in /boot` or `the modules of the kernel ... are not in ...`
+
+See [a kernel for sandboxes](install.md#a-kernel-for-sandboxes).
+
+### `this machine has no /dev/kvm, so the sandbox runs on a slow emulated processor`
+
+It works, slowly. Use a real machine, or turn on nested virtualization for your virtual machine.
+
+### `--key ... takes its key from ..., which is not set here`
+
+Export the variable and use `sudo -E`. This is also needed for `bloodman start`.
+
+### `403 Forbidden`, or `... is not on this sandbox's allowlist`
+
+Open the host with `bloodman sandbox allow NAME HOST`. `bloodman sandbox log NAME` shows which one was refused.
+
+### `501 Not Implemented`
+
+The program asks the proxy to do HTTPS for it, as the small `wget` in Alpine does. Use `curl`.
+
+### `... points into a private network, which a sandbox may reach only by its address`
+
+Allow the IP address instead of the name, and use the address in the program.
+
+### A program has no network, and the log shows nothing
+
+It ignores the proxy variables. Look for a proxy setting of its own, and give it `http://bloodman.internal:3128`.
+
+### `certificate verification failed`
+
+Your own network replaces certificates, as some company proxies do. Put the company's certificate in the workspace and tell the program about it, for example with `-e NODE_EXTRA_CA_CERTS=FILE` or `-e GIT_SSL_CAINFO=FILE`.
+
+### `the sandbox has no free line`
+
+Twelve commands run in it already. End one of them.

@@ -1,0 +1,145 @@
+# Commands
+
+Every command and option of version 0.1.0. `NAME` is a container's name, its ID, or the start of its ID.
+
+Options go before the image or the container's name. What comes after belongs to the program inside. An option with a value is written `--name web` or `--name=web`, and short flags can be joined, as in `-it`.
+
+## Global options
+
+| Option | Meaning |
+| --- | --- |
+| `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman`. |
+| `--version`, `-v` | Print the version |
+| `--help`, `-h` | Print the list of commands |
+
+Each data directory has its own images, containers and volumes.
+
+## Image commands
+
+| Command | What it does |
+| --- | --- |
+| `pull IMAGE ...` | Download images, or newer versions of them |
+| `images [-q]` | List the images here. `-q` prints only their IDs. |
+| `rmi IMAGE ...` | Delete images. Layers that a container still uses stay. |
+
+## run and create
+
+`run [OPTIONS] IMAGE [COMMAND ...]` makes a container and starts it. `create` takes the same options and only makes it.
+
+| Option | Meaning |
+| --- | --- |
+| `-d`, `--detach` | Run in the background and print the ID |
+| `-i`, `--interactive` | Pass on what you type |
+| `-t`, `--tty` | Give the program a terminal |
+| `--rm` | Delete the container when it ends |
+| `--name NAME` | A name to call it by |
+| `-e`, `--env K=V` | Set a variable. `-e K` alone passes on its value from your shell. |
+| `-v`, `--volume HERE:THERE[:ro]` | Share a directory by its full path, or a named volume |
+| `-p`, `--publish [ADDRESS:]HOST:INSIDE` | Open a TCP port |
+| `-w`, `--workdir DIR` | The directory to start in |
+| `-u`, `--user USER[:GROUP]` | The user to run as, by name or number |
+| `--entrypoint PROGRAM` | Replace the image's program. `""` removes it. |
+| `-h`, `--hostname NAME` | The name of the machine inside. By default the start of the ID. |
+| `--network bridge`, `none` or `host` | How it is connected. By default `bridge`. |
+| `-m`, `--memory SIZE` | The most memory, such as `512m` or `2g` |
+| `--cpus N` | The most processor time, such as `1.5` |
+| `--pids-limit N` | The most processes. By default 2048. |
+| `--cap-add C`, `--cap-drop C` | Give or take a capability, such as `NET_ADMIN` or `ALL` |
+| `--read-only` | Keep the image's files from being changed |
+| `--security-opt no-new-privileges` | Keep programs from gaining rights. The only value it takes. |
+
+`--init` is accepted and has no effect in this version.
+
+## Container commands
+
+| Command | What it does |
+| --- | --- |
+| `ps [-a] [-q]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
+| `start NAME ...` | Start stopped containers again, in the background |
+| `stop [-t SECONDS] NAME ...` | Ask the program to end, and end it after 10 seconds or `-t` |
+| `kill [-s SIGNAL] NAME ...` | Send a signal, by default `KILL` |
+| `rm [-f] NAME ...` | Delete containers. `-f` stops them first. |
+| `logs [-f] NAME` | Print the output so far. `-f` goes on with what follows. |
+| `exec [OPTIONS] NAME COMMAND ...` | Run another command inside |
+| `inspect NAME` or `inspect IMAGE` | Print all that is known, as JSON |
+| `pause NAME ...`, `unpause NAME ...` | Freeze the processes, and let them go on |
+
+`exec` takes `-i`, `-t`, `-e`, `-w` and `-u` as `run` does. For containers it also takes `-d`; for sandboxes it doesn't.
+
+## Sandbox commands
+
+| Command | What it does |
+| --- | --- |
+| `sandbox run [OPTIONS] IMAGE [COMMAND ...]` | Make a sandbox and run a command in it |
+| `sandbox allow NAME HOST ...` | Let it reach more hosts, at once |
+| `sandbox log NAME` | What it reached, and what it was refused |
+| `sandbox help` | Print this list |
+
+| Option of `sandbox run` | Meaning |
+| --- | --- |
+| `--name`, `--rm`, `-d`, `-e`, `-w`, `-u` | As for `run` |
+| `-i`, `-t` | Accepted, and not needed: a sandbox uses your terminal when there is one |
+| `--workspace DIR[:ro]` | The directory to share, by default the current one. `none` shares nothing. |
+| `--allow HOST[:PORT]` | A host it may reach, `*.example.com`, or `dev`. Can be given more than once. |
+| `--key NAME` | `anthropic`, `openai`, or `NAME=HOST,HEADER,VARIABLE`. Can be given more than once. |
+| `--memory SIZE` | By default half of the machine's, and at most 4 GB. At least `256m`. |
+| `--cpus N` | A whole number. By default all, and at most 4. |
+| `--kernel FILE` | The kernel to boot. By default the newest in `/boot` that has modules. |
+
+`dev` stands for these hosts:
+
+```text
+github.com  *.github.com  *.githubusercontent.com
+registry.npmjs.org  registry.yarnpkg.com
+pypi.org  files.pythonhosted.org
+crates.io  index.crates.io  static.crates.io
+proxy.golang.org  sum.golang.org  rubygems.org
+deb.debian.org  security.debian.org
+archive.ubuntu.com  security.ubuntu.com  ports.ubuntu.com
+dl-cdn.alpinelinux.org
+```
+
+## OCI commands
+
+Written `bloodman oci COMMAND`, or `bloodman-runc COMMAND` through a link of that name.
+
+| Command | What it does |
+| --- | --- |
+| `create [--bundle DIR] [--pid-file FILE] [--console-socket PATH] ID` | Make a container, without starting its program |
+| `start ID` | Start the program of a created container |
+| `run [--bundle DIR] [--detach] ID` | Both at once, and delete it at the end |
+| `exec [--process FILE] [--tty] [--detach] [--env K=V] [--cwd DIR] [--user UID[:GID]] ID COMMAND ...` | Run another command inside |
+| `state ID` | Print its state, as JSON |
+| `list [--format json] [--quiet]` | List containers |
+| `kill [--all] ID [SIGNAL]` | Send a signal, by default `TERM` |
+| `delete [--force] ID` | Delete a stopped container. `--force` ends it first. |
+| `pause ID`, `resume ID` | Freeze the processes, and let them go on |
+| `ps [--format json] ID` | List the processes inside |
+| `update --resources FILE ID` | Change its limits |
+| `spec [--bundle DIR]` | Write an example `config.json` |
+| `features` | Print what the runtime can do, as JSON |
+
+Before the command you can give `--root DIR` for its state (by default `/run/bloodman`), `--log FILE`, and `--log-format text` or `json`.
+
+## Environment variables
+
+| Variable | Used for |
+| --- | --- |
+| `BLOODMAN_DATA` | The data directory, when there is no `--data` |
+| `DOCKER_CONFIG` | Where to find `config.json` with registry logins. By default `~/.docker`. |
+| `HTTPS_PROXY`, `NO_PROXY` | Your own proxy, if your machine needs one. Used for downloads and for what sandboxes send. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The keys for `--key anthropic` and `--key openai` |
+
+`sudo` drops most variables. Use `sudo -E` to keep them.
+
+## Exit codes
+
+`run` and `exec` end with the exit code of the program inside. Bloodman adds these of its own:
+
+| Code | Meaning |
+| --- | --- |
+| 1 | The command line was wrong, or the command failed |
+| 125 | `run` could not set up the container |
+| 126 | The program is there but can't be run |
+| 127 | The program was not found |
+| 128 + N | The program was ended by signal N, such as 137 for `KILL` |
