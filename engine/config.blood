@@ -84,6 +84,15 @@ pub fn parse_volume(word: str) -> Volume fails { Trouble } {
     Volume { source: p[0].clone(), target: p[1].clone(), read_only: p.len() == 3 && p[2] == "ro" }
 }
 
+/// The same volume, with a source such as `./here` or `../there` written out from this directory on.
+pub fn full_volume(word: str) -> str needs { System } fails { Trouble } {
+    let source = parse_volume(word)?.source
+    if !source.starts_with(".") { return word.clone() }
+    let full = std.sys.Fs.resolve(source) catch { std.sys.IoError { kind, .. } => fail trouble("open $source: $kind") }
+    if full.contains(":") { fail trouble("$full has a colon in its name, which a volume cannot have") }
+    "$full${word[source.len()..]}"
+}
+
 priv fn full_caps(names: Vec<str>) -> Vec<str> {
     [if n.upper().starts_with("CAP_") || n.upper() == "ALL" { n.upper() } else { "CAP_${n.upper()}" } for n in names]
 }
@@ -121,6 +130,7 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
         args = joined(c.defaults.entrypoint, if w.command.is_empty() { c.defaults.cmd.clone() } else { w.command.clone() })
     }
     if args.is_empty() { fail trouble("the image names no command, so say which one to run") }
+    if w.init { args = joined([INIT, "--"], args) }
     let user = find_user(rootfs, if w.user != "" { w.user.clone() } else { c.defaults.user.clone() })?
     let env: Vec<str> = []
     for v in ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOSTNAME=${w.hostname}"] { add_env(mut env, v) }
@@ -139,6 +149,10 @@ pub fn build_spec(e: Engine, c: Container, rootfs: str) -> Spec needs { System }
 
     let box = box_of(e, c.id)
     let mounts = usual_mounts()
+    if w.init {
+        let own = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("find this program: $kind") }
+        mounts.push(bound(own, INIT, true))
+    }
     for f in ["resolv.conf", "hosts", "hostname"] { mounts.push(bound("$box/$f", "/etc/$f", false)) }
     for v in w.volumes {
         let vol = parse_volume(v)?

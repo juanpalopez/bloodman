@@ -17,7 +17,12 @@ pub struct MountPlan {
     /// Text for the file system itself, such as `size=64m`.
     pub data: str = ""
     pub copy_up: bool = false
+    /// Refuses a source that is reached through a link.
+    pub strict: bool = false
 }
+
+/// An option of Bloodman's own, for sources that someone untrusted may have arranged.
+pub const STRICT: str = "x-bloodman-no-links"
 
 priv const ATTR_ATIME: u64 = 0x70
 
@@ -68,6 +73,7 @@ priv fn plan_option(mut p: MountPlan, o: str) -> bool {
         "unbindable" => p.spread = MS_UNBINDABLE,
         "runbindable" => p.spread = MS_UNBINDABLE | MS_REC,
         "tmpcopyup" => p.copy_up = true,
+        o if o == STRICT => p.strict = true,
         _ => return false,
     }
     true
@@ -117,10 +123,18 @@ pub fn mount_one(root: i32, rootfs: str, m: Mount, cgroup: str, cgroup_ns: bool)
     let at = "/proc/self/fd/$place"
     if bind {
         if !(std.sys.Fs.exists(m.source) ?? false) { fail trouble("mount ${m.source} on ${m.destination}: no such file or directory") }
-        mount(m.source, at, "", MS_BIND | (p.flags & MS_REC), "")?
+        if p.strict {
+            let source = open_without_links(m.source)?
+            defer close_fd(source)
+            mount("/proc/self/fd/$source", at, "", MS_BIND | (p.flags & MS_REC), "")?
+        } else {
+            mount(m.source, at, "", MS_BIND | (p.flags & MS_REC), "")?
+        }
     } else {
         let source = if m.source == "" { m.kind.clone() } else { m.source.clone() }
-        let made = try mount(source, at, m.kind, p.flags, p.data)
+        // A read-only tmpfs is locked at the end, because other mounts may need directories in it.
+        let flags = if m.kind == "tmpfs" { p.flags & ~MS_RDONLY } else { p.flags }
+        let made = try mount(source, at, m.kind, flags, p.data)
         if made is .Err(e) {
             // A sysfs or mqueue of its own takes a network or IPC namespace of its own.
             if m.kind != "sysfs" { fail trouble(e.what) }

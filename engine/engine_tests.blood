@@ -49,3 +49,10 @@ test "options may be joined, and a command keeps its own" {
     assert w.rest == ["img", "-x", "--rm"]
     for bad in ["--nope", "-z", "-e"] { assert (try split_words([bad.clone()], "tty", "env", "t=tty e=env", 1)).is_err() }
 }
+
+test "a container that did not start has the code a shell gives" {
+    assert failure_code("exec: \"x\": executable file not found in $$PATH") == 127
+    assert failure_code("exec: \"/x\": stat /x: no such file or directory") == 127
+    assert failure_code("exec: \"/x\": permission denied") == 126
+    assert failure_code("/v, which should show as /x, does not exist") == 125
+}

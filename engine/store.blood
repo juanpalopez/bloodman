@@ -25,6 +25,8 @@ pub struct Wishes {
     pub tty: bool = false
     pub interactive: bool = false
     pub remove: bool = false
+    /// Runs the command below a small first process that passes on signals and buries the dead.
+    pub init: bool = false
     /// Set for a sandbox, which is a container around a virtual machine.
     pub sandbox: Option<SandboxWishes> = .None
 }
@@ -93,7 +95,7 @@ pub fn status_word(e: Engine, c: Container) -> str needs { System } {
         let s = status_of(e.setup, r)
         return if s == "stopped" { "exited" } else { s }
     }
-    if keeper_lives(c) || c.started == "" { "created" } else { "exited" }
+    if keeper_lives(c) || (c.started == "" && c.exit is .None) { "created" } else { "exited" }
 }
 
 pub fn runs_now(e: Engine, c: Container) -> bool needs { System } {

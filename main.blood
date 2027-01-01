@@ -136,6 +136,7 @@ pub fn main() -> u8 {
     provide { System } {
         if my_pid() == 1 && std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()) == "/init" { guest_main(); return 1 }
         let args = std.os.args()
+        if my_pid() == 1 && args.len() > 1 && args[0] == "--" { exit_now(first_process(args.slice(1, args.len()))) }
         let s = Setup {}
         let code = try { command(args, mut s)? } catch {
             Trouble { what } => {

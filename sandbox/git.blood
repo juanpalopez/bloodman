@@ -1,0 +1,131 @@
+/// Keeps a sandbox from planting commands in the Git data of the directory it shares. Git runs
+/// hooks, and commands that its settings name, for whoever uses the project next, even at a plain
+/// `git status`. So this data is read-only for the virtual machine, which QEMU's own container
+/// enforces. In the sandbox a layer on top takes the changes, so that Git still works there.
+namespace bloodman
+
+/// What to protect in a shared directory. All paths are below it, without a `/` in front.
+@derive(Eq, Show)
+pub struct GitPlaces {
+    /// The `.git` directories.
+    pub stores: Vec<str> = []
+    /// What may not change: `.git`, and what its settings point to.
+    pub locked: Vec<str> = []
+    /// The directories on the way there, which may not move, or another could take their place.
+    pub pinned: Vec<str> = []
+    /// Directories for hooks that are named but missing, so there is nothing to lock.
+    pub missing: Vec<str> = []
+}
+
+/// The files that settings name, as `(kind, value)` with the kinds `hooks`, `include` and `module`.
+pub fn named_in_settings(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let section = ""
+    for l in text.split("\n") {
+        let line = l.trim().clone()
+        if line.starts_with("[") {
+            section = line.lower()
+            // A setting may follow on the same line.
+            if (try line.find("]")).ok() is .Some(at) { line = line[at + 1..].trim().clone() }
+        }
+        let .Some(at) = (try line.find("=")).ok() else { continue }
+        let key = line[..at].trim().lower()
+        let value = line[at + 1..].trim().clone()
+        if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") { value = value[1..value.len() - 1].clone() }
+        if key == "hookspath" && section.starts_with("[core") { out.push(("hooks", value)) }
+        else if key == "path" && section.starts_with("[include") { out.push(("include", value)) }
+        else if key == "path" && section.starts_with("[submodule") { out.push(("module", value)) }
+    }
+    out
+}
+
+/// Where `path` leads from the directory `from`, or nothing when that is outside of the shared directory `root`.
+pub fn place_below(root: str, from: str, path: str) -> Option<str> {
+    let full = std.path.normalize(if path.starts_with("/") { path.clone() } else { "$root/$from/$path" })
+    if full.starts_with("$root/") { .Some(full[root.len() + 1..].clone()) } else { .None }
+}
+
+priv fn parent(path: str) -> str {
+    let name = last_part(path)
+    if name.len() == path.len() { "" } else { path[..path.len() - name.len() - 1].clone() }
+}
+
+pub fn GitPlaces.lock(mut g: GitPlaces, path: str) {
+    if path == "" || g.locked.contains(path) { return }
+    g.locked.push(path.clone())
+    let up = parent(path)
+    while up != "" {
+        if !g.pinned.contains(up) { g.pinned.push(up.clone()) }
+        up = parent(up)
+    }
+}
+
+/// Looks through the whole shared directory, because Git also goes into the modules of a project.
+pub fn find_git(root: str) -> GitPlaces needs { System } fails { Trouble } {
+    let g = GitPlaces {}
+    let todo: Vec<str> = [""]
+    while (try todo.pop()).ok() is .Some(dir) {
+        let here = if dir == "" { root.clone() } else { "$root/$dir" }
+        for f in std.sys.Fs.list(here) ?? [] {
+            let path = if dir == "" { f.name.clone() } else { "$dir/${f.name}" }
+            if f.name == ".git" {
+                if f.kind is .Symlink { fail trouble("$root/$path is a link, so the sandbox could change Git's data through it; share another directory, or give --share-git to allow that") }
+                g.lock(path)
+                if f.kind is .Dir {
+                    g.stores.push(path.clone())
+                    for file in ["config", "config.worktree"] { lock_named(mut g, root, dir, path, std.sys.Fs.read_text("$root/$path/$file") ?? "") }
+                }
+                lock_named(mut g, root, dir, path, std.sys.Fs.read_text("$here/.gitmodules") ?? "")
+            } else if f.kind is .Dir { todo.push(path) }
+        }
+    }
+    g
+}
+
+priv fn lock_named(mut g: GitPlaces, root: str, tree: str, store: str, text: str) needs { System } {
+    for (kind, value) in named_in_settings(text) {
+        // Hooks and modules are named from the files' directory, and other settings from the settings' own.
+        let .Some(place) = place_below(root, if kind == "include" { store } else { tree }, value) else { continue }
+        let there = std.sys.Fs.exists("$root/$place") ?? false
+        if kind == "hooks" {
+            // Husky points to a directory of its own, which calls the hooks beside it.
+            if last_part(place) == "_" && parent(place) != "" { place = parent(place); there = std.sys.Fs.exists("$root/$place") ?? false }
+            if there { g.lock(place) } else { g.missing.push(place.clone()) }
+        } else if kind == "include" {
+            if there { g.lock(place) } else { g.missing.push(place.clone()) }
+        } else if there && !(std.sys.Fs.exists("$root/$place/.git") ?? false) {
+            // A module that is not here yet: whoever puts a .git there decides what Git runs.
+            g.lock(place)
+        }
+    }
+}
+
+/// The mounts that protect `g` in the shared directory, which is at `at` already.
+pub fn git_mounts(root: str, at: str, g: GitPlaces) -> Vec<Mount> {
+    let out: Vec<Mount> = []
+    let pins: Vec<str> = [p.clone() for p in g.pinned if !g.locked.contains(p)]
+    // A directory comes before what is in it, or it would hide that.
+    for (found, locked) in [(pins, false), (g.locked.clone(), true)] {
+        let paths = found.clone()
+        paths.sort_by_key({ p => p.len() })
+        for p in paths {
+            let m = bound("$root/$p", "$at/$p", locked)
+            m.options.push(STRICT.clone())
+            out.push(m)
+        }
+    }
+    out
+}
+
+/// Warns of Git data that came to be in the sandbox, which Git would trust like any other.
+pub fn warn_of_new_git(e: Engine, c: Container) needs { System } {
+    let .Some(s) = c.wishes.sandbox else { return }
+    if s.workspace == "" || s.read_only || s.share_git { return }
+    let old = (std.sys.Fs.read_text("${box_of(e, c.id)}/git") ?? "").split("\n")
+    let now = find_git(s.workspace) catch { Trouble { what } => { std.sys.Stdio.eprintln("bloodman: careful: $what"); return } }
+    for p in now.locked {
+        if last_part(p) == ".git" && !old.contains(p) {
+            std.sys.Stdio.eprintln("bloodman: careful: the sandbox made ${s.workspace}/$p. Its settings and hooks can run commands on this machine when you use Git there, so look at them first")
+        }
+    }
+}

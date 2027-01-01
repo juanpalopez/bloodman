@@ -31,6 +31,14 @@ check "read-only volume" "Read-only file system" "$("$V" run --rm -v "$BLOODMAN_
 check "named volume keeps files" "kept" "$("$V" run --rm -v box:/b alpine sh -c 'echo kept >/b/f'; "$V" run --rm -v box:/b alpine cat /b/f)"
 check "changes stay in the container" "" "$("$V" run --rm alpine touch /new; "$V" run --rm alpine ls /new 2>/dev/null)"
 
+check "volume from this directory" "shared" "$(cd "$BLOODMAN_DATA/share"; "$V" run --rm -v ./:/s alpine cat /s/f)"
+check "first process" "init sh" "$("$V" run --rm --init alpine sh -c 'cat /proc/1/comm; cat /proc/$$/comm' | tr '\n' ' ' | sed 's/ $//')"
+check "first process gives the exit code" "5 127" "$("$V" run --rm --init alpine sh -c 'exit 5'; echo -n "$? "; "$V" run --rm --init alpine nothere 2>/dev/null; echo $?)"
+"$V" run -d --name sig --init alpine sh -c 'trap "exit 9" TERM; while true; do sleep 0.1; done' >/dev/null; sleep 0.5; "$V" stop -t 5 sig >/dev/null
+check "first process passes on signals" 'exited (9)' "$("$V" ps -a | grep -o 'exited (9)')"; "$V" rm sig >/dev/null
+"$V" run --name bad alpine nothere 2>/dev/null
+check "a container that did not start has ended" 'exited (127)' "$("$V" ps -a | grep -o 'exited (127)')"; "$V" rm bad >/dev/null
+
 "$V" run -d --name web -p 127.0.0.1:18080:80 alpine sh -c 'echo started; while true; do printf "HTTP/1.0 200 OK\r\n\r\nweb works" | nc -l -p 80; done' >/dev/null
 sleep 0.5
 check "published port" "web works" "$(curl -s --noproxy 127.0.0.1 -m 5 http://127.0.0.1:18080/)"

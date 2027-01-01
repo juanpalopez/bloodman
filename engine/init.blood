@@ -1,0 +1,43 @@
+/// The first process of a container run with `--init`: this program, started as `INIT -- COMMAND`.
+namespace bloodman
+
+pub const INIT: str = "/dev/init"
+
+/// Runs `args`, passes on the signals it gets, takes in processes whose parents have ended, and
+/// answers the exit code of `args`.
+pub fn first_process(args: Vec<str>) -> i32 needs { System } {
+    try { run_below(args)? } catch {
+        Trouble { what } => {
+            std.sys.Stdio.eprintln("bloodman: $what")
+            failure_code(what)
+        }
+    }
+}
+
+priv fn run_below(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
+    let env: Vec<str> = [v.clone() for v in (std.sys.Fs.read_text("/proc/self/environ") ?? "").split("\0") if v != ""]
+    let program = find_program(args[0], env)?
+    let (wait_read, wait_write) = pipe_pair()?
+    let pid = fork_now()?
+    if pid == 0 {
+        // Not before the parent listens for signals, or an early one would be lost.
+        close_fd(wait_write)
+        let one = [0u8; 1]
+        let _ = read_fd(wait_read, mut one)
+        close_fd(wait_read)
+        exec_now(program, args, env) catch { Trouble { what } => std.sys.Stdio.eprintln("bloodman: $what") }
+        exit_now(126)
+    }
+    close_fd(wait_read)
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit, .Usr1, .Usr2]) catch { std.sys.IoError { kind, .. } => fail trouble("watch for signals: $kind") }
+    defer { signals.close() ?? () }
+    close_fd(wait_write)
+    let life = process_fd(pid)?
+    loop {
+        let has = wait_fd([if std.sys.Signals.poll_fd(signals) is .Some(fd) { fd.raw_fd() } else { -1 }, life], [1, 1], 1000)
+        while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(s) {
+            let _ = signal_to(pid, match s { .Int => 2, .Term => 15, .Hup => 1, .Quit => 3, .Usr1 => 10, .Usr2 => 12 })?
+        }
+        while reap_one(false) is .Some((who, code)) { if who == pid { return code } }
+    }
+}

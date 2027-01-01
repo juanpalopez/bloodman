@@ -8,6 +8,8 @@ priv const SANDBOX_HELP: str = """
     usage: bloodman sandbox run [OPTIONS] IMAGE [COMMAND ...]
              --name NAME, --rm, -d (leave it running), -e K=V, -w DIR, -u USER
              --workspace DIR[:ro]   the directory it shares, by default the current one; none for nothing
+             --share-git            lets it change the project's .git directory, which is read-only otherwise:
+                                    its hooks and settings can run commands on this machine
              --allow HOST[:PORT]    a host it may reach, *.example.com, or dev for the usual package
                                     managers and GitHub; can be given more than once
              --key NAME             anthropic, openai, or NAME=HOST,HEADER,VARIABLE: the key stays out here,
@@ -62,7 +64,7 @@ priv fn read_workspace(word: str) -> (str, bool) needs { System } fails { Troubl
 
 priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let w = split_words(
-        args, "detach rm interactive tty", "name env workspace allow key workdir user memory cpus kernel",
+        args, "detach rm interactive tty share-git", "name env workspace allow key workdir user memory cpus kernel",
         "d=detach i=interactive t=tty e=env w=workdir u=user m=memory", 1,
     )?
     if w.rest.is_empty() { fail trouble("sandbox run: which image?") }
@@ -80,7 +82,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     let half = (fact("/proc/meminfo", "MemTotal") * 512).to_i64()
     let cores = (std.sys.Fs.read_text("/proc/cpuinfo") ?? "").split("\nprocessor").len()
     let s = SandboxWishes {
-        workspace: workspace.clone(), read_only, allow: parse_allow(w.all("allow"))?, keys, kernel,
+        workspace: workspace.clone(), read_only, share_git: w.has("share-git"), allow: parse_allow(w.all("allow"))?, keys, kernel,
         memory: if w.get("memory") != "" { parse_size(w.get("memory"))? } else { std.num.min<i64>(half, 4 << 30) },
         cpus: if w.get("cpus") != "" { number(w.get("cpus"), "CPU")? } else { std.num.min<u64>(cores, 4) },
     }
@@ -108,6 +110,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     let tty = terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
     let code = try run_inside(e, c, request_for(c, s, command, [], "", "", tty), true)
     stop_container(e, c, 10)?
+    warn_of_new_git(e, c)
     if !w.has("rm") { std.sys.Stdio.eprintln("bloodman: the sandbox is stopped and keeps its files; bloodman start ${id[..12]} goes on with it, bloodman rm ${id[..12]} deletes it") }
     code?
 }

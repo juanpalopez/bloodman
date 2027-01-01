@@ -90,6 +90,11 @@ pub struct GuestFacts {
     pub hostname: str = ""
     /// Where the shared directory shows, which is where it is on the machine.
     pub workspace: str = ""
+    /// The `.git` directories in it, which the machine does not let change.
+    pub git: Vec<str> = []
+    /// The owner of the shared directory.
+    pub uid: u32 = 0
+    pub gid: u32 = 0
     pub sessions: u64 = 0
     pub modules: Vec<str> = []
 }

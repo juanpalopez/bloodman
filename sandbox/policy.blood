@@ -7,10 +7,10 @@ pub const PROXY_ADDRESS: str = "10.0.2.100"
 pub const PROXY_PORT: str = "3128"
 
 /// `--allow dev`: where the usual package managers and GitHub live.
-priv const DEV: [str; 19] = [
+priv const DEV: [str; 20] = [
     "github.com", "*.github.com", "*.githubusercontent.com", "registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
     "crates.io", "index.crates.io", "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "deb.debian.org", "security.debian.org",
-    "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+    "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org",
 ]
 
 /// A key that stays on the machine. The proxy adds it to what the sandbox sends to `/name/...`.

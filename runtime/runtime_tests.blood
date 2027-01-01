@@ -34,3 +34,9 @@ test "a device program ends with a refusal" {
     assert b.view_of()[n - 8] == 0x95
     assert std.bytes.load_u32_le(b.view_of(), n - 12) == 0
 }
+
+test "disk limits are written in the words of both kinds of cgroup" {
+    let r = Resources { disk: .Some(DiskLimits { weight: .Some(1000), read_bytes: [DiskRate { major: 8, minor: 0, rate: 1000 }] }) }
+    assert cgroup_writes(r, true) == [("io", "io.weight", "10000"), ("io", "io.max", "8:0 rbps=1000")]
+    assert cgroup_writes(r, false) == [("blkio", "blkio.weight", "1000"), ("blkio", "blkio.throttle.read_bps_device", "8:0 1000")]
+}

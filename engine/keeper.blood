@@ -34,7 +34,7 @@ pub fn clean_up(e: Engine, c: Container) needs { System } {
 pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 needs { System } fails { Trouble } {
     let code = try keep_running(e, mut c, attached, ready)
     clean_up(e, c)
-    c.exit = .Some(if code is .Ok(n) { n } else { 127 })
+    c.exit = .Some(match code { .Ok(n) => n, .Err(e) => failure_code(e.what) })
     c.finished = now_text()
     if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
     code?

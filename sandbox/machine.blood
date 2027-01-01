@@ -8,6 +8,8 @@ pub struct SandboxWishes {
     /// The directory of the person that shows in the sandbox at the same path, or nothing.
     pub workspace: str = ""
     pub read_only: bool = false
+    /// Lets the sandbox change the project's Git data, and with that plant commands.
+    pub share_git: bool = false
     pub allow: Vec<str> = []
     pub keys: Vec<KeyRule> = []
     pub kernel: str = ""
@@ -60,7 +62,10 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
     // Distributions keep their kernels readable by root only, and QEMU does not run as root.
     let _ = std.sys.Fs.copy_file_with(kernel.file, "$box/kernel", std.sys.CopyOptions {}) catch { std.sys.IoError { kind, .. } => fail trouble("copy ${kernel.file}: $kind") }
     chmod("$box/kernel", 0o644)?
-    make_first_files("$box/first", kernel, GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), sessions: SESSIONS })?
+    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace)? }
+    for p in git.missing { std.sys.Stdio.eprintln("bloodman: careful: ${s.workspace}/$p is named in Git's settings but missing, so the sandbox could make it, and Git would run what is there") }
+    save_text("$box/git", std.text.join(git.locked, "\n"))?
+    make_first_files("$box/first", kernel, GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS })?
     let own = std.sys.Fs.read("/proc/self/exe") catch { std.sys.IoError { kind, .. } => fail trouble("read this program: $kind") }
     std.sys.Fs.write_atomic("$box/bloodman", own) catch { std.sys.IoError { kind, .. } => fail trouble("copy this program: $kind") }
     chmod("$box/bloodman", 0o755)?
@@ -76,7 +81,10 @@ pub fn build_machine(e: Engine, c: Container, s: SandboxWishes) -> Spec needs { 
         bound("/usr", "/usr", true), bound("$box/kernel", "/vm/kernel", true), bound("$box/first", "/vm/first", true), bound("$box/bloodman", "/vm/bloodman", true),
         bound(base, "/vm/base", true), bound("$box/disk", "/vm/disk", false), bound("$box/run", "/vm/run", false),
     ] { mounts.push(m.clone()) }
-    if s.workspace != "" { mounts.push(bound(s.workspace, "/vm/workspace", s.read_only)) }
+    if s.workspace != "" { 
+        mounts.push(bound(s.workspace, "/vm/workspace", s.read_only))
+        for m in git_mounts(s.workspace, "/vm/workspace", git) { mounts.push(m.clone()) }
+    }
     // Where the libraries are: links into /usr on most machines, directories of their own on others.
     for d in ["lib", "lib64", "bin"] {
         if (try std.sys.Fs.read_link("/$d")).ok() is .Some(to) { if !(std.sys.Fs.exists("$box/root/$d") ?? false) { symlink(to, "$box/root/$d")? } }

@@ -237,8 +237,10 @@ priv fn prepare(s: Setup, o: CreateOptions, spec: Spec, r: Record, line: i32, do
     if kinds.contains("uts") { set_names(spec.hostname, spec.domainname)? }
 
     let spread = root_spread(spec.linux.propagation)
+    // An unbindable root could not be bound to itself below, so that one waits until the end.
+    let first = if spread & MS_UNBINDABLE != 0 { MS_PRIVATE } else if spread & MS_SHARED != 0 { MS_SLAVE } else { spread }
     // Nothing mounted from here on may show on the machine, whatever the container asks for later.
-    mount("", "/", "", if spread & MS_SHARED != 0 { MS_SLAVE | MS_REC } else { spread | MS_REC }, "")?
+    mount("", "/", "", first | MS_REC, "")?
     mount(r.rootfs, r.rootfs, "", MS_BIND | MS_REC, "")?
     // pivot_root refuses a root whose mounts would travel.
     mount("", r.rootfs, "", MS_PRIVATE, "")?
@@ -265,6 +267,9 @@ priv fn prepare(s: Setup, o: CreateOptions, spec: Spec, r: Record, line: i32, do
         put_file("/proc/sys/${if key.contains("/") { key.clone() } else { key.replace(".", "/") }}", spec.linux.sysctl.get_cloned(key) ?? "")?
     }
     cover_paths(spec.linux.masked, spec.linux.read_only)?
+    for m in spec.mounts {
+        if m.kind == "tmpfs" && plan_mount(m.options).flags & MS_RDONLY != 0 { set_mount_flags(m.destination, 1, 0, false)? }
+    }
     if (spec.root.clone() ?? Root {}).readonly { set_mount_flags("/", 1, 0, false)? }
 
     // Say now what would only go wrong at the start: a missing program or a bad filter.

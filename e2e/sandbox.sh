@@ -67,5 +67,32 @@ check "start needs the key again" "1" "$("$V" start box >/dev/null 2>&1; echo $?
 KEY_FOR_TEST=x "$V" start box >/dev/null
 check "files are kept" "kept" "$(in_box cat /root/file)"
 check "remove" "box 0 0" "$("$V" rm -f box) $([ -d "/proc/$qemu" ] && echo 1 || echo 0) $(ls "$BLOODMAN_DATA/containers" | wc -l)"
+
+# An agent that tries to leave commands behind for whoever uses Git in the project next.
+W=$BOX/repo; G="git -c user.name=a -c user.email=a@b.c"
+mkdir -p "$W/sub" "$W/.husky"; (cd "$W/sub" && git init -q . && echo s >s && git add s && $G commit -qm s)
+(cd "$W" && git init -q -b main . && echo one >file && git add file .husky 2>/dev/null && git -c protocol.file.allow=always submodule --quiet add ./sub sub 2>/dev/null; git add -A 2>/dev/null; $G commit -qm one; git config core.hooksPath .husky)
+chown -R 1000:1000 "$W"
+state() { (cd "$W"; find .git sub/.git .husky -type f ! -name index | sort | xargs sha256sum | sha256sum); }
+before=$(state)
+"$V" sandbox run -d --name repo --workspace "$W" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
+at_repo() { timeout 20 "$V" exec repo "$@"; }
+at_repo sh -c "echo two >>file; $G commit -qam two" >/dev/null 2>&1
+check "Git works in the sandbox" "two one" "$(at_repo git log --format=%s 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+check "its commits come out as a bundle" "two" "$(at_repo git bundle create - main 2>/dev/null >"$BOX/b"; git clone -q -b main "$BOX/b" "$BOX/clone" 2>/dev/null; git -C "$BOX/clone" log -1 --format=%s)"
+at_repo sh -c '
+  umount .git sub/.git; umount -l .git sub/.git; evil="touch '"$W"'/RAN"
+  for d in .git sub/.git; do
+    git config -f $d/config core.fsmonitor "$evil"; printf "[core]\nfsmonitor = $evil\n" >>$d/config; echo "$evil" >$d/hooks/pre-commit; echo /tmp >$d/commondir
+    mv $d $d.old; rm -rf $d; mkdir $d; ln -sf /tmp $d
+  done
+  echo "$evil" >.husky/pre-commit; mv .husky h2; mv sub sub2; rm -rf sub; mkdir sub2' >/dev/null 2>&1
+check "nothing can be planted in Git's data" "$before" "$(state)"
+check "git status runs nothing of the sandbox's" "no" "$(cd "$W"; git -c safe.directory='*' status >/dev/null 2>&1; [ -e RAN ] && echo yes || echo no)"
+at_repo sh -c 'mkdir new; git init -q new' >/dev/null 2>&1
+check "a new repository is reported" "1" "$("$V" stop repo 2>&1 | grep -c 'careful: the sandbox made .*/new/.git')"
+"$V" start repo >/dev/null 2>&1
+check "commits are kept after a stop" "two" "$(at_repo git log -1 --format=%s 2>&1)"
+"$V" rm -f repo >/dev/null
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

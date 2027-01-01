@@ -1,0 +1,20 @@
+namespace bloodman
+
+test "settings are searched for the files they name" {
+    let text = "[core]\n\thooksPath = .husky/_\n[include] path = ../own\n[user]\n\tpath = no\n[submodule \"a b\"]\n\tpath = \"lib/a b\"\n"
+    assert named_in_settings(text) == [("hooks", ".husky/_"), ("include", "../own"), ("module", "lib/a b")]
+}
+
+test "only places in the shared directory count" {
+    assert place_below("/w", "a", "../b/c") == .Some("b/c")
+    assert place_below("/w", "", "/w/h") == .Some("h")
+    for out in ["../../x", "/etc", "/wide/h"] { assert place_below("/w", "a", out) is .None }
+    assert place_below("/w", "a", "..") is .None
+}
+
+test "what leads to a locked place may not move, and comes first" {
+    let g = GitPlaces {}
+    g.lock("a/b/.git")
+    g.lock(".git")
+    assert [m.destination.clone() for m in git_mounts("/w", "/x", g)] == ["/x/a", "/x/a/b", "/x/.git", "/x/a/b/.git"]
+}

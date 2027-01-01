@@ -92,6 +92,7 @@ pub extern service Linux {
 
     // These four have the same number on every processor.
     priv fn s_openat2(nr: i64, ...at: i64, path: std.ffi.CStr, @ptr how: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
+    priv fn s_pidfd_open(nr: i64, ...pid: i64, flags: i64) -> i64 fails { std.os.Errno } = "syscall";
     priv fn s_close_range(nr: i64, ...first: u64, last: u64, flags: u64) -> i64 fails { std.os.Errno } = "syscall";
     priv fn s_mount_setattr(nr: i64, ...at: i64, path: std.ffi.CStr, flags: u64, @ptr attr: [u64], size: u64) -> i64 fails { std.os.Errno } = "syscall";
     // And these are looked up by name.
@@ -167,6 +168,11 @@ priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } { std.ffi.CStr.from
 
 /// A new process: 0 in the new one, its number in this one.
 pub fn fork_now() -> i32 needs { System } fails { Trouble } { told("fork", try Linux.c_fork())? }
+/// A descriptor that wakes a wait when the process `pid` ends.
+pub fn process_fd(pid: i32) -> i32 needs { System } fails { Trouble } {
+    told("watch process $pid", try Linux.s_pidfd_open(434, pid.to_i64(), 0))?.to_i32()
+}
+
 pub fn exit_now(code: i32) needs { System } { Linux.c_exit(code) }
 pub fn my_pid() -> i32 needs { System } { Linux.c_getpid() }
 
@@ -420,6 +426,12 @@ pub fn open_inside(root: i32, path: str, flags: i32) -> i32 needs { System } fai
     let how: [u64; 3] = [(flags | O_CLOEXEC).to_u64(), 0, 0x10 | 0x02]
     let inner = if path == "" { "." } else { path }
     provide { std.mem.Arena } { Linux.s_openat2(437, root.to_i64(), cstr(inner), how, 24)?.to_i32() }
+}
+
+/// Opens the absolute `path` as a place, and fails when any part of it is a link.
+pub fn open_without_links(path: str) -> i32 needs { System } fails { Trouble } {
+    let how: [u64; 3] = [(O_PATH | O_CLOEXEC).to_u64(), 0, 0x04]
+    provide { std.mem.Arena } { told("open $path, which may not be or go through a link", try Linux.s_openat2(437, -100, cstr(path), how, 24))?.to_i32() }
 }
 
 /// Sets and clears flags of the mount at `path`, and with `deep` of those under it too.

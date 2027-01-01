@@ -67,9 +67,10 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
         entrypoint: if w.options.lookup("entrypoint") is .Some(x) { .Some(if x == "" { [] } else { [x.clone()] }) } else { .None },
         network: network.clone(), memory: if w.get("memory") == "" { .None } else { .Some(parse_size(w.get("memory"))?) }, cpus: w.get("cpus"),
         pids: number(w.get("pids-limit", "2048"), "process")?.to_i64(), cap_add: w.all("cap-add"), cap_drop: w.all("cap-drop"), read_only: w.has("read-only"),
-        no_new_privileges: !w.all("security-opt").is_empty(), tty: w.has("tty"), interactive: w.has("interactive"), remove: w.has("rm"),
+        no_new_privileges: !w.all("security-opt").is_empty(), tty: w.has("tty"), interactive: w.has("interactive"), remove: w.has("rm"), init: w.has("init"),
     }
-    for v in wishes.volumes { let _ = parse_volume(v)? }
+    // The container may be started from another directory later, so its volumes get their full path now.
+    wishes.volumes = [full_volume(v)? for v in wishes.volumes]
     for p in wishes.publish { let _ = parse_port(p)? }
     if !wishes.publish.is_empty() && network != "bridge" { fail trouble("--publish needs --network bridge") }
     let image = need_image(e, w.rest[0])?
@@ -100,13 +101,19 @@ pub fn save_new(e: Engine, mut c: Container) needs { System } fails { Trouble } 
     save_container(e, c)?
 }
 
+/// The code for a container that did not start: as a shell's for a program that is not there or
+/// cannot be run, and 125 for anything else, as Docker's.
+pub fn failure_code(what: str) -> i32 {
+    if !what.contains("exec") { return 125 }
+    if what.contains("not found") || what.contains("no such file") { 127 } else if what.contains("permission denied") { 126 } else { 125 }
+}
+
 priv fn launch(e: Engine, mut c: Container, detach: bool) -> i32 needs { System } fails { Trouble } {
     if !detach {
         return keep(e, mut c, true, -1) catch {
-            // The codes a shell gives for a program that is not there, or cannot be run.
             Trouble { what } => {
                 std.sys.Stdio.eprintln("bloodman: $what")
-                if what.contains("not found") || what.contains("no such file") { 127 } else if what.contains("permission denied") { 126 } else { 125 }
+                failure_code(what)
             }
         }
     }
@@ -159,7 +166,9 @@ pub fn logs_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "", "time", "t=time", 99)?
     for word in w.rest {
-        stop_container(e, find_container(e, word)?, number(w.get("time", "10"), "second")?)?
+        let c = find_container(e, word)?
+        stop_container(e, c, number(w.get("time", "10"), "second")?)?
+        warn_of_new_git(e, c)
         out("$word\n")
     }
 }

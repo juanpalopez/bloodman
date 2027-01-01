@@ -139,6 +139,7 @@ pub struct Resources {
     @std.Json(omit_empty: true) pub memory: Option<Memory> = .None
     @std.Json(omit_empty: true) pub cpu: Option<Cpu> = .None
     @std.Json(omit_empty: true) pub pids: Option<Pids> = .None
+    @std.Json(rename: "blockIO", omit_empty: true) pub disk: Option<DiskLimits> = .None
     @std.Json(rename: "hugepageLimits", omit_empty: true) pub huge: Vec<HugeLimit> = []
     @std.Json(omit_empty: true) pub unified: Map<str, str> = Map.new()
 }
@@ -157,6 +158,8 @@ pub struct Memory {
     @std.Json(omit_empty: true) pub limit: Option<i64> = .None
     @std.Json(omit_empty: true) pub reservation: Option<i64> = .None
     @std.Json(omit_empty: true) pub swap: Option<i64> = .None
+    /// Version 1 only: how readily pages are swapped out, 0 to 100.
+    @std.Json(omit_empty: true) pub swappiness: Option<u64> = .None
     @std.Json(rename: "disableOOMKiller", omit_empty: true) pub no_oom_kill: Option<bool> = .None
 }
 
@@ -171,6 +174,23 @@ pub struct Cpu {
 
 @derive(std.Json)
 pub struct Pids { @std.Json(omit_empty: true) pub limit: Option<i64> = .None }
+
+/// How fast the group may use one disk, in bytes or requests each second.
+@derive(std.Json)
+pub struct DiskRate {
+    pub major: i64 = 0
+    pub minor: i64 = 0
+    pub rate: u64 = 0
+}
+
+@derive(std.Json)
+pub struct DiskLimits {
+    @std.Json(omit_empty: true) pub weight: Option<u64> = .None
+    @std.Json(rename: "throttleReadBpsDevice", omit_empty: true) pub read_bytes: Vec<DiskRate> = []
+    @std.Json(rename: "throttleWriteBpsDevice", omit_empty: true) pub write_bytes: Vec<DiskRate> = []
+    @std.Json(rename: "throttleReadIOPSDevice", omit_empty: true) pub read_times: Vec<DiskRate> = []
+    @std.Json(rename: "throttleWriteIOPSDevice", omit_empty: true) pub write_times: Vec<DiskRate> = []
+}
 
 @derive(std.Json)
 pub struct HugeLimit {

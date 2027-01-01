@@ -176,6 +176,7 @@ pub fn cgroup_writes(r: Resources, two: bool) -> Vec<(str, str, str)> {
             if m.limit is .Some(n) { out.push(("memory", "memory.limit_in_bytes", "$n")) }
             if m.swap is .Some(n) { out.push(("memory", "memory.memsw.limit_in_bytes", "$n")) }
             if m.reservation is .Some(n) { out.push(("memory", "memory.soft_limit_in_bytes", "$n")) }
+            if m.swappiness is .Some(n) { out.push(("memory", "memory.swappiness", "$n")) }
             if m.no_oom_kill is .Some(on) && on { out.push(("memory", "memory.oom_control", "1")) }
         }
     }
@@ -197,6 +198,21 @@ pub fn cgroup_writes(r: Resources, two: bool) -> Vec<(str, str, str)> {
     if r.pids is .Some(p) {
         if p.limit is .Some(n) { if n != 0 { out.push(("pids", "pids.max", most(n))) } }
     }
+    if r.disk is .Some(d) {
+        if d.weight is .Some(n) {
+            // 10..1000 of version 1 onto 1..10000, the way runc does.
+            if n != 0 { out.push(if two { ("io", "io.weight", "${1 + (std.num.clamp<u64>(n, 10, 1000) - 10) * 9999 / 990}") } else { ("blkio", "blkio.weight", "$n") }) }
+        }
+        for (rates, old, new) in [
+            (d.read_bytes.clone(), "read_bps", "rbps"), (d.write_bytes.clone(), "write_bps", "wbps"),
+            (d.read_times.clone(), "read_iops", "riops"), (d.write_times.clone(), "write_iops", "wiops"),
+        ] {
+            for x in rates {
+                let disk = "${x.major}:${x.minor}"
+                out.push(if two { ("io", "io.max", "$disk $new=${if x.rate == 0 { "max" } else { "${x.rate}" }}") } else { ("blkio", "blkio.throttle.${old}_device".clone(), "$disk ${x.rate}") })
+            }
+        }
+    }
     for h in r.huge {
         if two { out.push(("hugetlb", "hugetlb.${h.size}.max".clone(), "${h.limit}")) }
         else { out.push(("hugetlb", "hugetlb.${h.size}.limit_in_bytes".clone(), "${h.limit}")) }
@@ -215,7 +231,8 @@ pub fn limit_cgroup(path: str, r: Resources) needs { System } fails { Trouble } 
         // On version 1, memory and memory with swap must never cross, so the order depends on
         // whether the limit goes up or down: a refused write gets a second chance after the next.
         if two || !file.starts_with("memory.limit") {
-            if file.contains("swap") && !(std.sys.Fs.exists("$dir/$file") ?? false) { continue }
+            // Only some of the kernel's disk schedulers know weights.
+            if (file.contains("swap.") || file.ends_with("io.weight")) && !(std.sys.Fs.exists("$dir/$file") ?? false) { continue }
             if file.contains("memsw") && !(std.sys.Fs.exists("$dir/$file") ?? false) { continue }
             put_file("$dir/$file", value)?
         } else if (try put_file("$dir/$file", value)).is_err() {

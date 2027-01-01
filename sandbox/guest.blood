@@ -44,6 +44,7 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
     if facts.workspace != "" {
         make_dirs(facts.workspace)?
         mount("workspace", facts.workspace, "9p", MS_NOSUID | MS_NODEV, "trans=virtio,version=9p2000.L,msize=512000,cache=mmap,access=any")?
+        for g in facts.git { cover_git(facts, g) catch { Trouble { what } => std.sys.Stdio.eprintln("sandbox: Git's data in $g is read-only: $what") } }
     }
     set_names(facts.hostname, "")?
     save_text("/etc/hostname", "${facts.hostname}\n")?
@@ -61,6 +62,18 @@ priv fn set_up_guest() needs { System } fails { Trouble } {
             for i in 0..workers.len() { if workers[i].0 == pid { workers[i] = (start_worker(workers[i].1)?, workers[i].1.clone()) } }
         }
     }
+}
+
+/// Puts a layer over a `.git` directory that takes the changes made in here. It is on the sandbox's
+/// own disk, so they are still there after a stop.
+priv fn cover_git(facts: GuestFacts, place: str) needs { System } fails { Trouble } {
+    let layer = "/var/lib/bloodman-git/${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(place)))[..16]}"
+    for d in ["upper", "work"] { make_dirs("$layer/$d")? }
+    lchown("$layer/upper", facts.uid, facts.gid)?
+    // From inside of it, because a path may hold characters that mean something in the options.
+    chdir("${facts.workspace}/$place")?
+    defer { chdir("/") ?? () }
+    mount("overlay", ".", "overlay", MS_NOSUID | MS_NODEV, "lowerdir=.,upperdir=$layer/upper,workdir=$layer/work")?
 }
 
 /// The device files of the serial lines named `bloodman.N`.
