@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodman demo: what is allowed, and what isn’t</title>
+<meta name="claude:search" content="An interactive demo of Bloodman. Choose a sandbox or a regular container, an example and a setup, and see what the program in it can and can't do, each with the recorded command as proof.">
+<meta name="description" content="Choose a sandbox or a regular container, and see what the program in it can and can’t do. In your browser, with recorded output.">
+<link rel="canonical" href="https://bloodman.dev/demo/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bloodman.dev/demo/">
+<meta property="og:title" content="See what is allowed, and what isn’t">
+<meta property="og:description" content="Sandbox or regular container: see what the program in it can and can’t do, in your browser.">
+<meta property="og:image" content="https://bloodman.dev/assets/image.png">
+<link rel="icon" href="../assets/icon.svg">
+<style>
+@font-face{font-family:Inter;src:url(../fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(../fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root{color-scheme:dark;--crimson:#d71c2a;--obsidian:#100f14;--panel:#18171c;--slate:#252429;--line:#36353a;--edge:#77767d;--surface:#f8f8f8;--muted:#a1a1a3;--no:#f4a1ab;--yes:#9fd8a8;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--obsidian);color:var(--surface);font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:2px solid var(--surface);outline-offset:3px}
+h1,h2,h3,p,ul,pre{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;text-align:left}
+code,pre{font-family:var(--mono);font-variant-ligatures:none}
+.wrap{width:min(1180px,100% - 32px);margin-inline:auto}
+
+header{display:flex;align-items:center;gap:8px 24px;padding-block:16px}
+header .brand{margin-right:auto}
+header .brand svg{display:block;height:28px;width:auto}
+header a:not(.brand){padding:10px 0;text-decoration:none;font-weight:500}
+header a:hover{text-decoration:underline}
+
+.say{padding-block:20px 24px}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
+.say p{margin-top:10px;max-width:60ch;color:var(--muted);font-size:18px}
+h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
+
+/* First choice: two large buttons. */
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.kinds button{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:center;gap:20px;padding:18px 24px 18px 18px;background:var(--panel);border:2px solid var(--line);border-radius:14px}
+.kinds svg{display:block;width:100%;height:auto}
+.kinds b{display:block;font-size:22px;letter-spacing:-.01em;line-height:1.3}
+.kinds span span{display:block;margin-top:4px}
+.kinds .for{color:var(--muted)}
+.kinds button:hover{border-color:var(--edge)}
+.kinds [aria-pressed=true]{border-color:var(--surface)}
+
+/* Second and third choice. */
+#rest{padding-top:28px;scroll-margin-top:0}
+.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.opts button{min-height:44px;padding:8px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-weight:500}
+.opts button:hover{border-color:var(--edge)}
+.opts [aria-pressed=true]{background:var(--surface);border-color:var(--surface);color:var(--obsidian)}
+
+.setup{margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}
+.setup p{font-size:18px}
+.setup pre{margin-top:12px;padding:12px 16px;background:var(--panel);border-radius:10px;font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+mark{background:#4a2026;color:#ffd5da;border-radius:4px;box-shadow:0 0 0 3px #4a2026}
+
+.play{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px;margin-top:24px;align-items:start}
+.rules h3{display:flex;align-items:center;gap:10px;font-size:18px;line-height:1.3;font-weight:600}
+.yes h3{color:var(--yes)}.no h3{color:var(--no)}
+.rules ul+*{margin-top:22px}
+.no{margin-top:22px}
+.rules ul{display:grid;gap:8px;margin-top:10px}
+.rules button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;line-height:1.45}
+.rules button:hover{border-color:var(--edge)}
+.rules [aria-pressed=true]{background:var(--slate);border-color:var(--surface)}
+.rules b{font-weight:600}
+.rules .why{grid-column:2/4;color:#c4c4c8;font-size:15px}
+.rules .show{color:var(--muted);font-size:14px;text-decoration:underline;text-underline-offset:.2em}
+.rules [aria-pressed=true] .show{text-decoration:none}
+.sign{width:22px;height:22px;flex:none}
+.yes .sign,.end.yes{color:var(--yes)}.no .sign,.end.no{color:var(--no)}
+
+.term{position:sticky;top:16px;background:#08070a;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.term>p{padding:10px 18px;background:var(--slate);font-size:14px;font-weight:500}
+#screen{min-height:250px;max-height:60vh;overflow-y:auto;padding:16px 18px;font-size:14px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+#screen .c{font-weight:600}
+.p,.y{color:var(--muted)}.b{font-weight:700}.g{color:var(--yes)}.r{color:var(--no)}.a{color:#a9c4f5}
+.end{display:flex;align-items:center;gap:10px;min-height:52px;margin:0;padding:12px 18px;border-top:1px solid var(--line);font-weight:600}
+.rules li .term{position:static;margin-top:8px}
+.rules li #screen{min-height:0;font-size:13px}
+
+.own{margin-top:48px;padding-top:28px;border-top:1px solid var(--line)}
+.own>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.lab{display:block;font-weight:500}
+.cmd{display:flex;align-items:center;gap:8px;margin-top:8px;padding:10px 10px 10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.cmd code{flex:1;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.cmd button{flex:none;min-height:44px;padding:0 14px;background:var(--slate);border:0;border-radius:8px;font-size:14px;font-weight:500}
+.cmd button:hover{background:var(--line)}
+footer{padding-block:28px 40px;color:var(--muted);font-size:14px}
+footer p{max-width:95ch}
+@media(max-width:860px){
+  .kinds,.pick,.play,.own>div{grid-template-columns:minmax(0,1fr)}
+  .kinds{gap:10px}
+  .kinds button{grid-template-columns:92px minmax(0,1fr);gap:14px;padding:14px}
+  .pick{gap:20px}
+}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="../" aria-label="Bloodman homepage"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 420" width="1640" height="420" aria-hidden="true"><g transform="translate(-243.23 -129.87) scale(0.4174)"><path fill="#D71C2A" d="M966 347C886.4 493.9 757 636.7 698 758L763.5 796L966 679L1168.5 796L1234 758C1175 636.7 1045.6 493.9 966 347ZM677.5 799C653 851 640 909 640 955A326 326 0 0 0 943 1281.2V1184L742 1068V836ZM966 732L1140 833H966L1034.5 873L966 912.3L810 822.3ZM788 863L943 952.3V1130.5L788 1041.3Z"/><path fill="#9E1627" d="M966 347L1104 758.7L1168.5 796L1234 758C1175 636.7 1045.6 493.9 966 347ZM1254.5 799C1279 851 1292 909 1292 955A326 326 0 0 1 989 1281.2V1184L1190 1068V836ZM1144 838V1041.3L989 1130.5V952.3L1055 914.3V992.5Z"/></g><g transform="translate(15.4 -1274.5) scale(1.0000)"><path fill="#FFFFFF" d="M354.6 1388H389.2V1453.6C399.68 1447.38 411.92 1443.8 425 1443.8C463.77 1443.8 495.2 1475.23 495.2 1514C495.2 1552.77 463.77 1584.2 425 1584.2C411.92 1584.2 399.68 1580.62 389.2 1574.4V1581H354.6ZM997.2 1388H1031.8V1581H997.2V1574.46C986.74 1580.65 974.53 1584.2 961.5 1584.2C922.73 1584.2 891.3 1552.77 891.3 1514C891.3 1475.23 922.73 1443.8 961.5 1443.8C974.53 1443.8 986.74 1447.35 997.2 1453.54ZM1387.3 1447.5H1421.9V1581H1387.3V1574.1C1376.71 1580.51 1364.29 1584.2 1351 1584.2C1312.23 1584.2 1280.8 1552.77 1280.8 1514C1280.8 1475.23 1312.23 1443.8 1351 1443.8C1364.29 1443.8 1376.71 1447.49 1387.3 1453.9ZM1062.7 1447.5H1097.3V1448.76Q1107.73 1443.8 1120.15 1443.8Q1143.91 1443.8 1160.38 1461.94Q1177 1443.8 1200.95 1443.8Q1225.9 1443.8 1242.91 1463.49Q1258.9 1482.02 1258.9 1508V1581H1224.3V1508Q1224.3 1494.89 1216.72 1486.11Q1210.06 1478.4 1200.95 1478.4Q1191.84 1478.4 1185.18 1486.11Q1177.6 1494.89 1177.6 1508V1581H1143V1508Q1143 1494.83 1135.49 1486.03Q1128.99 1478.4 1120.15 1478.4Q1111.31 1478.4 1104.81 1486.03Q1097.3 1494.83 1097.3 1508V1581H1062.7ZM718.2 1514C718.2 1552.77 686.77 1584.2 648 1584.2C609.23 1584.2 577.8 1552.77 577.8 1514C577.8 1475.23 609.23 1443.8 648 1443.8C686.77 1443.8 718.2 1475.23 718.2 1514ZM875 1514C875 1552.77 843.57 1584.2 804.8 1584.2C766.03 1584.2 734.6 1552.77 734.6 1514C734.6 1475.23 766.03 1443.8 804.8 1443.8C843.57 1443.8 875 1475.23 875 1514ZM1452.8 1447.5H1487.4V1450.01Q1499.65 1443.8 1514.5 1443.8Q1540.57 1443.8 1558.61 1462.93Q1576.2 1481.58 1576.2 1508V1581H1541.6V1508Q1541.6 1495.32 1533.44 1486.67Q1525.64 1478.4 1514.5 1478.4Q1503.36 1478.4 1495.56 1486.67Q1487.4 1495.32 1487.4 1508V1581H1452.8ZM518.9 1388H553.5V1581H518.9ZM460.6 1514C460.6 1494.34 444.66 1478.4 425 1478.4C405.34 1478.4 389.4 1494.34 389.4 1514C389.4 1533.66 405.34 1549.6 425 1549.6C444.66 1549.6 460.6 1533.66 460.6 1514ZM840.4 1514C840.4 1494.34 824.46 1478.4 804.8 1478.4C785.14 1478.4 769.2 1494.34 769.2 1514C769.2 1533.66 785.14 1549.6 804.8 1549.6C824.46 1549.6 840.4 1533.66 840.4 1514ZM1386.6 1514C1386.6 1494.34 1370.66 1478.4 1351 1478.4C1331.34 1478.4 1315.4 1494.34 1315.4 1514C1315.4 1533.66 1331.34 1549.6 1351 1549.6C1370.66 1549.6 1386.6 1533.66 1386.6 1514ZM683.6 1514C683.6 1494.34 667.66 1478.4 648 1478.4C628.34 1478.4 612.4 1494.34 612.4 1514C612.4 1533.66 628.34 1549.6 648 1549.6C667.66 1549.6 683.6 1533.66 683.6 1514ZM997.1 1514C997.1 1494.34 981.16 1478.4 961.5 1478.4C941.84 1478.4 925.9 1494.34 925.9 1514C925.9 1533.66 941.84 1549.6 961.5 1549.6C981.16 1549.6 997.1 1533.66 997.1 1514Z"/></g></svg></a>
+  <a href="https://github.com/juanpalopez/bloodman">GitHub</a>
+</header>
+<main class="wrap">
+  <div class="say">
+    <h1>See what’s allowed, and what isn’t</h1>
+    <p>Bloodman runs programs apart from the rest of your machine, in two ways. Choose one to see what a program in it can and can’t do.</p>
+  </div>
+  <div class="kinds" id="kinds" role="group" aria-label="Sandbox or regular container"></div>
+  <div id="rest" hidden>
+    <div class="pick">
+      <div role="group" aria-labelledby="h-example"><h2 id="h-example">What runs in it?</h2><div class="opts" id="examples"></div></div>
+      <div role="group" aria-labelledby="h-setup"><h2 id="h-setup">How do you start it?</h2><div class="opts" id="scenarios"></div></div>
+    </div>
+    <div class="setup" id="setup"></div>
+    <div class="play">
+      <div class="rules" id="rules"></div>
+      <section class="term" id="term" aria-label="Terminal">
+        <p>Your terminal, in ~/my-shop</p>
+        <pre id="screen" tabindex="0" aria-label="Terminal output"></pre>
+        <div class="end" id="end" role="status"></div>
+      </section>
+    </div>
+  </div>
+  <section class="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
+</main>
+<footer class="wrap"><p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. api.example.com is a small test server. Bloodman has had no outside security audit. Its <a href="https://github.com/juanpalopez/bloodman/blob/main/docs/security.md">security page</a> says what is missing.</p></footer>
+
+<script src="scenarios.js"></script>
+<script src="recording.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)'), small = matchMedia('(max-width: 860px)');
+const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
+const sign = can => `<svg class="sign" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${can ? 'M4 12l5 5L18 6' : 'M5 5l12 12M17 5L5 17'}"/></svg>`;
+const flagged = (cmd, flag) => flag && cmd.includes(flag) ? esc(cmd).replace(esc(flag), f => `<mark>${f}</mark>`) : esc(cmd);
+
+// Both stand on your machine. The sandbox has a machine of its own around it.
+function drawing(own) {
+  const face = (pts, style) => `<path d="M${pts.map(p => p.join(' ')).join('L')}Z" ${style}/>`;
+  const cube = (b, w, h, left, right, top) => face([[90 - w, b - w / 2], [90, b], [90, b - h], [90 - w, b - w / 2 - h]], left) + face([[90 + w, b - w / 2], [90, b], [90, b - h], [90 + w, b - w / 2 - h]], right) + face([[90, b - h], [90 + w, b - h - w / 2], [90, b - h - w], [90 - w, b - h - w / 2]], top);
+  const glass = 'fill="#f8f8f8" fill-opacity=".05" stroke="#f8f8f8" stroke-width="2" stroke-linejoin="round"';
+  return `<svg viewBox="0 -14 180 146" aria-hidden="true">${cube(128, 84, 10, 'fill="#3d3c42"', 'fill="#323137"', 'fill="#4b4a51"')}${cube(93, 34, 34, 'fill="#d71c2a"', 'fill="#9e1627"', 'fill="#ee4350"')}${own ? cube(105, 58, 58, glass, glass, glass) : ''}</svg>`;
+}
+
+// A small terminal: colours, and the redrawing that npm's spinner does.
+function terminal(into) {
+  const lines = [[]]; let x = 0, cls = '';
+  const colour = {1: 'b', 31: 'r', 32: 'g', 34: 'a', 36: 'a', 90: 'y'};
+  return text => {
+    for (const [, seq, arg, cmd, ch] of text.matchAll(/(\x1b\[([?\d;]*)([A-Za-z])|\x1b[=>])|([^\x1b])/g)) {
+      const line = lines.at(-1);
+      if (ch === '\n') { lines.push([]); x = 0; }
+      else if (ch === '\r') x = 0;
+      else if (ch === '\t') x = (x >> 3) + 1 << 3;
+      else if (ch) { while (line.length < x) line.push([' ', '']); line[x++] = [ch, cls]; }
+      else if (cmd === 'G') x = (+arg || 1) - 1;
+      else if (cmd === 'K') line.length = Math.min(line.length, x);
+      else if (cmd === 'm') cls = arg.split(';').map(n => colour[n]).filter(Boolean).join(' ');
+    }
+    into.innerHTML = lines.map(l => { let s = '', was = null; for (const [c, k] of l) { if (k !== was) { s += (was === null ? '' : '</span>') + `<span class="${k}">`; was = k; } s += esc(c); } return s + (was === null ? '' : '</span>'); }).join('\n');
+  };
+}
+
+let kind, example, scenario, turn = 0;
+const key = () => `${kind.id}-${example.id}-${scenario.id}`;
+const fill = (into, list, current, html, pick) => {
+  into.innerHTML = list.map(x => `<button aria-pressed="${x === current}">${html(x)}</button>`).join('');
+  [...into.children].forEach((b, i) => b.onclick = () => { pick(list[i]); into.children[i].focus({preventScroll: true}); });
+};
+
+// Shows the command of a rule and what it printed: as it happened, or at once.
+async function show(i, live) {
+  const mine = ++turn, rule = scenario.rules[i], runs = recording[`${key()}-${i}`];
+  const wait = ms => new Promise(r => setTimeout(r, live && !still.matches ? ms : 0));
+  const buttons = [...$('rules').querySelectorAll('button')];
+  buttons.forEach(b => { const on = +b.dataset.i === i; b.setAttribute('aria-pressed', on); b.querySelector('.show').textContent = on ? 'Shown' : 'Show me'; });
+  const button = buttons.find(b => +b.dataset.i === i);
+  if (small.matches) button.after($('term')); else document.querySelector('.play').append($('term'));
+  if ($('start')) $('start').innerHTML = flagged(scenario.start, rule.flag);
+  $('screen').innerHTML = ''; $('end').className = 'end'; $('end').textContent = '';
+  if (live && small.matches) button.scrollIntoView({block: 'start', behavior: still.matches ? 'auto' : 'smooth'});
+  for (const [n, cmd] of rule.cmd.entries()) {
+    const typed = document.createElement('div'), out = document.createElement('div');
+    typed.innerHTML = '<span class="p">$</span> <span class="c"></span>';
+    $('screen').append(typed, out);
+    if (live && !still.matches) for (let k = 3; k < cmd.length; k += 3) { typed.lastChild.textContent = cmd.slice(0, k); await wait(16); if (mine !== turn) return; }
+    typed.lastChild.innerHTML = flagged(cmd, rule.flag);
+    await wait(150);
+    const write = terminal(out); let was = 0;
+    for (const [t, text] of runs[n]) { await wait(Math.min(350, (t - was) * 1000)); if (mine !== turn) return; was = t; write(text); }
+    out.innerHTML = out.innerHTML.replace(/\n+$/, '');
+    await wait(200); if (mine !== turn) return;
+  }
+  $('end').className = `end ${rule.can ? 'yes' : 'no'}`;
+  $('end').innerHTML = `${sign(rule.can)}<span>${rule.can ? 'It can' : 'It can’t'} ${rule.what[0].toLowerCase() + rule.what.slice(1)}</span>`;
+}
+
+function setScenario(s) {
+  scenario = s;
+  history.replaceState(null, '', `#${key()}`);
+  fill($('scenarios'), example.scenarios, s, x => x.name, setScenario);
+  $('setup').innerHTML = `<p>${s.line}</p>` + (s.start ? `<pre><span class="p">$</span> <span id="start">${esc(s.start)}</span></pre>` : '');
+  document.querySelector('.play').append($('term'));
+  const list = can => `<section class="${can ? 'yes' : 'no'}"><h3>${can ? 'It can' : 'It can’t'}</h3><ul>${s.rules.map((r, i) => r.can !== can ? '' :
+    `<li><button data-i="${i}" aria-pressed="false">${sign(can)}<b>${r.what}</b><span class="show">Show me</span><span class="why">${r.why}</span></button></li>`).join('')}</ul></section>`;
+  $('rules').innerHTML = list(true) + list(false);
+  $('rules').querySelectorAll('button').forEach(b => b.onclick = () => show(+b.dataset.i, true));
+  show(0);
+}
+function setExample(e) {
+  example = e;
+  fill($('examples'), kind.examples, e, x => x.name, setExample);
+  setScenario(e.scenarios[0]);
+}
+function setKind(k, first) {
+  kind = k;
+  fill($('kinds'), kinds, k, x => `${drawing(x.id === 'sandbox')}<span><b>${x.name}</b><span>${x.line}</span><span class="for">${x.for}</span></span>`, x => {
+    const opens = $('rest').hidden;
+    setKind(x);
+    if (opens) $('rest').scrollIntoView({block: 'nearest', behavior: still.matches ? 'auto' : 'smooth'});
+  });
+  $('rest').hidden = !k;
+  if (k) setExample(k.examples[0]);
+}
+
+const lines = [['On Linux', 'curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes'], ['On a Mac with Apple silicon', 'brew install juanpalopez/tap/bloodman']];
+$('install').innerHTML = lines.map(([l, c], i) => `<div><span class="lab">${l}</span><div class="cmd"><code>${esc(c)}</code><button data-c="${i}">Copy</button></div></div>`).join('');
+$('install').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText(lines[b.dataset.c][1]); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Selected'; }
+});
+$('version').textContent = version;
+small.onchange = () => { if (kind) { const on = $('rules').querySelector('[aria-pressed=true]'); show(on ? +on.dataset.i : 0); } };
+
+// A link such as /demo/#sandbox-agent-ready opens that scenario.
+const [k, e, s] = location.hash.slice(1).split('-'), at = kinds.find(x => x.id === k);
+setKind(at);
+const ex = at?.examples.find(x => x.id === e), sc = ex?.scenarios.find(x => x.id === s);
+if (ex) setExample(ex);
+if (sc) setScenario(sc);
+}
+</script>
+</body>
+</html>
