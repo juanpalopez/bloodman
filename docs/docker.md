@@ -50,7 +50,7 @@ To go back, leave out `--runtime`, or remove the two settings and restart Docker
 
 ## What to know
 
-- Bloodman has no systemd cgroup driver. If `docker info` says `Cgroup Driver: systemd`, add `"exec-opts": ["native.cgroupdriver=cgroupfs"]` to `daemon.json`.
+- Both of Docker's cgroup drivers work, `systemd` and `cgroupfs`. We tested `systemd` on cgroup v2 only.
 - `bloodman ps` does not list these containers. They are Docker's, so use `docker ps`.
 - Sandboxes are not available through Docker. Use `bloodman sandbox`.
 - User namespaces and hooks are written but untested.
@@ -60,7 +60,9 @@ To go back, leave out `--runtime`, or remove the two settings and restart Docker
 Both can use `bloodman-runc` too. For one container under Podman:
 
 ```bash
-sudo podman --cgroup-manager cgroupfs --runtime /usr/local/bin/bloodman-runc run --rm docker.io/library/alpine echo hello
+sudo podman --runtime /usr/local/bin/bloodman-runc run --rm docker.io/library/alpine echo hello
 ```
 
-We ran our tests with Bloodman in the place of `runc` under all three, on one machine with cgroup v1. [How it compares](compare.md#in-the-place-of-runc) has the results. The scripts are in the source, so you can run them on your own: `e2e/docker.sh`, `e2e/podman.sh` and `e2e/containerd.sh`.
+On a machine with cgroup v1, add `--cgroup-manager cgroupfs` after `podman`, as our tests do there.
+
+We ran our tests with Bloodman in the place of `runc` under all three, with cgroup v1 and v2. [How it compares](compare.md#in-the-place-of-runc) has the results. The scripts are in the source, so you can run them on your own: `e2e/docker.sh`, `e2e/podman.sh` and `e2e/containerd.sh`.
