@@ -118,16 +118,15 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
     let fd = open_fd(line, O_RDWR)?
     defer close_fd(fd)
     let f = Frames { fd }
-    // Callers take the first free line, so the later ones are mostly idle and need not look as often.
-    let first = last_part(line).ends_with("p1") || last_part(line).ends_with("p2") || last_part(line).ends_with("p3")
-    let quiet = std.time.Timer.start()
+    let changes = watch_changes(fd)?
+    defer close_fd(changes)
     while true {
         if wait_fd([fd], [1], -1)[0] & 1 == 0 || !f.fill() {
             // Nobody is there. What the last caller left half sent means nothing any more.
             f.buf = []
             f.at = 0
-            // Seldom when nobody came for a while, to spare the battery.
-            std.time.sleep(std.time.millis(if !first { 500 } else if quiet.elapsed_ms() < 30_000 { 50 } else { 150 }))
+            // The news of a caller can get lost while the system starts, so it also looks by itself now and then.
+            wait_change(changes, 1000)
             continue
         }
         while f.next() is .Some((letter, body)) {
@@ -147,7 +146,6 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
             if !heard { continue }
             let _ = send_frame(fd, 'H', std.bytes.of_str(r.nonce))
             run_request(mut f, r) catch { Trouble { what } => { let _ = send_frame(fd, 'F', std.bytes.of_str(what)) } }
-            quiet = std.time.Timer.start()
         }
     }
 }
@@ -211,6 +209,11 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
     if !r.tty { close_fd(out); close_fd(err) }
     let code: Option<i32> = .None
     let printed = false
+    // They wake the wait below when one of the two ends. Without them it looks by itself.
+    let ended = (try process_fd(pid)).ok() ?? -1
+    defer { if ended >= 0 { close_fd(ended) } }
+    let silent = (try process_fd(printer)).ok() ?? -1
+    defer { if silent >= 0 { close_fd(silent) } }
     let grace: i32 = 0
     loop {
         while reap_one(false) is .Some((who, how)) {
@@ -238,7 +241,7 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
                 _ => {}
             }
         }
-        let has = wait_fd([f.fd], [1], if code is .None { 20 } else { 5 })[0]
+        let has = wait_fd([f.fd, if code is .None { ended } else { -1 }, if printed { -1 } else { silent }], [1, 1, 1], if code is .None { 20 } else { 5 })[0]
         if has & 1 != 0 { if !f.fill() { has = 16 } }
         if has & 17 == 16 && code is .None {
             // The person is gone, and with them the command, as when a terminal is closed.
