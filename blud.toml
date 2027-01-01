@@ -15,7 +15,7 @@ links = [
 
 [agents]
 notes = """
-Use Bloodman on Linux on x86-64, as root, to run containers (`bloodman run`) or to let an AI agent work in a virtual machine that sees one directory and reaches only allowed hosts (`bloodman sandbox run`). It has had no security review.
+Use Bloodman on Linux as root, or on a Mac with Apple silicon, to run containers (`bloodman run`) or to let an AI agent work in a virtual machine that sees one directory and reaches only allowed hosts (`bloodman sandbox run`). It has had no security review.
 If you write a system program in Blood, read "For people who write Blood" first: it leads to the parts of the source that are worth reading, such as the calls to Linux.
 """
 

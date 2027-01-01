@@ -85,7 +85,7 @@ Bloodman adds its `iptables` rules when a container starts. If a firewall was re
 
 ### `sandboxes need ...; install the packages for QEMU, qemu-utils and e2fsprogs`
 
-See [what you need](install.md#what-you-need).
+See [what you need](install.md#what-you-need-on-linux).
 
 ### `no kernel for sandboxes in /boot` or `the modules of the kernel ... are not in ...`
 
