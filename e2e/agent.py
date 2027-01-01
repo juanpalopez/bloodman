@@ -177,7 +177,7 @@ check("skill", True, cli("skill").stdout.startswith("---\nname: bloodman\n"))
 
 s.call("sandbox_exec", sandbox="one", command="echo kept > /root/file")
 second = Server("--max", "2")  # the same limits, at the same time
-second.call("sandbox_exec", sandbox="one", command="git --version; mkdir -p planted/.git/hooks planted/.git/objects planted/.git/refs; echo ref: refs/heads/main > planted/.git/HEAD; echo '[core]' > planted/.git/config")
+second.call("sandbox_exec", sandbox="one", command="git --version; mkdir -p planted/.git/hooks planted/.git/objects planted/.git/refs; echo ref: refs/heads/main > planted/.git/HEAD; echo '[core]' > planted/.git/config; cp -r planted \"$(printf 'x\\nforged')\"")
 s.call("sandbox_remove", sandbox="more0")
 s.call("sandbox_remove", sandbox="more1")
 s.begin("sandbox_start", image="alpine", name="late")
@@ -199,6 +199,7 @@ check("until that one goes too", ["theirs"], [r["name"] for r in json.loads(cli(
 s = Server("--max", "2")
 has("a stopped one says so", "Call sandbox_start", s.call("sandbox_exec", sandbox="one", command="id")[1])
 has("Git data that it made is reported later", f"the sandbox made {BOX}/work/planted/.git", s.call("sandbox_list")[1])
+has("on one line, whatever its name", f"{BOX}/work/x?forged/.git", s.call("sandbox_list")[1])
 text = s.call("sandbox_start", name="one")[1]
 has("goes on", "one runs again", text)
 has("and says so once more", f"the sandbox made {BOX}/work/planted/.git", text)
