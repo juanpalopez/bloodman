@@ -32,10 +32,26 @@ jobs:
           sudo chmod 666 /dev/kvm
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Install Docker Sandboxes
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/get-docker.sh" https://get.docker.com
+          sudo REPO_ONLY=1 sh "$RUNNER_TEMP/get-docker.sh"
+          sudo apt-get install -y -qq docker-sbx
+          sbx version
+      # Only this step sees the token.
+      - name: Sign in to Docker Sandboxes
+        env:
+          DOCKER_USER: ${{ secrets.DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+        run: |
+          if [ -z "$DOCKER_USER" ] || [ -z "$DOCKER_TOKEN" ]; then echo "No Docker account is set, so Docker Sandboxes is left out."; exit 0; fi
+          printf %s "$DOCKER_TOKEN" | sbx login --username "$DOCKER_USER" --password-stdin >/dev/null
+          sbx --no-input policy init balanced
+          echo "SBX=,sbx" >> "$GITHUB_ENV"
       - name: Run
         run: |
           lscpu | grep 'Model name'; uname -r; free -m | head -2
-          python3 -I e2e/rivals/bench.py --bloodman /usr/local/bin/bloodman --kernel "$KERNEL" --tools bloodman,cf-container,cf-shell --out sandboxes.json
+          python3 -I e2e/rivals/bench.py --bloodman /usr/local/bin/bloodman --kernel "$KERNEL" --tools "bloodman${SBX:-},cf-container,cf-shell" --out sandboxes.json
       - if: always()
         run: python3 -c 'import json; print(json.dumps(json.load(open("sandboxes.json"))))'
       - if: always()

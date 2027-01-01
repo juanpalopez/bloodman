@@ -55,7 +55,8 @@ class Sbx:
 
     def create(self, name, work):
         # Its own image for no particular agent. `missing`, so that no start waits for a look at the registry.
-        must(["sbx", "--no-input", "create", "--no-progress", "--pull", "missing", "--cpus", "2", "--memory", "4g", "--name", name, "shell", work])
+        must(["sbx", "--no-input", "create", "--no-progress", "--pull", "missing", "--cpus", "2", "--memory", "4g", "--name", name, "shell", work],
+             env={**os.environ, "ANTHROPIC_API_KEY": FAKE_KEY})
 
     def run(self, name, work, command): return sh(["sbx", "exec", "-w", work, name, "sh", "-c", command])
     def stop(self, name): must(["sbx", "stop", name])
