@@ -139,4 +139,6 @@ Two cases are only reported, not prevented:
 
 `--memory` is half of your machine's memory by default, and at most 4 GB. `--cpus` is all of them, and at most 4. The disk can grow to 64 GB and takes only the space it uses.
 
+A sandbox takes the time from your machine, and puts its clock right within a few seconds after a laptop slept. A time that you set inside doesn't last.
+
 Reading and writing many small files is slower in the shared directory than on the sandbox's own disk. Keep caches and build output outside the shared directory where you can.

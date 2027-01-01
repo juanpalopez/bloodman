@@ -10,7 +10,7 @@ group: Use Bloodman
 This page sets up Claude Code in a [sandbox](sandboxes.md). To let an agent outside start sandboxes itself, see [Let an agent use Bloodman](operate.md). Any agent works the same way if it runs on Linux, follows the proxy variables, and lets you set the address of its API.
 
 > [!NOTE]
-> Tested with version 0.1.0: installing Claude Code 2.1.358 this way, starting it, and its requests reaching Anthropic's API through the proxy. That test used a made-up key, so a full session with a real key is still to be tried.
+> Tested on a Mac just before version 0.1.0: Claude Code 2.1.358 fixed two bugs in a small project this way, ran its tests and committed. It used a Claude plan, as [below](#use-a-claude-plan). With an `ANTHROPIC_API_KEY` we only tested up to the API's answer that a made-up key is wrong.
 
 ## Start the sandbox
 
@@ -34,6 +34,19 @@ bloodman exec -it agent claude
 The agent starts in your project. The installation stays in the sandbox, so you do this once for each one.
 
 Don't log in with an account inside. That would put the login in the sandbox, where the agent can read it. Only `--key` keeps a secret outside.
+
+### Use a Claude plan
+
+Without an API key, Claude Code can use your Claude plan. On your machine, `claude setup-token` makes a token for that. Keep it in a variable there, and give the sandbox only a placeholder:
+
+```bash
+export CLAUDE_TOKEN=...
+bloodman sandbox run -d --name agent --allow dev --key "anthropic=api.anthropic.com,Authorization: Bearer,CLAUDE_TOKEN" --memory 4g node:22
+bloodman exec agent npm install -g @anthropic-ai/claude-code
+bloodman exec -it -e CLAUDE_CODE_OAUTH_TOKEN=kept-outside agent claude -p "Fix the failing tests"
+```
+
+The proxy puts the real token into the requests to the API, as it does with a key.
 
 ## Watch what it reaches
 

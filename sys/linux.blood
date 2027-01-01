@@ -48,6 +48,7 @@ pub extern service Linux {
     priv fn c_sethostname(@ptr name: [u8], len: u64) -> i32 fails { std.os.Errno } = "sethostname";
     priv fn c_setdomainname(@ptr name: [u8], len: u64) -> i32 fails { std.os.Errno } = "setdomainname";
     priv fn c_umask(mask: u32) -> u32 = "umask";
+    priv fn c_clock_settime(clock: i32, @ptr time: [i64]) -> i32 fails { std.os.Errno } = "clock_settime";
 
     priv fn c_setresuid(r: u32, e: u32, s: u32) -> i32 fails { std.os.Errno } = "setresuid";
     priv fn c_setresgid(r: u32, e: u32, s: u32) -> i32 fails { std.os.Errno } = "setresgid";
@@ -671,6 +672,11 @@ pub fn where_now() -> str needs { System } {
 }
 
 pub fn new_session() needs { System } { let _ = (try Linux.c_setsid()).ok() }
+/// Sets the clock of the whole machine, in seconds since 1970.
+pub fn set_clock(seconds: i64) needs { System } fails { Trouble } {
+    let time: [i64; 2] = [seconds, 0]
+    let _ = told("set the clock", try Linux.c_clock_settime(0, time))?
+}
 pub fn set_umask(mask: u32) needs { System } { let _ = Linux.c_umask(mask) }
 
 /// Becomes user `uid` and group `gid` for good. `groups` is `.None` where they may not be set.
