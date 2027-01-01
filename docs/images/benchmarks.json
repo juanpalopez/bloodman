@@ -277,5 +277,41 @@
   "low": 4.0,
   "high": 4.0,
   "runs": 3
+ },
+ {
+  "test": "196 containers, usual network, until the last one runs",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 2.2,
+  "low": 2.2,
+  "high": 2.5,
+  "runs": 3
+ },
+ {
+  "test": "196 containers, usual network, until the last one runs",
+  "program": "docker",
+  "unit": "s",
+  "median": 8.4,
+  "low": 8.0,
+  "high": 9.1,
+  "runs": 3
+ },
+ {
+  "test": "990 containers, no network, until the last one runs",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 4.3,
+  "low": 4.2,
+  "high": 4.8,
+  "runs": 3
+ },
+ {
+  "test": "990 containers, no network, until the last one runs",
+  "program": "docker",
+  "unit": "s",
+  "median": 48.8,
+  "low": 45.9,
+  "high": 52.3,
+  "runs": 3
  }
 ]

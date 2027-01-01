@@ -35,7 +35,7 @@ An own kernel, a closed network and hidden keys are not unique to Bloodman. Thes
 | [E2B](https://github.com/e2b-dev/infra) | Open, can be limited by host | Yes | Its cloud, or your Linux server |
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | Left to the container engine | Not part of it | Linux |
 
-Choose one of them if you need Windows or snapshots. Bloodman has neither, and no security review. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
+Choose one of them if you need Windows or snapshots. Bloodman has neither, and has had no outside security audit. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
 
 We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
 
@@ -48,6 +48,16 @@ We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
 ![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s.](images/compare-many.svg)
 
 Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle plugins, which Bloodman doesn't have. Its events and health checks came after this test, and cost next to nothing: in a later run on a slower machine, a start took 76 ms with them and 77 ms before, and 318 ms with Docker. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
+
+### Hundreds at once
+
+How long until the last one runs, when many are started together:
+
+![196 containers, usual network: Bloodman 2.2 s, Docker 8.4 s. 990 containers, no network: Bloodman 4.3 s, Docker 48.8 s.](images/compare-race.svg)
+
+Without a network is the best case for Bloodman. With one, the gap is much smaller. We didn't run this one with Podman, and [the conditions](#how-we-tested) are below.
+
+The containers are those of [Heartbeat](../showcase/heartbeat/README.md), which has the code, so you can run the race yourself.
 
 ### In the place of runc
 
@@ -81,6 +91,7 @@ On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon,
 - **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions, so Podman with crun is not measured.
 - **Everything ran as root,** except sandbox-runtime. Bloodman also works without root, but we haven't measured how fast.
 - **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
+- **Hundreds at once** ran on a cloud machine with 4 processors, 16 GB and cgroup v1, against Docker only. Both got the same `run -d` command for each container, eight at a time, in three rounds that took turns.
 - **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in four passes, Docker took 4.0, 3.8, 3.6 and 3.8 times as long as Bloodman for a start. The last pass was on the finished 0.1.0, and Bloodman's memory is from that one.
 - **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 162 MB, containerd 44 MB, and Bloodman and Podman none.
 - **In sandboxes,** Bloodman had one shared directory, one allowed host and `--key`.

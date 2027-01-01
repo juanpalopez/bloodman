@@ -23,7 +23,7 @@ def rows(test, names=None):
     for program, name in (names or {n: NAMES[n] for n in ("bloodman", "docker", "podman")}).items():
         d = found[program]
         m = d["median"]
-        shown = f"{m / 1000:.1f} s" if "20 containers" in test else f"{m:.1f} {d['unit']}" if m < 10 and m % 1 else f"{m:.0f} {d['unit']}"
+        shown = f"{m / 1000:.1f} s" if "20 containers" in test else f"{m:.1f} s" if d["unit"] == "s" else f"{m:.1f} {d['unit']}" if m < 10 and m % 1 else f"{m:.0f} {d['unit']}"
         out.append((name, m, d["low"], d["high"], shown))
     return out
 
@@ -32,6 +32,7 @@ START_NET = rows("`run --rm alpine true`, usual")
 START_ALONE = rows("`run --rm alpine true`, no", NAMES)
 EXEC = rows("`exec", NAMES)
 MANY = rows("20 containers")
+RACE = [rows(f"{n} containers", {"bloodman": "Bloodman", "docker": "Docker"}) for n in (196, 990)]
 PORT = rows("4 GB")
 MEMORY = rows("Engine memory, 10", NAMES)
 UNDER = [(f"{command}", rows("`run --rm alpine true`, no", {with_it: "with Bloodman", without: "with runc"})) for command, with_it, without in (
@@ -151,6 +152,10 @@ chart("compare-start.svg", [
     ("Run a command in a running container", "", EXEC, times),
 ])
 chart("compare-many.svg", [("Start 20 containers at once", "", MANY, most(MANY))])
+chart("compare-race.svg", [
+    ("196 containers, usual network", "", RACE[0], most(*RACE)),
+    ("990 containers, no network", "", RACE[1], most(*RACE)),
+])
 chart("compare-under.svg", [(title, "", found, most(*(u for _, u in UNDER))) for title, found in UNDER], names=160)
 chart("compare-ports-memory.svg", [
     ("Data through a published port", "More is better", PORT, most(PORT)),

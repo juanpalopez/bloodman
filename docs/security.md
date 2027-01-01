@@ -8,7 +8,7 @@ group: Know it
 # Security and limits
 
 > [!WARNING]
-> This code is new and has had no security review. Don't rely on it yet to hold hostile programs.
+> This code is new and has had no outside security audit. Don't rely on it yet to hold hostile programs.
 
 ## What is meant to hold
 
@@ -69,4 +69,6 @@ On Linux, Bloodman also runs as an ordinary user. Root in a container is then yo
 
 ## Report a problem
 
-Until there is a security contact, don't put the details of a hole in a public issue. Ask the owner of the repository for a private way to send them.
+[Report a security hole privately](https://github.com/juanpalopez/bloodman/security/advisories/new) on GitHub, so that only the people who look after Bloodman see it until there is a fix. You need a GitHub account. Please don't put its details in a public issue.
+
+Everything else is welcome as [an issue](https://github.com/juanpalopez/bloodman/issues).
