@@ -1,3 +1,10 @@
+---
+title: Sandboxes
+description: "A virtual machine for one project, with a list of hosts it may reach."
+order: 30
+group: Use Bloodman
+---
+
 # Sandboxes
 
 A sandbox is an image in a virtual machine of its own. It is made for programs such as AI agents, which choose for themselves what to install and run. The program can do anything it likes inside, and sees two things of yours: one directory, and the hosts you allow.

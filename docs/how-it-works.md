@@ -1,3 +1,10 @@
+---
+title: How it works
+description: "The three layers, from an image to a running sandbox."
+order: 110
+group: Know it
+---
+
 # How it works
 
 Bloodman is one program in three layers. Each layer uses the one below it.

@@ -1,0 +1,281 @@
+[
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 13.53,
+  "low": 11.39,
+  "high": 29.997,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "containerd",
+  "unit": "ms",
+  "median": 102.23,
+  "low": 89.393,
+  "high": 127.954,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "containerd with bloodman",
+  "unit": "ms",
+  "median": 86.79,
+  "low": 75.219,
+  "high": 105.996,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "docker",
+  "unit": "ms",
+  "median": 176.53,
+  "low": 162.375,
+  "high": 204.902,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "docker with bloodman as runtime",
+  "unit": "ms",
+  "median": 129.05,
+  "low": 114.303,
+  "high": 158.797,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "podman",
+  "unit": "ms",
+  "median": 242.79,
+  "low": 231.329,
+  "high": 267.301,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, no network",
+  "program": "podman with bloodman as runtime",
+  "unit": "ms",
+  "median": 105.1,
+  "low": 93.802,
+  "high": 129.202,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, usual network",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 73.15,
+  "low": 59.263,
+  "high": 111.328,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, usual network",
+  "program": "docker",
+  "unit": "ms",
+  "median": 292.98,
+  "low": 261.494,
+  "high": 332.028,
+  "runs": 60
+ },
+ {
+  "test": "`run --rm alpine true`, usual network",
+  "program": "podman",
+  "unit": "ms",
+  "median": 523.27,
+  "low": 441.268,
+  "high": 604.78,
+  "runs": 60
+ },
+ {
+  "test": "`exec \u2026 true` in a running container",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 4.5,
+  "low": 3.782,
+  "high": 5.189,
+  "runs": 60
+ },
+ {
+  "test": "`exec \u2026 true` in a running container",
+  "program": "containerd",
+  "unit": "ms",
+  "median": 39.3,
+  "low": 27.828,
+  "high": 77.514,
+  "runs": 60
+ },
+ {
+  "test": "`exec \u2026 true` in a running container",
+  "program": "docker",
+  "unit": "ms",
+  "median": 79.25,
+  "low": 71.13,
+  "high": 95.422,
+  "runs": 60
+ },
+ {
+  "test": "`exec \u2026 true` in a running container",
+  "program": "podman",
+  "unit": "ms",
+  "median": 144.58,
+  "low": 122.815,
+  "high": 163.674,
+  "runs": 60
+ },
+ {
+  "test": "The runtime alone, a container from a bundle",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 10.32,
+  "low": 8.115,
+  "high": 25.088,
+  "runs": 60
+ },
+ {
+  "test": "The runtime alone, a container from a bundle",
+  "program": "runc",
+  "unit": "ms",
+  "median": 16.91,
+  "low": 14.545,
+  "high": 38.964,
+  "runs": 60
+ },
+ {
+  "test": "20 containers at once, until the last has ended",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 383.0,
+  "low": 370.0,
+  "high": 403.0,
+  "runs": 9
+ },
+ {
+  "test": "20 containers at once, until the last has ended",
+  "program": "docker",
+  "unit": "ms",
+  "median": 2201.0,
+  "low": 1916.0,
+  "high": 2276.0,
+  "runs": 9
+ },
+ {
+  "test": "20 containers at once, until the last has ended",
+  "program": "podman",
+  "unit": "ms",
+  "median": 2067.0,
+  "low": 2047.0,
+  "high": 2178.0,
+  "runs": 9
+ },
+ {
+  "test": "4 GB out through a port published on localhost (more is better)",
+  "program": "bloodman",
+  "unit": "GB/s",
+  "median": 1.61,
+  "low": 1.41,
+  "high": 1.75,
+  "runs": 9
+ },
+ {
+  "test": "4 GB out through a port published on localhost (more is better)",
+  "program": "docker",
+  "unit": "GB/s",
+  "median": 2.57,
+  "low": 2.313,
+  "high": 2.877,
+  "runs": 9
+ },
+ {
+  "test": "4 GB out through a port published on localhost (more is better)",
+  "program": "podman",
+  "unit": "GB/s",
+  "median": 1.89,
+  "low": 1.775,
+  "high": 2.31,
+  "runs": 9
+ },
+ {
+  "test": "Pull `python:3.13-slim` from Docker Hub",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 1811.0,
+  "low": 1625.0,
+  "high": 2389.0,
+  "runs": 5
+ },
+ {
+  "test": "Pull `python:3.13-slim` from Docker Hub",
+  "program": "docker",
+  "unit": "ms",
+  "median": 2041.0,
+  "low": 1944.0,
+  "high": 2283.0,
+  "runs": 5
+ },
+ {
+  "test": "Pull `python:3.13-slim` from Docker Hub",
+  "program": "podman",
+  "unit": "ms",
+  "median": 2171.0,
+  "low": 2077.0,
+  "high": 2261.0,
+  "runs": 5
+ },
+ {
+  "test": "Engine memory, no containers",
+  "program": "containerd",
+  "unit": "MB",
+  "median": 44.0,
+  "low": 44.0,
+  "high": 45.0,
+  "runs": 3
+ },
+ {
+  "test": "Engine memory, no containers",
+  "program": "docker",
+  "unit": "MB",
+  "median": 162.0,
+  "low": 151.0,
+  "high": 162.0,
+  "runs": 3
+ },
+ {
+  "test": "Engine memory, 10 idle containers",
+  "program": "bloodman",
+  "unit": "MB",
+  "median": 21.0,
+  "low": 21.0,
+  "high": 21.0,
+  "runs": 3
+ },
+ {
+  "test": "Engine memory, 10 idle containers",
+  "program": "containerd",
+  "unit": "MB",
+  "median": 101.0,
+  "low": 100.0,
+  "high": 101.0,
+  "runs": 3
+ },
+ {
+  "test": "Engine memory, 10 idle containers",
+  "program": "docker",
+  "unit": "MB",
+  "median": 213.0,
+  "low": 212.0,
+  "high": 213.0,
+  "runs": 3
+ },
+ {
+  "test": "Engine memory, 10 idle containers",
+  "program": "podman",
+  "unit": "MB",
+  "median": 4.0,
+  "low": 4.0,
+  "high": 4.0,
+  "runs": 3
+ }
+]
