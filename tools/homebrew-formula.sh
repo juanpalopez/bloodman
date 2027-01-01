@@ -29,6 +29,7 @@ class Bloodman < Formula
     bin.install "bloodman"
     # The program for the Linux VM. Bloodman looks for it here, under this name.
     (libexec/"bloodman").install "bloodman-linux-arm64"
+    doc.install "NOTICES.txt"
   end
 
   test do

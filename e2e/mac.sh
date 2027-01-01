@@ -112,7 +112,7 @@ D
   is "push" 0 "$("$B" push "$r/made" > "$T/pushed" 2>&1; echo $?)"
   is "pull it again" "arg" "$("$B" rmi "$r/made" >/dev/null 2>&1; "$B" run --rm "$r/made" cat /got/arg 2>/dev/null)"
   check "logout" "logged out" "$("$B" logout "$r" 2>&1)"
-  is "the machine keeps no login" "" "$("$B" machine shell grep -rl 'dXNlcjpwYXNz' /var/lib/bloodman /root 2>/dev/null)"
+  is "the machine keeps no login" "" "$("$B" machine shell find /var/lib/bloodman /root -type f -exec grep -l 'dXNlcjpwYXNz' {} + 2>/dev/null)"
   "$B" rm -f registry >/dev/null 2>&1
 }
 

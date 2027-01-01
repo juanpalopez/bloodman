@@ -55,11 +55,13 @@ The sandboxes are [the same as yours](sandboxes.md), with your Git data protecte
 | --- | --- | --- |
 | The directory they share | `--workspace DIR`, `DIR:ro` or `none` | None: you have to say |
 | The hosts they reach | `--allow`, as for `sandbox run` | No host |
-| The images | `--image NAME`, or the start of one, as in `--image 'ghcr.io/me/*'`. `*` alone means all of Docker Hub. | Any image of Docker Hub |
+| The images | `--image NAME`, or the start of one, as in `--image 'ghcr.io/me/*'`. `*` alone means all of Docker Hub that is public. | Any public image of Docker Hub |
 | How many there may be | `--max N` | 4 |
 | Memory and processors of each | `--memory`, `--cpus` | As for `sandbox run` |
 
 The agent reaches only the sandboxes that were made under the same limits. It can't see your containers or other sandboxes. If you change a limit, it starts with none, and `sudo bloodman ps -a` still shows you the old ones.
+
+Images that you built, tagged or pulled with a login are left out until you name them with `--image`, because they may hold something private. A pattern such as `--image 'docker.io/library/*'` names them too: an image that you build as `mine` is called `docker.io/library/mine`.
 
 Through `sudo`, the directory has to belong to you, so that nobody can use the rule to get at files of others. Your extra groups don't count: a directory that you reach only through one of them is refused.
 
