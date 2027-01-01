@@ -156,7 +156,7 @@ priv fn start_holder(data: str) -> i32 needs { System } fails { Trouble } {
     let _ = wait_for(helper)?
     if !last.starts_with("pid ") {
         if (std.sys.Fs.read_text("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") ?? "").trim() == "1" {
-            fail trouble("${last.replace("error ", "")}. AppArmor lets only programs with a profile make user namespaces on this machine; the page on running without root has a profile for bloodman")
+            fail trouble("${last.replace("error ", "")}. AppArmor lets only programs with a profile make user namespaces on this machine; docs/install.md#without-root has a profile for bloodman")
         }
         fail trouble(if last == "" { "the process that keeps the namespaces ended without a word" } else { last.replace("error ", "") })
     }
@@ -241,11 +241,11 @@ pub fn own_group() -> str needs { System } {
     } catch { Trouble { .. } => "" }
 }
 
-/// Says so when a limit that was asked for cannot be set.
-pub fn warn_of_limits(e: Engine, w: Wishes) needs { System } {
+/// Says so when a limit that was asked for cannot be set. `pids_asked` is false for the limit that all have.
+pub fn warn_of_limits(e: Engine, w: Wishes, pids_asked: bool) needs { System } {
     if !in_user_ns() { return }
     let have = if e.group == "" { [] } else { (std.sys.Fs.read_text("/sys/fs/cgroup${e.group}/cgroup.controllers") ?? "").trim().split(" ") }
-    for (option, asked, controller) in [("--memory", w.memory is .Some(_), "memory"), ("--cpus", w.cpus != "", "cpu")] {
+    for (option, asked, controller) in [("--memory", w.memory is .Some(_), "memory"), ("--cpus", w.cpus != "", "cpu"), ("--pids-limit", pids_asked, "pids")] {
         if asked && !have.contains(controller) {
             std.sys.Stdio.eprintln("bloodman: careful: $option has no effect here, because without root it needs cgroup version 2 and a session of systemd that passes on \"$controller\"")
         }

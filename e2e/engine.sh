@@ -23,6 +23,7 @@ check "no power for other users" "CapEff:	0000000000000000" "$("$V" run --rm -u 
 check "its own processes only" 1 "$("$V" run --rm alpine sh -c 'echo $$')"
 # A user gets limits only from cgroup v2 and a systemd of their own.
 LIMITS=yes; [ "$(id -u)" = 0 ] || [ -e /sys/fs/cgroup/cgroup.controllers -a -e "/run/user/$(id -u)/bus" ] || LIMITS=
+[ -n "$LIMITS" ] || check "a limit that has no effect is told" "--memory --cpus --pids-limit" "$(echo $("$V" run --rm --network none -m 64m --cpus 1 --pids-limit 50 alpine true 2>&1 | grep -o -- "--[a-z-]* has no effect" | cut -d" " -f1))"
 [ -z "$LIMITS" ] || check "memory limit" 67108864 "$("$V" run --rm -m 64m alpine sh -c 'cat /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.max 2>/dev/null')"
 check "read-only root" "Read-only file system" "$("$V" run --rm --read-only alpine touch /x 2>&1 | sed 's/.*: //')"
 check "terminal" "/dev/pts/0" "$(script -qec "$V run --rm -it alpine tty" /dev/null </dev/null | tr -d '\r')"

@@ -25,11 +25,13 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     if args.len() == 2 && args[0] == "join-proxy" { join_proxy(args[1])?; return 0 }
     let top = split_words(args, "help version", "data", "h=help v=version", 1)?
     if top.has("version") { out("bloodman version $VERSION\n"); return 0 }
-    let help = !top.rest.is_empty() && (top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "machine"))
+    let help = !top.rest.is_empty() && (top.rest[0] == "help" || (top.rest.len() > 1 && top.rest[1] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "machine" && top.rest[0] != "mcp"))
     if top.has("help") || top.rest.is_empty() || help {
         out("$HELP\n$MACHINE_HELP\n")
         return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
     }
+    if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
+    if top.rest[0] == "mcp" && top.rest.contains("--help") { return mcp_help() }
     let e = open_home(top.get("data"))?
     let name = top.rest[0].clone()
     let more = top.rest.slice(1, top.rest.len())
@@ -39,6 +41,7 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
         "serve-proxy" => { serve_from(e, more[0])?; 0 }
         "machine" => machine_command(e, more)?,
         "sandbox" => sandbox_command(e, more)?,
+        "mcp" => mcp_command(e, more)?,
         "run" | "create" => {
             let w = split_words(more, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
             for c in all_containers(e) { if w.get("name") != "" && c.name == w.get("name") { fail trouble("there is a sandbox ${c.name} already; remove it with bloodman rm ${c.name}") } }
@@ -48,8 +51,16 @@ priv fn mac_command(args: Vec<str>) -> i32 needs { System } fails { Trouble } {
         }
         "exec" => mac_exec(e, more)?,
         "ps" => {
+            let w = split_words(more, "all quiet json only-containers", "", "a=all q=quiet", 99)?
+            if w.has("json") && !w.has("only-containers") {
+                // The list of the machine and the one from here make one.
+                let asked: Vec<str> = [own_program()?, "--data", e.data.clone(), "ps", "--json", "--only-containers"]
+                if w.has("all") { asked.push("--all") }
+                out("${one_list(must_run(asked)?, container_rows(e, w.has("all")))}\n")
+                return 0
+            }
+            if w.has("only-containers") { return in_machine(e, [x.clone() for x in top.rest if x != "--only-containers"], false, false, false)? }
             let code = in_machine(e, top.rest, false, false, false)?
-            let w = split_words(more, "all quiet", "", "a=all q=quiet", 99)?
             print_rows(e, w.has("all"), w.has("quiet"))
             code
         }

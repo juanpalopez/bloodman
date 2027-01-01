@@ -9,7 +9,6 @@ pub const RUN_FLAGS: str = "detach interactive tty rm read-only init privileged 
 pub const RUN_VALUES: str = "name env env-file volume publish workdir user hostname network memory cpus pids-limit cap-add cap-drop entrypoint security-opt tmpfs add-host dns ulimit device label"
 pub const RUN_SHORT: str = "d=detach i=interactive t=tty e=env v=volume p=publish w=workdir u=user h=hostname m=memory net=network l=label"
 
-/// The engine for these options. It needs root, because it mounts and makes networks.
 /// Opens the data directory, as root of the machine or, for another user, of their own namespaces.
 /// `group` is the cgroup such a user may put containers in.
 pub fn open_engine(data: str, group: str) -> Engine needs { System } fails { Trouble } {
@@ -45,7 +44,8 @@ pub fn pull_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn images_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "quiet", "", "q=quiet", 99)?
+    let w = split_words(args, "quiet json", "", "q=quiet", 99)?
+    if w.has("json") { out("${std.json.encode([image_row(i) for i in all_images(e.data)])}\n"); return }
     if !w.has("quiet") { out("${pad("IMAGE", 46)}${pad("ID", 14)}${pad("LAYERS", 8)}DOWNLOAD\n") }
     for i in all_images(e.data) {
         let id = i.id[7..19].clone()
@@ -103,7 +103,7 @@ pub fn run_command(e: Engine, args: Vec<str>, only_create: bool) -> i32 needs { 
 
     let id = new_id()?
     wishes.hostname = w.get("hostname", id[..12].clone())
-    warn_of_limits(e, wishes)
+    warn_of_limits(e, wishes, w.get("pids-limit") != "")
     let c = Container {
         id: id.clone(), name: name.clone(), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(),
         defaults: image.defaults.clone(), created: now_text(), wishes,
@@ -161,6 +161,7 @@ pub fn start_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { 
     for word in w.rest {
         let c = find_container(e, word)?
         if runs_now(e, c) || keeper_lives(c) { fail trouble("$word runs already") }
+        tell_warnings(e, c)
         clean_up(e, c)
         keep_apart(e, mut c)?
         if c.wishes.sandbox is .Some(_) { wait_ready(e, c)? }
@@ -188,7 +189,11 @@ pub fn wait_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
 }
 
 pub fn ps_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
-    let w = split_words(args, "all quiet", "", "a=all q=quiet", 99)?
+    let w = split_words(args, "all quiet json", "", "a=all q=quiet", 99)?
+    if w.has("json") {
+        out("${container_rows(e, w.has("all"))}\n")
+        return
+    }
     if !w.has("quiet") { out("${pad("ID", 14)}${pad("IMAGE", 38)}${pad("COMMAND", 26)}${pad("STATUS", 14)}${pad("KIND", 11)}${pad("PORTS", 22)}NAME\n") }
     print_rows(e, w.has("all"), w.has("quiet"))
 }
@@ -224,6 +229,7 @@ pub fn stop_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble 
     let w = split_words(args, "", "time", "t=time", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
+        tell_warnings(e, c)
         let old_git = known_git(e, c)
         stop_container(e, c, number(w.get("time", "10"), "second")?)?
         warn_of_new_git(c, old_git)
@@ -243,6 +249,7 @@ pub fn remove_command(e: Engine, args: Vec<str>) needs { System } fails { Troubl
     let w = split_words(args, "force", "", "f=force", 99)?
     for word in w.rest {
         let c = find_container(e, word)?
+        tell_warnings(e, c)
         if runs_now(e, c) {
             if !w.has("force") { fail trouble("$word runs; stop it first, or use rm --force") }
             let old_git = known_git(e, c)
