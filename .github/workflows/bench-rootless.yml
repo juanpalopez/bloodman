@@ -57,6 +57,9 @@ jobs:
         run: |
           lscpu | grep 'Model name'; uname -r; free -m | head -2; podman --version || true
           bloodman run --rm alpine id
+          # The kernel lets a user have 200 key rings, and runc and crun make one for each container. Without more,
+          # they stop there, while Bloodman 0.1.2 goes on without, which would not be a fair race.
+          sudo sysctl -w kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
           sleep 60  # what the installations left running
           uptime
           engines=bloodman,docker,podman; [ "$PART" != one ] || engines="$engines,podman with runc"
