@@ -89,6 +89,21 @@ before=$(state)
 "$V" sandbox run -d --name repo --workspace "$W" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
 at_repo() { timeout 20 "$V" exec repo "$@"; }
 at_repo sh -c "echo two >>file; $G commit -qam two" >/dev/null 2>&1
+# A caller that hangs up right after its request, as happens while a sandbox starts on a busy machine.
+[ "$(id -u)" != 0 ] || check "a request left behind does not swallow the next one" "fine fine fine fine fine fine" "$(python3 -I - "$V" "$BLOODMAN_DATA" <<'P' 2>&1
+import glob, json, os, socket, struct, subprocess, sys
+program, data = sys.argv[1:]
+os.chdir(os.path.dirname(glob.glob(data + "/**/run/line0", recursive=True)[0]))
+said = []
+for i in range(6):
+    line = socket.socket(socket.AF_UNIX); line.connect("line0")
+    request = json.dumps({"nonce": "%064d" % i, "args": ["sleep", "0.5"], "env": ["PATH=/bin"], "cwd": "/", "user": "", "tty": False, "patient": i % 2 == 0}).encode()
+    line.send(b"R" + struct.pack("<I", len(request)) + request); line.close()
+    try: said.append(subprocess.run([program, "exec", "repo", "echo", "fine"], capture_output=True, text=True, timeout=30).stdout.strip())
+    except subprocess.TimeoutExpired: said.append("hangs")
+print(*said)
+P
+)"
 check "Git works in the sandbox" "two one" "$(at_repo git log --format=%s 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 check "its commits come out as a bundle" "two" "$(at_repo git bundle create - main 2>/dev/null >"$BOX/b"; git clone -q -b main "$BOX/b" "$BOX/clone" 2>/dev/null; git -C "$BOX/clone" log -1 --format=%s)"
 at_repo sh -c '

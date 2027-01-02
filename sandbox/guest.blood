@@ -138,11 +138,11 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
             let r = std.json.decode<Request>(std.text.from_utf8_lossy(body)) catch { _ => { let _ = send_frame(fd, 'F', b"the request is damaged"); continue } }
             // The request can arrive before the news that its caller has.
             let heard = false
-            for _ in 0..100 {
+            for _ in 0..1000 {
                 if wait_fd([fd], [1], 0)[0] & 16 == 0 { heard = true; break }
                 std.time.sleep(std.time.millis(10))
             }
-            // The news got lost, as it can while the system starts. An answer would wait for ever, so the caller has to try again.
+            // The news got lost, as it can while the system starts, and not only late, as on a busy machine. An answer would wait for ever, so the caller has to try again.
             if !heard { continue }
             let _ = send_frame(fd, 'H', std.bytes.of_str(r.nonce))
             run_request(mut f, r) catch { Trouble { what } => { let _ = send_frame(fd, 'F', std.bytes.of_str(what)) } }
@@ -229,7 +229,10 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
             }
             grace += 1
         }
+        let next_caller = false
         while f.next() is .Some((letter, body)) {
+            // Somebody else has the line already, and this command's caller is gone. It is their turn next.
+            if letter == 'R' || letter == 'Q' { f.at -= 5 + body.len(); next_caller = true; break }
             match letter {
                 'I' => if input >= 0 { let _ = write_fd(input, body) },
                 'E' => if r.tty { } else { close_fd(input); input = -1 },
@@ -241,7 +244,7 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
                 _ => {}
             }
         }
-        let has = wait_fd([f.fd, if code is .None { ended } else { -1 }, if printed { -1 } else { silent }], [1, 1, 1], if code is .None { 20 } else { 5 })[0]
+        let has: u32 = if next_caller { 16 } else { wait_fd([f.fd, if code is .None { ended } else { -1 }, if printed { -1 } else { silent }], [1, 1, 1], if code is .None { 20 } else { 5 })[0] }
         if has & 1 != 0 { if !f.fill() { has = 16 } }
         if has & 17 == 16 && code is .None {
             // The person is gone, and with them the command, as when a terminal is closed.

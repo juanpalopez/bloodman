@@ -13,6 +13,7 @@ What changed for people who use Bloodman. The notes of a release are its part of
 - **For agents:** `bloodman guide` has the documentation in the program. Failures say what was found and which command helps, and `bloodman --json` prints answers and failures as JSON.
 - **Upgrades:** `bloodman upgrade` gets the newest release, on Linux and on a Mac. To come to 0.2.0 itself, run the install command again, or `brew upgrade bloodman` on a Mac.
 - **Quicker commands:** `exec` in a sandbox, and every container command on a Mac, no longer waits for the next look at the line to the virtual machine.
+- **Fix:** a command in a sandbox, or any container command on a Mac, could wait for ever when the machine was busy while the sandbox started.
 - **Kubernetes and Nomad:** tested as the runtime of both. See [Use it under Kubernetes and Nomad](docs/kubernetes.md).
 
 ## [0.1.2]

@@ -144,6 +144,7 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
     defer { signals.close() ?? () }
     let f = Frames { fd: line }
     let begun = false
+    let clock = std.time.Timer.start()
     loop {
         while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(got) {
             let number: u8 = match got { .Int => 2, .Hup => 1, .Quit => 3, _ => 15 }
@@ -151,7 +152,10 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
             if !r.patient { return 128 + number.to_i32() }
             let _ = write_fd(tell, [number])
         }
-        if wait_fd([line], [1], 200)[0] == 0 { continue }
+        if wait_fd([line], [1], 200)[0] == 0 {
+            if !begun && clock.elapsed_ms() > 60_000 { fail trouble("${p.name} did not take the command within a minute; see ${p.logs}") }
+            continue
+        }
         if !f.fill() {
             // A virtual machine with too many connections hangs up on new ones, until old ones are gone.
             if !begun && place_lives(e, p) { fail trouble("${p.name} did not take the command, maybe because it has too many connections; try again in a few seconds") }
