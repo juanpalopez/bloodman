@@ -46,7 +46,7 @@
  },
  {
   "test": "`run --rm alpine true`, no network",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "ms",
   "median": 242.27,
   "low": 232.874,
@@ -82,7 +82,7 @@
  },
  {
   "test": "`run --rm alpine true`, usual network",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "ms",
   "median": 468.59,
   "low": 423.633,
@@ -118,7 +118,7 @@
  },
  {
   "test": "`exec \u2026 true` in a running container",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "ms",
   "median": 140.57,
   "low": 119.385,
@@ -163,7 +163,7 @@
  },
  {
   "test": "20 containers at once, until the last has ended",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "ms",
   "median": 2053.0,
   "low": 1983.0,
@@ -190,7 +190,7 @@
  },
  {
   "test": "4 GB out through a port published on localhost (more is better)",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "GB/s",
   "median": 2.07,
   "low": 2.027,
@@ -217,7 +217,7 @@
  },
  {
   "test": "Pull `python:3.13-slim` from Docker Hub",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "ms",
   "median": 2108.0,
   "low": 1973.0,
@@ -271,7 +271,7 @@
  },
  {
   "test": "Engine memory, 10 idle containers",
-  "program": "podman",
+  "program": "podman with runc",
   "unit": "MB",
   "median": 4.0,
   "low": 4.0,
@@ -312,6 +312,330 @@
   "median": 48.8,
   "low": 45.9,
   "high": 52.3,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, as root: start, usual network",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 57.934,
+  "low": 44.155,
+  "high": 70.122,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: start, usual network",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 58.918,
+  "low": 50.066,
+  "high": 66.28,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: start, usual network",
+  "program": "docker",
+  "unit": "ms",
+  "median": 198.576,
+  "low": 185.65,
+  "high": 208.541,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: start, usual network",
+  "program": "docker",
+  "unit": "ms",
+  "median": 239.97,
+  "low": 228.096,
+  "high": 256.272,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: start, usual network",
+  "program": "podman",
+  "unit": "ms",
+  "median": 133.026,
+  "low": 123.448,
+  "high": 143.877,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: start, usual network",
+  "program": "podman",
+  "unit": "ms",
+  "median": 103.32,
+  "low": 96.843,
+  "high": 117.014,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: start, no network",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 18.301,
+  "low": 16.158,
+  "high": 26.719,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: start, no network",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 33.942,
+  "low": 29.921,
+  "high": 40.168,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: start, no network",
+  "program": "docker",
+  "unit": "ms",
+  "median": 134.255,
+  "low": 127.405,
+  "high": 149.949,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: start, no network",
+  "program": "docker",
+  "unit": "ms",
+  "median": 167.762,
+  "low": 161.831,
+  "high": 189.313,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: start, no network",
+  "program": "podman",
+  "unit": "ms",
+  "median": 92.934,
+  "low": 85.941,
+  "high": 114.674,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: start, no network",
+  "program": "podman",
+  "unit": "ms",
+  "median": 98.234,
+  "low": 90.019,
+  "high": 126.385,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: a command in a running container",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 5.644,
+  "low": 4.614,
+  "high": 12.097,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: a command in a running container",
+  "program": "bloodman",
+  "unit": "ms",
+  "median": 12.967,
+  "low": 10.676,
+  "high": 16.994,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: a command in a running container",
+  "program": "docker",
+  "unit": "ms",
+  "median": 57.509,
+  "low": 56.505,
+  "high": 59.994,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: a command in a running container",
+  "program": "docker",
+  "unit": "ms",
+  "median": 57.897,
+  "low": 56.763,
+  "high": 62.04,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: a command in a running container",
+  "program": "podman",
+  "unit": "ms",
+  "median": 88.749,
+  "low": 83.97,
+  "high": 95.799,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, without root: a command in a running container",
+  "program": "podman",
+  "unit": "ms",
+  "median": 94.225,
+  "low": 88.842,
+  "high": 103.592,
+  "runs": 60
+ },
+ {
+  "test": "Second machine, as root: 20 at once, until the last has ended",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 0.596,
+  "low": 0.58,
+  "high": 0.629,
+  "runs": 9
+ },
+ {
+  "test": "Second machine, without root: 20 at once, until the last has ended",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 0.491,
+  "low": 0.475,
+  "high": 0.503,
+  "runs": 9
+ },
+ {
+  "test": "Second machine, as root: 20 at once, until the last has ended",
+  "program": "docker",
+  "unit": "s",
+  "median": 1.776,
+  "low": 1.742,
+  "high": 2.023,
+  "runs": 9
+ },
+ {
+  "test": "Second machine, without root: 20 at once, until the last has ended",
+  "program": "docker",
+  "unit": "s",
+  "median": 1.843,
+  "low": 1.639,
+  "high": 1.938,
+  "runs": 9
+ },
+ {
+  "test": "Second machine, as root: 20 at once, until the last has ended",
+  "program": "podman",
+  "unit": "s",
+  "median": 1.779,
+  "low": 1.65,
+  "high": 2.084,
+  "runs": 9
+ },
+ {
+  "test": "Second machine, without root: 20 at once, until the last has ended",
+  "program": "podman",
+  "unit": "s",
+  "median": 1.253,
+  "low": 1.152,
+  "high": 1.497,
+  "runs": 9
+ },
+ {
+  "test": "Second machine, as root: 196 at once, usual network, until the last one runs",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 5.47,
+  "low": 5.419,
+  "high": 5.653,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, without root: 196 at once, usual network, until the last one runs",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 4.401,
+  "low": 4.329,
+  "high": 4.435,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, as root: 196 at once, usual network, until the last one runs",
+  "program": "docker",
+  "unit": "s",
+  "median": 12.897,
+  "low": 12.587,
+  "high": 13.02,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, without root: 196 at once, usual network, until the last one runs",
+  "program": "docker",
+  "unit": "s",
+  "median": 12.132,
+  "low": 12.083,
+  "high": 12.478,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, as root: 196 at once, usual network, until the last one runs",
+  "program": "podman",
+  "unit": "s",
+  "median": 12.529,
+  "low": 12.479,
+  "high": 12.586,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, without root: 196 at once, usual network, until the last one runs",
+  "program": "podman",
+  "unit": "s",
+  "median": 6.755,
+  "low": 6.69,
+  "high": 6.758,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, as root: 990 at once, no network, until the last one runs",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 10.805,
+  "low": 10.736,
+  "high": 11.9,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, without root: 990 at once, no network, until the last one runs",
+  "program": "bloodman",
+  "unit": "s",
+  "median": 16.275,
+  "low": 14.847,
+  "high": 16.434,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, as root: 990 at once, no network, until the last one runs",
+  "program": "docker",
+  "unit": "s",
+  "median": 56.598,
+  "low": 56.077,
+  "high": 61.37,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, without root: 990 at once, no network, until the last one runs",
+  "program": "docker",
+  "unit": "s",
+  "median": 58.826,
+  "low": 55.149,
+  "high": 59.999,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, as root: 990 at once, no network, until the last one runs",
+  "program": "podman",
+  "unit": "s",
+  "median": 64.633,
+  "low": 63.525,
+  "high": 67.56,
+  "runs": 3
+ },
+ {
+  "test": "Second machine, without root: 990 at once, no network, until the last one runs",
+  "program": "podman",
+  "unit": "s",
+  "median": 55.547,
+  "low": 54.608,
+  "high": 61.101,
   "runs": 3
  }
 ]

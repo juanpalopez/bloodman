@@ -1,17 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 174" width="640" height="174" role="img" aria-label="Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 174" width="640" height="174" role="img" aria-label="Start 20 containers at once: Bloodman 0.6 s, Docker 1.8 s, Podman 1.8 s." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
 <rect width="640" height="174" rx="14" fill="#18171c"/>
 <text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">Start 20 containers at once</text>
 <path d="M139.5 54v96" stroke="#36353a"/>
 <text x="128" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">Bloodman</text>
-<path fill="#d71c2a" d="M140 60h64.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-64.1z"/>
-<path d="M199.9 69H215.4M199.9 65v8M215.4 65v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="225.4" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">0.4 s</text>
+<path fill="#d71c2a" d="M140 60h103.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-103.5z"/>
+<path d="M244.6 69H253.5M244.6 65v8M253.5 65v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="263.5" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">0.6 s</text>
 <text x="128" y="107" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Docker</text>
-<path fill="#77767d" d="M140 92h319.2a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-319.2z"/>
-<path d="M451.2 101H516.0M451.2 97v8M516.0 97v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="526.0" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">2.0 s</text>
+<path fill="#77767d" d="M140 92h316.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-316.4z"/>
+<path d="M454.3 101H505.0M454.3 97v8M505.0 97v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="515.0" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">1.8 s</text>
 <text x="128" y="139" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">Podman</text>
-<path fill="#77767d" d="M140 124h329.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-329.4z"/>
-<path d="M462.1 133H491.8M462.1 129v8M491.8 129v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="501.8" y="139" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">2.1 s</text>
+<path fill="#77767d" d="M140 124h317.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-317.0z"/>
+<path d="M437.7 133H516.0M437.7 129v8M516.0 129v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="526.0" y="139" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">1.8 s</text>
 </svg>

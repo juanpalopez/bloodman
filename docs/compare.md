@@ -37,41 +37,58 @@ An own kernel, a closed network and hidden keys are not unique to Bloodman. Thes
 
 Choose one of them if you need Windows or snapshots. Bloodman has neither, and has had no outside security audit. [bloodbox](https://github.com/tonychang04/bloodbox) also has a version in Blood, and calls itself an experiment.
 
-We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
+A new Bloodman sandbox took 1.3 s until its first command had answered, with one allowed site, as root and without. Asked for over `bloodman mcp` without root, it took 2.0 s. We haven't measured the others.
 
 ## Containers
 
 ### Starting
 
-![Start a container: Bloodman 71 ms, Docker 258 ms, Podman 469 ms. Start one without a network: Bloodman 13 ms, Docker 176 ms, Podman 242 ms, containerd 105 ms. Run a command in a running container: Bloodman 4.3 ms, Docker 77 ms, Podman 141 ms, containerd 38 ms.](images/compare-start.svg)
+![Start a container: Bloodman 58 ms, Docker 199 ms, Podman 133 ms. Start one without a network: Bloodman 18 ms, Docker 134 ms, Podman 93 ms. Run a command in a running container: Bloodman 5.6 ms, Docker 58 ms, Podman 89 ms.](images/compare-start.svg)
 
-![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s.](images/compare-many.svg)
+![Start 20 containers at once: Bloodman 0.6 s, Docker 1.8 s, Podman 1.8 s.](images/compare-many.svg)
 
-Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle events, health checks, plugins and names between containers, which Bloodman doesn't. We haven't measured where the difference comes from. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
+Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle events, health checks, plugins and names between containers, which Bloodman doesn't. We haven't measured where the difference comes from.
 
 ### Hundreds at once
 
 How long until the last one runs, when many are started together:
 
-![196 containers, usual network: Bloodman 2.2 s, Docker 8.4 s. 990 containers, no network: Bloodman 4.3 s, Docker 48.8 s.](images/compare-race.svg)
+![196 containers, usual network: Bloodman 5.5 s, Docker 12.9 s, Podman 12.5 s. 990 containers, no network: Bloodman 10.8 s, Docker 56.6 s, Podman 64.6 s.](images/compare-race.svg)
 
-Without a network is the best case for Bloodman. With one, the gap is much smaller. We didn't run this one with Podman, and [the conditions](#how-we-tested) are below.
+### Without root
 
-The containers are those of [Heartbeat](../showcase/heartbeat/README.md), which has the code, so you can run the race yourself.
+The graphs above are as root. These are the same tests without it:
+
+| | Bloodman | Docker | Podman |
+| --- | --- | --- | --- |
+| Start a container | 59 ms | 240 ms | 103 ms |
+| Start one without a network | 34 ms | 168 ms | 98 ms |
+| Run a command in a running container | 13 ms | 58 ms | 94 ms |
+| Start 20 at once | 0.5 s | 1.8 s | 1.3 s |
+| Start 196 at once | 4.4 s | 12.1 s | 6.8 s |
+| Start 990 at once, no network | 16.3 s | 58.8 s | 55.5 s |
+
+### What we said before
+
+Until 2 January 2027 this page showed times from an older kind of machine, with cgroup v1. Most current systems have cgroup v2, so we measured again there.
+
+- **Podman looked slower than it is.** We gave 469 ms for a start. That was with runc, because Podman's usual runtime, crun, didn't work on that machine.
+- **The gap to Docker was wider for hundreds of containers.** For 990 we gave 4.3 s against 48.8 s, which is 11 times. Here it is 5 times as root, and 3.6 times without. For 196 it was 2.2 s against 8.4 s.
+- **A single start took 71 ms,** against Docker's 258 ms. The ratio is about the same here.
 
 ### In the place of runc
 
-Docker, Podman and containerd leave the last step of a start to a smaller program, often `runc`. We put Bloodman there and compared what containers saw and did.
+Docker, Podman and containerd leave the last step of a start to a smaller program, often `runc`. We put Bloodman there and compared what containers saw and did. Podman usually has `crun` there, but ran with `runc` in this test.
 
 ![Checks that gave the same answer as runc: 45 of 45 under Docker, 41 of 41 under Podman, 36 of 36 under containerd.](images/compare-same.svg)
 
 On cgroup v2 with systemd, as on most current distributions, the results were 45 of 45, 41 of 41 and 38 of 38. That was in a virtual machine, so we measured no speed there.
 
-All three also start containers faster with it, here without a network:
+Docker and containerd also start containers faster with it, here without a network:
 
-![docker run: with Bloodman 129 ms, with runc 176 ms. podman run: with Bloodman 106 ms, with runc 242 ms. ctr run (containerd): with Bloodman 86 ms, with runc 105 ms.](images/compare-under.svg)
+![docker run: with Bloodman 129 ms, with runc 176 ms. ctr run (containerd): with Bloodman 86 ms, with runc 105 ms.](images/compare-under.svg)
 
-[Use it under Docker](docker.md) shows how to set that up.
+We haven't measured it under Podman against `crun`. [Use it under Docker](docker.md) shows how to set that up.
 
 ### Ports and memory
 
@@ -85,14 +102,20 @@ Of 65 everyday commands, 64 gave the same answer as Docker's. The missing one is
 
 ## How we tested
 
-On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon, 2.1 GHz), 15 GB and cgroup v1. Other machines give other numbers.
+We used two kinds of cloud machine, both with Ubuntu 24.04 and 4 virtual CPUs. Other machines give other numbers, so only compare bars within one graph.
+
+**Starting, hundreds at once and without root:** 2 January 2027, on GitHub's machines with an AMD EPYC 9V74, 16 GB and cgroup v2.
+
+- **Versions:** Bloodman 0.1.2, Docker 29.10.2 with runc, Podman 4.9.3 with crun.
+- **Runs:** 60 for a start or a command, 9 for 20 containers, 3 for hundreds. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
+- **Hundreds at once** were started with `run -d`, eight at a time, in rounds that took turns. For 990, we raised the system's limit of key rings for a user (`kernel.keys.maxkeys=20000`). With the usual limit, Docker and Podman without root stop after 196.
+- **Sandboxes** were started 12 times each way, on an AMD EPYC 9V45 with `/dev/kvm`.
+
+**Everything else:** 1 January 2027, on a machine with a Xeon at 2.1 GHz, 15 GB and cgroup v1, as root except for sandbox-runtime.
 
 - **Versions:** Docker 29.10.2, Podman 4.9.3, containerd 2.4.3, runc 1.5.3, gVisor release-20261231.0, sandbox-runtime 0.0.84, Bloodman 0.1.0.
-- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions, so Podman with crun is not measured.
-- **Everything ran as root,** except sandbox-runtime. Bloodman also works without root, but we haven't measured how fast.
-- **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
-- **Hundreds at once** ran on a cloud machine with 4 processors, 16 GB and cgroup v1, against Docker only. Both got the same `run -d` command for each container, eight at a time, in three rounds that took turns.
-- **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in four passes, Docker took 4.0, 3.8, 3.6 and 3.8 times as long as Bloodman for a start. The last pass was on the finished 0.1.0, and Bloodman's memory is from that one.
+- **Podman ran with runc there,** because crun refuses that machine's mix of cgroup versions. We expect no difference for ports and memory, but haven't measured it.
+- **Runs:** 60 for a start in the place of runc, 9 for ports, 3 for memory.
 - **Memory** is that of the engine, without the programs in the containers. With no containers, Docker takes 162 MB, containerd 44 MB, and Bloodman and Podman none.
 - **In sandboxes,** Bloodman had one shared directory, one allowed host and `--key`.
 
