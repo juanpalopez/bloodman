@@ -54,7 +54,7 @@ def together(chains, jobs):
 
 def say(command):
     r = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
-    return r.returncode, r.stdout[-3000:], r.stderr[-3000:]
+    return r.returncode, r.stdout, r.stderr[-3000:]
 
 
 def mcp(command, rounds, at_once):

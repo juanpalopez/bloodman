@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/bench-rootless]
+    # A push runs only the part that was last worked on.
     paths: [e2e/rootless/**, .github/workflows/bench-rootless.yml]
 
 permissions:
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [one, many, sandboxes]
+        part: ${{ fromJSON(github.event_name == 'push' && '["many"]' || '["one", "many", "sandboxes"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
