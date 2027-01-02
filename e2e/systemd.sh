@@ -10,7 +10,8 @@ d() { docker -H "unix://$BOX/s" "$@"; }
 for _ in $(seq 600); do d info >/dev/null 2>&1 && break; sleep 0.2; done
 d pull -q alpine >/dev/null || { echo "cannot pull alpine"; exit 2; }
 # same NAME COMMANDS: the commands, with $R for the runtime and $N for a container's name, must print the same with both.
-same() { RAN=$((RAN+1)); local a b; a=$(R=runc N=r$RAN; eval "$2" 2>&1 | sed "s/r$RAN/NAME/g; s/[0-9a-f]\{64\}/ID/g"); b=$(R=bloodman N=b$RAN; eval "$2" 2>&1 | sed "s/b$RAN/NAME/g; s/[0-9a-f]\{64\}/ID/g")
+# IDs are hidden before names, because an ID can hold a name such as b14 by chance.
+same() { RAN=$((RAN+1)); local a b; a=$(R=runc N=r$RAN; eval "$2" 2>&1 | sed "s/[0-9a-f]\{64\}/ID/g; s/r$RAN/NAME/g"); b=$(R=bloodman N=b$RAN; eval "$2" 2>&1 | sed "s/[0-9a-f]\{64\}/ID/g; s/b$RAN/NAME/g")
   if [ "$a" = "$b" ]; then echo "ok    $1"; else BAD=$((BAD+1)); printf 'FAIL  %s\n  runc:     %s\n  bloodman: %s\n' "$1" "$a" "$b"; fi; }
 unit() { echo "docker-$(d inspect -f '{{.Id}}' "$1").scope"; }
 known() { systemctl show "$(unit "$1")" -p MemoryMax -p MemorySwapMax -p MemoryLow -p CPUWeight -p CPUQuotaPerSecUSec -p CPUQuotaPeriodUSec -p TasksMax -p AllowedCPUs -p Delegate -p Slice -p ActiveState -p DefaultDependencies; }
