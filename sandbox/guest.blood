@@ -214,7 +214,7 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
     defer { if ended >= 0 { close_fd(ended) } }
     let silent = (try process_fd(printer)).ok() ?? -1
     defer { if silent >= 0 { close_fd(silent) } }
-    let grace: i32 = 0
+    let grace: Option<std.time.Timer> = .None
     // A command that does not read its input must not keep this process from the line, where the caller may hang up.
     never_wait(input)
     let waiting: Vec<u8> = []
@@ -226,12 +226,12 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
         }
         if code is .Some(n) {
             // A program left in the background may keep the output open, which nobody waits for long.
-            if printed || grace > 50 {
+            if printed || (grace is .Some(t) && t.elapsed_ms() > 250) {
                 if !printed { let _ = signal_to(printer, SIGKILL)?; let _ = try wait_for(printer) }
                 let _ = send_frame(f.fd, 'C', [n.to_u8()])
                 break
             }
-            grace += 1
+            if grace is .None { grace = .Some(std.time.Timer.start()) }
         }
         let next_caller = false
         while f.next() is .Some((letter, body)) {
