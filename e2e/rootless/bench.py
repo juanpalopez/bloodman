@@ -30,8 +30,10 @@ def examine(p, command):
         for x in tree:
             note(f"{x} waits in", "sh", "-c", f"cat /proc/{x}/wchan; echo; cat /proc/{x}/syscall; ls -l /proc/{x}/fd; tr '\\0' ' ' </proc/{x}/cmdline")
             note(f"{x} for 3 s", "timeout", "3", "strace", "-s", "60", "-tt", "-p", x)
-        if "exec" in command:
-            box = command[command.index("exec") + 1]; tool = command[:command.index("exec")]
+        if "exec" in command or "sandbox" in command:
+            word = "exec" if "exec" in command else "--name"
+            box = command[command.index(word) + 1]; tool = ["bloodman"]
+            note("containers", *tool, "ps", "-a")
             note("another command in the same sandbox", *tool, "exec", box, "sh", "-c", "uptime; for p in /proc/[0-9]*; do echo $p $(cat $p/wchan) $(tr '\\0' ' ' <$p/cmdline); done | grep -v '] *$'")
             note("log", "sh", "-c", f"{' '.join(tool)} logs {box} | tail -40")
             note("line files", "sh", "-c", f"d=$({' '.join(tool)} inspect {box} | sed -n 's/.*\"id\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -1); find / -xdev -path \"*$d*\" -name 'line*' 2>/dev/null | xargs ls -la; ss -xp | grep line | head -60")

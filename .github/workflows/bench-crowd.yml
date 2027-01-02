@@ -67,5 +67,5 @@ jobs:
         run: python3 -c 'import json; print(json.dumps(json.load(open("numbers.json"))))'
       - if: always()
         name: What the commands without an answer were doing
-        run: sudo sh -c 'for f in /tmp/hang-*; do echo "#### $f"; cat "$f"; done'
-# b031068
+        run: sudo sh -c 'for f in $(ls /tmp/hang-* 2>/dev/null); do echo "#### $f"; cat "$f"; done'
+# ff114cf
