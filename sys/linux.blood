@@ -471,6 +471,15 @@ pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { System } {
     true
 }
 
+/// Writes what fits now to a descriptor that never waits, and answers how much that was. Nothing when the other side is gone.
+pub fn write_some(fd: i32, bytes: [u8]) -> Option<u64> needs { System } {
+    loop {
+        try { return .Some(Linux.c_write(fd, bytes)?.to_u64()) } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN { return .Some(0) } else if code != std.os.EINTR { return .None },
+        }
+    }
+}
+
 /// Shows `title` in the list of processes in place of the words this program was started with, which
 /// every user of the machine can read there. Nothing may use those words from then on, only copies.
 pub fn show_as(title: str) needs { System } {

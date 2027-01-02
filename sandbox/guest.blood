@@ -215,6 +215,10 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
     let silent = (try process_fd(printer)).ok() ?? -1
     defer { if silent >= 0 { close_fd(silent) } }
     let grace: i32 = 0
+    // A command that does not read its input must not keep this process from the line, where the caller may hang up.
+    never_wait(input)
+    let waiting: Vec<u8> = []
+    let input_ends = false
     loop {
         while reap_one(false) is .Some((who, how)) {
             if who == pid { code = .Some(how) }
@@ -234,8 +238,8 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
             // Somebody else has the line already, and this command's caller is gone. It is their turn next.
             if letter == 'R' || letter == 'Q' { f.at -= 5 + body.len(); next_caller = true; break }
             match letter {
-                'I' => if input >= 0 { let _ = write_fd(input, body) },
-                'E' => if r.tty { } else { close_fd(input); input = -1 },
+                'I' => if input >= 0 { waiting.push_bytes(body) },
+                'E' => input_ends = !r.tty,
                 'S' => { let _ = try signal_to(-pid, (std.num.parse_u64(std.text.from_utf8_lossy(body)) ?? 15).to_i32()) }
                 'W' => {
                     let w = std.text.from_utf8_lossy(body).split(" ")
@@ -244,11 +248,20 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
                 _ => {}
             }
         }
-        let has: u32 = if next_caller { 16 } else { wait_fd([f.fd, if code is .None { ended } else { -1 }, if printed { -1 } else { silent }], [1, 1, 1], if code is .None { 20 } else { 5 })[0] }
+        if input >= 0 && !waiting.is_empty() {
+            if write_some(input, waiting) is .Some(n) { waiting = waiting[n..].to_vec() } else { waiting = [] }
+        }
+        if input >= 0 && input_ends && waiting.is_empty() { close_fd(input); input = -1 }
+        // With much input on hand it takes no more, and hears only when the caller hangs up.
+        let more: u32 = if waiting.len() < 1 << 18 { 1 } else { 0 }
+        let has: u32 = if next_caller { 16 } else {
+            wait_fd([f.fd, if code is .None { ended } else { -1 }, if printed { -1 } else { silent }, if waiting.is_empty() { -1 } else { input }],
+                [more, 1, 1, 4], if code is .None { 20 } else { 5 })[0]
+        }
         if has & 1 != 0 { if !f.fill() { has = 16 } }
         if has & 17 == 16 && code is .None {
             // The person is gone, and with them the command, as when a terminal is closed.
-            let _ = signal_to(-pid, 1)?
+            let _ = try signal_to(-pid, 1)
             if r.patient {
                 let _ = try signal_to(printer, SIGKILL)
                 let _ = try wait_for(printer)
