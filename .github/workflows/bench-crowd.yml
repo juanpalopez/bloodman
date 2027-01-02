@@ -1,6 +1,6 @@
 name: Ten sandboxes at once
 
-# Ten sandboxes at once, 24 rounds as root and 24 without, with the Bloodman of this branch. Each command has to answer.
+# Ten sandboxes at once, four times 30 rounds as root, with the Bloodman of this branch. Each command has to answer.
 on:
   workflow_dispatch:
   push:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [crowd]
+        part: [crowd1, crowd2, crowd3, crowd4]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -58,9 +58,13 @@ jobs:
         run: |
           lscpu | grep 'Model name'; uname -r; free -m | head -2; podman --version || true
           bloodman run --rm alpine id
+          sudo apt-get install -y -qq strace
           sleep 60  # what the installations left running
           uptime
           engines=bloodman,docker,podman; [ "$PART" != one ] || engines="$engines,podman with runc"
-          python3 -I e2e/rootless/bench.py "$PART" --engines "$engines" --kernel "$KERNEL" --out numbers.json
+          python3 -I e2e/rootless/bench.py crowd --users root --crowds 30 --kernel "$KERNEL" --out numbers.json
       - if: always()
         run: python3 -c 'import json; print(json.dumps(json.load(open("numbers.json"))))'
+      - if: always()
+        name: What the commands without an answer were doing
+        run: sudo sh -c 'for f in /tmp/hang-*; do echo "#### $f"; cat "$f"; done'

@@ -20,12 +20,30 @@ ALLOWED, REFUSED = "example.com", "example.org"
 
 # ---- the helper, which runs as the user or as root
 
+def examine(p, command):
+    """What a command is doing that gives no answer, before it is ended. To a file, because this side can't print."""
+    look = lambda *c: subprocess.run(["timeout", "20", *c], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    tree = [str(p.pid), *look("pgrep", "-P", str(p.pid)).stdout.split()]
+    with open(f"/tmp/hang-{p.pid}", "w") as f:
+        def note(title, *c): r = look(*c); print(f"== {title}: {r.returncode}\n{(r.stdout + r.stderr)[-6000:]}", file=f, flush=True)
+        print("== command:", *command, file=f)
+        for x in tree:
+            note(f"{x} waits in", "sh", "-c", f"cat /proc/{x}/wchan; echo; cat /proc/{x}/syscall; ls -l /proc/{x}/fd; tr '\\0' ' ' </proc/{x}/cmdline")
+            note(f"{x} for 3 s", "timeout", "3", "strace", "-s", "60", "-tt", "-p", x)
+        if "exec" in command:
+            box = command[command.index("exec") + 1]; tool = command[:command.index("exec")]
+            note("another command in the same sandbox", *tool, "exec", box, "sh", "-c", "uptime; for p in /proc/[0-9]*; do echo $p $(cat $p/wchan) $(tr '\\0' ' ' <$p/cmdline); done | grep -v '] *$'")
+            note("log", "sh", "-c", f"{' '.join(tool)} logs {box} | tail -40")
+            note("line files", "sh", "-c", f"d=$({' '.join(tool)} inspect {box} | sed -n 's/.*\"id\": \"\\([0-9a-f]*\\)\".*/\\1/p' | head -1); find / -xdev -path \"*$d*\" -name 'line*' 2>/dev/null | xargs ls -la; ss -xp | grep line | head -60")
+    p.kill()
+
+
 def go(command):
     # Not `timeout=`: with it, Python only looks every 50 ms whether the command has ended.
     with tempfile.TemporaryFile() as err:  # a file, because a container may keep what it was started with
         t = time.perf_counter()
         p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if command[-1] == "echo done" else subprocess.DEVNULL, stderr=err)
-        late = threading.Timer(300, p.kill); late.start()
+        late = threading.Timer(90, examine, [p, command]); late.start()
         said = p.communicate()[0]
         took = (time.perf_counter() - t) * 1000
         late.cancel()
@@ -119,6 +137,7 @@ p.add_argument("--rounds", type=int, default=3)
 p.add_argument("--runs", type=int, default=20, help="of one container, in each round")
 p.add_argument("--counts", default="196:,990:none", help="how many at once, and with which network")
 p.add_argument("--kernel", help="for sandboxes")
+p.add_argument("--crowds", type=int, default=24, help="rounds of ten sandboxes at once")
 o = p.parse_args()
 if os.geteuid() == 0 and "user" in o.users: sys.exit("run this as a normal user")
 
@@ -275,7 +294,7 @@ if {"sandboxes", "crowd"} & set(o.parts):
             if w: wrong(f"{count} sandboxes at once, {label(c)}: {n} failed, such as {w}")
             else: add(f"{count} new sandboxes at once, until all have answered", "ms", c, [t])
             must(c, "rm", "-f", *(x for x, _ in group))
-        rounds((2 if "sandboxes" in o.parts else 8) * o.rounds, several, boxes)
+        rounds(2 * o.rounds if "sandboxes" in o.parts else o.crowds, several, boxes)
     def agent(c, i):
         one, four, filter_on = who[c[1]]("mcp", ["bloodman", "mcp", "--workspace", work, "--allow", ALLOWED, *kernel], 6, 4)
         add("through `bloodman mcp`: from asking for a sandbox to its first answer", "ms", c, one)
