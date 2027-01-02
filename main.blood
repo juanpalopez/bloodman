@@ -1,7 +1,7 @@
 /// Bloodman: an OCI container runtime. This file reads the command line.
 namespace bloodman
 
-pub const VERSION: str = "0.1.2"
+pub const VERSION: str = "0.1.3"
 
 pub const HELP: str = """
     Bloodman runs containers and sandboxes for AI agents.
