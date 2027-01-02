@@ -43,11 +43,21 @@ We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
 
 ### Starting
 
-![Start a container: Bloodman 71 ms, Docker 258 ms, Podman 469 ms. Start one without a network: Bloodman 13 ms, Docker 176 ms, Podman 242 ms, containerd 105 ms. Run a command in a running container: Bloodman 4.3 ms, Docker 77 ms, Podman 141 ms, containerd 38 ms.](images/compare-start.svg)
+![Start a container: Bloodman 71 ms, Docker 258 ms. Start one without a network: Bloodman 13 ms, Docker 176 ms, containerd 105 ms. Run a command in a running container: Bloodman 4.3 ms, Docker 77 ms, containerd 38 ms.](images/compare-start.svg)
 
-![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s.](images/compare-many.svg)
+![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s.](images/compare-many.svg)
 
 Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle events, health checks, plugins and names between containers, which Bloodman doesn't. We haven't measured where the difference comes from. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
+
+### Beside Podman
+
+Podman is on a chart of its own, because we measured it on a second machine. Don't compare these bars with the ones above.
+
+![Start a container: Bloodman 58 ms, Podman 133 ms. Start one without a network: Bloodman 18 ms, Podman 93 ms. Run a command in a running container: Bloodman 5.6 ms, Podman 89 ms. Start 20 containers at once: Bloodman 0.6 s, Podman 1.8 s.](images/compare-podman.svg)
+
+That was as root. Many people run Podman without root, and there it starts a container faster, in 103 ms. Bloodman took 59 ms.
+
+Until 2 January 2027 this page said 469 ms for Podman. That was with runc, because Podman's usual runtime, crun, didn't work on the first machine. It made Podman look slower than it normally is.
 
 ### Hundreds at once
 
@@ -61,17 +71,17 @@ The containers are those of [Heartbeat](../showcase/heartbeat/README.md), which 
 
 ### In the place of runc
 
-Docker, Podman and containerd leave the last step of a start to a smaller program, often `runc`. We put Bloodman there and compared what containers saw and did.
+Docker, Podman and containerd leave the last step of a start to a smaller program, often `runc`. We put Bloodman there and compared what containers saw and did. Podman usually has `crun` there, but ran with `runc` in this test.
 
 ![Checks that gave the same answer as runc: 45 of 45 under Docker, 41 of 41 under Podman, 36 of 36 under containerd.](images/compare-same.svg)
 
 On cgroup v2 with systemd, as on most current distributions, the results were 45 of 45, 41 of 41 and 38 of 38. That was in a virtual machine, so we measured no speed there.
 
-All three also start containers faster with it, here without a network:
+Docker and containerd also start containers faster with it, here without a network:
 
-![docker run: with Bloodman 129 ms, with runc 176 ms. podman run: with Bloodman 106 ms, with runc 242 ms. ctr run (containerd): with Bloodman 86 ms, with runc 105 ms.](images/compare-under.svg)
+![docker run: with Bloodman 129 ms, with runc 176 ms. ctr run (containerd): with Bloodman 86 ms, with runc 105 ms.](images/compare-under.svg)
 
-[Use it under Docker](docker.md) shows how to set that up.
+We haven't measured it under Podman against `crun`. [Use it under Docker](docker.md) shows how to set that up.
 
 ### Ports and memory
 
@@ -85,11 +95,12 @@ Of 65 everyday commands, 64 gave the same answer as Docker's. The missing one is
 
 ## How we tested
 
-On 1 January 2027, on one cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon, 2.1 GHz), 15 GB and cgroup v1. Other machines give other numbers.
+On 1 January 2027, on a cloud machine with Ubuntu 24.04, 4 virtual CPUs (Xeon, 2.1 GHz), 15 GB and cgroup v1. Other machines give other numbers.
 
 - **Versions:** Docker 29.10.2, Podman 4.9.3, containerd 2.4.3, runc 1.5.3, gVisor release-20261231.0, sandbox-runtime 0.0.84, Bloodman 0.1.0.
-- **Podman ran with runc.** Its usual runtime, crun, refuses this machine's mix of cgroup versions, so Podman with crun is not measured.
-- **Everything ran as root,** except sandbox-runtime. Bloodman also works without root, but we haven't measured how fast.
+- **Podman's times** are from 2 January and a second machine: Ubuntu 24.04, 4 virtual CPUs (AMD EPYC 9V74), 16 GB and cgroup v2, with Podman 4.9.3, its usual runtime crun and Bloodman 0.1.2.
+- **Podman's ports and memory** are from the first machine, where it ran with runc, because crun refuses that machine's mix of cgroup versions. We expect no difference there, but haven't measured it.
+- **Everything ran as root,** except sandbox-runtime and the two times that say otherwise.
 - **Runs:** 60 for a start or a command, 9 for 20 containers and for ports, 3 for memory. A start is `run --rm alpine true`, so this measures the engine and not what runs inside.
 - **Hundreds at once** ran on a cloud machine with 4 processors, 16 GB and cgroup v1, against Docker only. Both got the same `run -d` command for each container, eight at a time, in three rounds that took turns.
 - **The machine is shared, and its speed drifts.** A second pass was up to 27% slower for most tests. The ratios held: in four passes, Docker took 4.0, 3.8, 3.6 and 3.8 times as long as Bloodman for a start. The last pass was on the finished 0.1.0, and Bloodman's memory is from that one.

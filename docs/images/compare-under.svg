@@ -1,33 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 378" width="640" height="378" role="img" aria-label="docker run: with Bloodman 129 ms, with runc 176 ms. podman run: with Bloodman 106 ms, with runc 242 ms. ctr run (containerd): with Bloodman 86 ms, with runc 105 ms." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
-<rect width="640" height="378" rx="14" fill="#18171c"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260" width="640" height="260" role="img" aria-label="docker run: with Bloodman 129 ms, with runc 176 ms. ctr run (containerd): with Bloodman 86 ms, with runc 105 ms." font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif">
+<rect width="640" height="260" rx="14" fill="#18171c"/>
 <text x="24" y="40" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">docker run</text>
 <path d="M183.5 54v64" stroke="#36353a"/>
 <text x="172" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">with Bloodman</text>
-<path fill="#d71c2a" d="M184 60h161.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-161.1z"/>
-<path d="M335.1 69H375.9M335.1 65v8M375.9 65v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="385.9" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">129 ms</text>
+<path fill="#d71c2a" d="M184 60h213.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-213.4z"/>
+<path d="M382.9 69H436.8M382.9 65v8M436.8 65v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="446.8" y="75" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">129 ms</text>
 <text x="172" y="107" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">with runc</text>
-<path fill="#77767d" d="M184 92h220.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-220.8z"/>
-<path d="M394.4 101H436.1M394.4 97v8M436.1 97v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="446.1" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">176 ms</text>
-<text x="24" y="158" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">podman run</text>
+<path fill="#77767d" d="M184 92h292.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-292.1z"/>
+<path d="M461.1 101H516.0M461.1 97v8M516.0 97v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="526.0" y="107" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">176 ms</text>
+<text x="24" y="158" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">ctr run (containerd)</text>
 <path d="M183.5 172v64" stroke="#36353a"/>
 <text x="172" y="193" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">with Bloodman</text>
-<path fill="#d71c2a" d="M184 178h130.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-130.8z"/>
-<path d="M304.7 187H343.8M304.7 183v8M343.8 183v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="353.8" y="193" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">106 ms</text>
+<path fill="#d71c2a" d="M184 178h139.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-139.8z"/>
+<path d="M309.3 187H357.7M309.3 183v8M357.7 183v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="367.7" y="193" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">86 ms</text>
 <text x="172" y="225" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">with runc</text>
-<path fill="#77767d" d="M184 210h304.9a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-304.9z"/>
-<path d="M480.9 219H516.0M480.9 215v8M516.0 215v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="526.0" y="225" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">242 ms</text>
-<text x="24" y="276" font-size="20" fill="#f8f8f8" font-weight="600" text-anchor="start">ctr run (containerd)</text>
-<path d="M183.5 290v64" stroke="#36353a"/>
-<text x="172" y="311" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="end">with Bloodman</text>
-<path fill="#d71c2a" d="M184 296h105.2a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-105.2z"/>
-<path d="M279.1 305H315.9M279.1 301v8M315.9 301v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="325.9" y="311" font-size="19" fill="#f8f8f8" font-weight="600" text-anchor="start">86 ms</text>
-<text x="172" y="343" font-size="19" fill="#a1a1a3" font-weight="400" text-anchor="end">with runc</text>
-<path fill="#77767d" d="M184 328h130.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-130.0z"/>
-<path d="M300.2 337H361.1M300.2 333v8M361.1 333v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
-<text x="371.1" y="343" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">105 ms</text>
+<path fill="#77767d" d="M184 210h172.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-172.5z"/>
+<path d="M337.1 219H417.2M337.1 215v8M417.2 215v8" stroke="#f8f8f8" stroke-width="1.5" fill="none"/>
+<text x="427.2" y="225" font-size="19" fill="#f8f8f8" font-weight="400" text-anchor="start">105 ms</text>
 </svg>
