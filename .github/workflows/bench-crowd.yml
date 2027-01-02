@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 120
     steps:
       # Most hangs were on this processor, so the others stop here.
-      - run: lscpu | grep 'Model name' | grep Intel
+      - run: lscpu | grep 'Model name' | grep 6975P
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -69,5 +69,5 @@ jobs:
         run: python3 -c 'import json; print(json.dumps(json.load(open("numbers.json"))))'
       - if: always()
         name: What the commands without an answer were doing
-        run: sudo sh -c 'for f in $(ls /tmp/hang-* 2>/dev/null); do echo "#### $f"; cat "$f"; done'
-# ff114cf
+        run: sudo sh -c 'cat /tmp/again.log; for f in $(ls /tmp/hang-* 2>/dev/null); do echo "#### $f"; cat "$f"; done'
+# 560fa07

@@ -50,6 +50,10 @@ def go(command):
         took = (time.perf_counter() - t) * 1000
         late.cancel()
         err.seek(0)
+        said_wrong = err.read().decode(errors="replace")
+        if "starting it again" in said_wrong:
+            with open("/tmp/again.log", "a") as f: print(f"AGAIN {took:.0f} ms, exit {p.returncode}, {said_wrong.count('starting it again')} times: {said_wrong.strip()[-700:]!r}", file=f)
+        err.seek(0)
         wrong = p.returncode or (command[-1] == "echo done" and said.strip() != b"done")
         return took, f"{' '.join(command)[:120]}: {p.returncode} {err.read()[-300:].decode(errors='replace')}" if wrong else None
 
