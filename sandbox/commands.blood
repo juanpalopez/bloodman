@@ -141,8 +141,11 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     }
     save_new(e, mut c)?
     save_text("${box_of(e, id)}/allow", std.text.join(s.allow, "\n"))?
-    keep_apart(e, mut c) catch { t => { remove_box(e, id); fail t } }
-    wait_ready(e, c)?
+    start_sandbox(e, mut c) catch { t => {
+        // One that ran stays, for a look at its log.
+        if c.started == "" || w.has("rm") { remove_box(e, id) }
+        fail t
+    } }
     if w.has("detach") { answer_with(e, id, c); return 0 }
     let command = if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }
     let tty = terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
@@ -154,9 +157,23 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     code?
 }
 
-/// Waits until the sandbox answers. When it ends instead, its last words say why.
-pub fn wait_ready(e: Engine, c: Container) needs { System } fails { Trouble } {
-    if answers_soon(e, place_of(e, c)) { return }
+/// Starts a sandbox and waits until it answers. When it ends instead, its last words say why.
+pub fn start_sandbox(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    let box = box_of(e, c.id)
+    for left in [2u64, 1, 0] {
+        keep_apart(e, mut c)?
+        if read_container(e, c.id) is .Some(now) { c = now.clone() }
+        if answers_soon(e, place_of(e, c)) { let _ = try save_text("$box/answered", ""); return }
+        // It may still be there without an answer.
+        stop_container(e, c, 0)?
+        let _ = gone_within(e, c, 10_000)
+        if !fault_at_start(e, c) { break }
+        let fault = std.sys.Fs.read_text("$box/fault") ?? ""
+        if left == 0 { fail about(e, c, "sandbox_failed", "the sandbox did not start: this machine's processor gave up on its virtual machine three times ($fault); a newer kernel for this machine may help", if c.wishes.remove { [] } else { ["bloodman start ${called(c)}", "bloodman logs ${called(c)}"] }) }
+        // Nothing but the system's own start has run in it, so it can start anew.
+        std.sys.Stdio.eprintln("bloodman: the processor gave up on the virtual machine ($fault); starting it again")
+        clean_up(e, c)
+    }
     let text = std.sys.Fs.read_text("${box_of(e, c.id)}/log") ?? ""
     let last = ""
     for l in text.split("\n") { if l.contains("qemu") || l.contains("sandbox: ") || l.contains("Kernel panic") { last = l.trim().clone() } }

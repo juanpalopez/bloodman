@@ -67,8 +67,22 @@ pub fn keep(e: Engine, mut c: Container, attached: bool, ready: i32) -> i32 need
     if in_mac_machine() && !c.wishes.publish.is_empty() { close_on_mac(c.id) }
     c.exit = .Some(match code { .Ok(n) => n, .Err(e) => failure_code(e.what) })
     c.finished = now_text()
-    if c.wishes.remove { remove_box(e, c.id); remove_own_volumes(e, c) } else { save_container(e, c)? }
+    // Who started a sandbox that never answered still has to learn why, and removes it.
+    if c.wishes.remove && !fault_at_start(e, c) { remove_box(e, c.id); remove_own_volumes(e, c) } else { save_container(e, c)? }
     code?
+}
+
+/// Whether the processor gave up on the virtual machine of a sandbox before it answered for the first time.
+pub fn fault_at_start(e: Engine, c: Container) -> bool needs { System } {
+    let box = box_of(e, c.id)
+    (std.sys.Fs.exists("$box/fault") ?? false) && !(std.sys.Fs.exists("$box/answered") ?? false)
+}
+
+/// The line in which QEMU says that the processor cannot go on with the virtual machine, or nothing. QEMU then
+/// pauses it and stays, so without a look at this line everybody would wait for ever.
+pub fn processor_fault(said: str) -> str {
+    for l in said.split("\n") { if l.starts_with("KVM: entry failed") || l.starts_with("KVM internal error") { return l.trim().clone() } }
+    ""
 }
 
 /// Writes down that the container has ended and will start again.
@@ -139,6 +153,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
     c.keeper_began = if process_facts(c.keeper) is .Some((_, began)) { began } else { 0 }
     c.exit = .None
     save_container(e, c)?
+    for f in ["fault", "answered"] { std.sys.Fs.remove("$box/$f") ?? () }
 
     let keys = if w.sandbox is .Some(s) { load_keys(s.keys)? } else { [] }
     let spec = if w.sandbox is .Some(s) { build_machine(e, c, s)? } else { build_container(e, c)? }
@@ -265,6 +280,14 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
             if n == 0 { close_fd(fds[i]); if i == 0 { out = -1 } else { err = -1 }; continue }
             quiet = false
             write_log(log, mark, part[..n])
+            // Only QEMU itself writes there. What the sandbox prints comes the other way.
+            if mark == 2 && w.sandbox is .Some(_) && over is .None {
+                let fault = processor_fault(std.text.from_utf8_lossy(part[..n]))
+                if fault != "" {
+                    let _ = try save_text("$box/fault", fault)
+                    let _ = try kill(e.setup, c.id, SIGKILL, false)
+                }
+            }
             if attached { let _ = write_fd(mark.to_i32(), part[..n]) }
         }
         if has[2] != 0 {
