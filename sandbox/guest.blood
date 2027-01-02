@@ -219,6 +219,7 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
     never_wait(input)
     let waiting: Vec<u8> = []
     let input_ends = false
+    let late_news = false
     loop {
         while reap_one(false) is .Some((who, how)) {
             if who == pid { code = .Some(how) }
@@ -259,6 +260,12 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
                 [more, 1, 1, 4], if code is .None { 20 } else { 5 })[0]
         }
         if has & 1 != 0 { if !f.fill() { has = 16 } }
+        // On a busy machine, the news that the caller before this one has left can come after this one's request,
+        // and then the news that this one is there follows at once. With half a frame on hand it was this one.
+        if has & 17 == 16 && code is .None && !next_caller && !late_news && f.buf.len() == f.at {
+            late_news = true
+            if comes_back(f.fd) { continue }
+        }
         if has & 17 == 16 && code is .None {
             // The person is gone, and with them the command, as when a terminal is closed.
             let _ = try signal_to(-pid, 1)
@@ -276,6 +283,16 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
         }
     }
     if input >= 0 { close_fd(input) }
+}
+
+/// Whether somebody is at the other end of the line again within a moment. It is shorter than the wait of a caller
+/// who finds the line cut off, so it takes nobody else for this one.
+priv fn comes_back(line: i32) -> bool needs { System } {
+    for _ in 0..20 {
+        if wait_fd([line], [1], 0)[0] & 16 == 0 { return true }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
 }
 
 priv fn pass_output(line: i32, out: i32, err: i32) needs { System } {
