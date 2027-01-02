@@ -33,3 +33,9 @@ test "frames come out whole however they arrive" {
     let g = Frames { fd: -1, buf: [0x4fu8, 255, 255, 255, 255] }
     assert g.next() is .Some(_)
 }
+
+test "QEMU's word that the processor gave up is found" {
+    assert processor_fault("KVM: entry failed, hardware error 0x7\nRAX=0000000000000000 RBX=0000000000000000\n") == "KVM: entry failed, hardware error 0x7"
+    assert processor_fault("KVM internal error. Suberror: 1\nextra data[0]: 0x0\n") == "KVM internal error. Suberror: 1"
+    assert processor_fault("qemu-system-x86_64: warning: host doesn't support requested feature\n") == ""
+}

@@ -305,8 +305,7 @@ pub fn start_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails { 
         if runs_now(e, c) || keeper_lives(c) { fail runs_already(e, c, word) }
         tell_warnings(e, c)
         clean_up(e, c)
-        keep_apart(e, mut c)?
-        if c.wishes.sandbox is .Some(_) { wait_ready(e, c)? }
+        if c.wishes.sandbox is .Some(_) { start_sandbox(e, mut c)? } else { keep_apart(e, mut c)? }
         answer_with(e, word, c)
     }
     0

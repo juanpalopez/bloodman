@@ -187,10 +187,11 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
     }
 }
 
-/// Waits until a virtual machine that was just started answers. False when it ended instead.
+/// Waits until a virtual machine that was just started answers. False when it ended instead, or said nothing for ten minutes.
 /// It asks anew every now and then, because a line that was opened too early stays silent.
 pub fn answers_soon(e: Engine, p: Place) -> bool needs { System } {
-    while place_lives(e, p) {
+    let all = std.time.Timer.start()
+    while place_lives(e, p) && all.elapsed_ms() < 600_000 {
         let (line, lock) = open_line(e, p) catch { Trouble { .. } => return false }
         defer close_fd(lock)
         defer close_fd(line)

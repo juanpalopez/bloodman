@@ -103,6 +103,10 @@ See [a kernel for sandboxes](install.md#a-kernel-for-sandboxes).
 
 It works, slowly. Use a real machine, or turn on nested virtualization for your virtual machine.
 
+### `the processor gave up on the virtual machine (KVM: entry failed, hardware error ...)`
+
+Bloodman starts the sandbox again, up to two times. We have seen this on some Intel cloud machines with nested virtualization, where it seems to be a fault of the Linux kernel. If all three starts fail, try a newer kernel or another type of machine.
+
 ### `--key ... takes its key from ..., which is not set here`
 
 Export the variable. With `sudo`, use `sudo -E`. This is also needed for `bloodman start`.
