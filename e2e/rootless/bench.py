@@ -10,7 +10,7 @@ Run it as a normal user who may use sudo without a password. Parts:
 Two helpers start and time the commands, one as this user and one as root, so that sudo is in no time.
 In each round all take their turn, and the order moves on by one.
 """
-import argparse, concurrent.futures, json, os, statistics, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, json, os, statistics, subprocess, sys, tempfile, threading, time
 
 ALPINE = "docker.io/library/alpine"
 NODE = "docker.io/library/node:22"
@@ -20,14 +20,17 @@ ALLOWED, REFUSED = "example.com", "example.org"
 # ---- the helper, which runs as the user or as root
 
 def go(command):
-    # No time limit: with one, Python only looks every 50 ms whether the command has ended.
+    # Not `timeout=`: with it, Python only looks every 50 ms whether the command has ended.
     with tempfile.TemporaryFile() as err:  # a file, because a container may keep what it was started with
         t = time.perf_counter()
-        out = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if command[-1] == "echo done" else subprocess.DEVNULL, stderr=err)
+        p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if command[-1] == "echo done" else subprocess.DEVNULL, stderr=err)
+        late = threading.Timer(300, p.kill); late.start()
+        said = p.communicate()[0]
         took = (time.perf_counter() - t) * 1000
+        late.cancel()
         err.seek(0)
-        wrong = out.returncode or (command[-1] == "echo done" and out.stdout.strip() != b"done")
-        return took, f"{' '.join(command)[:120]}: {out.returncode} {err.read()[-300:].decode(errors='replace')}" if wrong else None
+        wrong = p.returncode or (command[-1] == "echo done" and said.strip() != b"done")
+        return took, f"{' '.join(command)[:120]}: {p.returncode} {err.read()[-300:].decode(errors='replace')}" if wrong else None
 
 
 def chain(commands):
@@ -57,6 +60,7 @@ def say(command):
 def mcp(command, rounds, at_once):
     """An agent's view: from asking for a sandbox until the answer of the first command in it."""
     p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    late = threading.Timer(600, p.kill); late.start()
     n, kept = 0, {}
     def ask(method, params):
         nonlocal n; n += 1
@@ -90,7 +94,7 @@ def mcp(command, rounds, at_once):
     text(call("sandbox_start", image="alpine", name="net"))
     seen = {h: text(call("sandbox_exec", sandbox="net", command=f"wget -q -T 10 -O /dev/null http://{h} && echo REACHED || echo REFUSED")) for h in (ALLOWED, REFUSED)}
     text(call("sandbox_remove", sandbox="net"))
-    p.stdin.close(); p.wait(60)
+    p.stdin.close(); p.wait(60); late.cancel()
     return one, several, ["REACHED" in seen[ALLOWED], "REFUSED" in seen[REFUSED]]
 
 
@@ -153,8 +157,10 @@ def rounds(n, f, of):
     order = list(of)
     for i in range(n):
         for c in order:
+            t = time.time()
             try: f(c, i)
             except Exception as e: wrong(f"{c}: {e}")
+            if time.time() - t > 60: print(f"round {i}, {label(c)}: {time.time() - t:.0f} s", flush=True)
         order = order[1:] + order[:1]
 
 
