@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodman</title>
+<meta name="description" content="Your AI agent needs a machine. It doesn't have to be yours. Bloodman gives it a sandbox, and is a full container engine too. Open source, for Linux and Macs with Apple silicon.">
+<link rel="canonical" href="https://bloodman.dev/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bloodman.dev/">
+<meta property="og:site_name" content="Bloodman">
+<meta property="og:title" content="Bloodman">
+<meta property="og:description" content="Your AI agent needs a machine. It doesn't have to be yours.">
+<meta property="og:image" content="https://bloodman.dev/assets/image.png">
+<meta property="og:image:alt" content="Bloodman">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="text/markdown" href="index.md">
+<link rel="describedby" type="text/plain" href="llms.txt">
+<link rel="icon" href="assets/icon.svg">
+<style>
+@font-face{font-family:Inter;src:url(fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root{color-scheme:dark;--crimson:#d71c2a;--deep:#7a0c19;--obsidian:#100f14;--panel:#18171c;--slate:#252429;--line:#36353a;--surface:#f8f8f8;--muted:#a1a1a3;--soft:#f4a1ab;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--obsidian);color:var(--surface);font:17px/1.6 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
+h1,h2{margin:0;letter-spacing:-.025em;line-height:1.08;text-wrap:balance}
+h1{font-size:clamp(34px,3.2vw,41px);font-weight:700}
+h2{font-size:clamp(30px,3.8vw,46px);font-weight:700}
+p{margin:0;max-width:62ch}
+pre{margin:0;font:15px/1.75 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.wrap{width:min(1180px,100% - 40px);margin-inline:auto}
+.band{padding-block:clamp(72px,9vw,120px)}
+.lead{margin-top:20px;font-size:clamp(17px,1.5vw,19px)}
+.quiet{color:var(--muted)}
+.skip{position:absolute;left:-999px}.skip:focus{left:16px;top:16px;z-index:2;background:var(--surface);color:var(--obsidian);padding:8px 14px}
+
+header{display:flex;align-items:center;gap:8px 28px;padding-block:20px}
+header img{display:block;height:30px;width:auto}
+header .brand{margin-right:auto}
+header nav{display:flex;gap:4px}
+header nav a{padding:10px 12px;text-decoration:none;font-weight:500;font-size:16px}
+header nav a:hover{text-decoration:underline}
+
+.hero{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:48px;align-items:center;padding-block:clamp(24px,3vw,40px) clamp(48px,5vw,64px)}
+.hero .lead{color:var(--muted)}
+.drop{width:100%;max-width:430px;justify-self:end;display:block}
+.drop path{animation:settle 1s cubic-bezier(.2,.9,.25,1) backwards}
+@keyframes settle{from{transform:translate(var(--x,0),var(--y,0));opacity:0}}
+
+.get{margin-top:36px;background:var(--panel);border-radius:14px;max-width:640px}
+.pick{display:flex;gap:4px;border:0;margin:0;padding:8px 8px 0}
+.pick label{position:relative;padding:9px 14px;border-radius:8px;font-size:15px;font-weight:500;color:var(--muted);cursor:pointer}
+.pick input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.pick label:has(:checked){background:var(--slate);color:var(--surface)}
+.pick label:has(:focus-visible){outline:2px solid var(--surface);outline-offset:2px}
+.cmd{display:flex;align-items:flex-start;gap:16px;padding:16px 16px 20px 22px}
+.cmd pre{flex:1;padding-top:8px}
+.get:has(#linux:checked) .mac,.get:has(#mac:checked) .linux{display:none}
+button{font:600 15px/1 Inter,system-ui,sans-serif;cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 18px}
+.copy{background:var(--crimson);color:#fff;min-width:84px}.copy:hover{background:#be1724}
+.see{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:20px}
+.see a{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:10px;box-shadow:inset 0 0 0 1.5px #77767d;font-weight:600;text-decoration:none}
+.see a:hover{background:var(--slate)}
+.see span{font-size:16px;color:var(--muted)}
+.early{margin-top:20px;font-size:15px;color:var(--muted)}
+
+.sand{background:var(--panel)}
+.sand figure{margin:48px 0 0;padding:20px;background:var(--obsidian);border-radius:14px}
+.sand figure img{display:block;width:100%;height:auto}
+.has{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px;margin:48px 0 0}
+.has dt{font-weight:600;font-size:18px;line-height:1.35}
+.has dd{margin:8px 0 0;color:var(--muted);font-size:16px}
+.try{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 48px;margin-top:64px;padding-top:56px;border-top:1px solid var(--line)}
+.try h3{margin:0 0 14px;font-size:18px;font-weight:600}
+.try pre{color:#dcdcde;font-size:14px}
+.log{display:grid;gap:10px;margin:0;padding:0;list-style:none;font:14px/1.5 var(--mono)}
+.log li{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:baseline;overflow-wrap:anywhere}
+.log b{font-weight:500;text-align:center;border-radius:6px;background:var(--slate)}
+.log .key b{background:var(--crimson)}.log .deny{color:var(--muted)}.log .deny b{background:none;box-shadow:inset 0 0 0 1px #77767d}
+.try p{margin-top:18px;font-size:16px;color:var(--muted)}
+
+.race{background:var(--crimson);color:#fff}
+.lanes{display:grid;gap:14px;margin-top:44px}
+.lane{display:grid;grid-template-columns:120px minmax(0,1fr);align-items:center;font-weight:600;font-size:18px}
+.run{display:flex;align-items:center;gap:14px}
+.bar{height:52px;border-radius:0 8px 8px 0;background:var(--deep);width:calc((100% - 84px)*var(--w))}
+.lane:first-child .bar{background:#fff}
+.run output{font-variant-numeric:tabular-nums;white-space:nowrap}
+.again{margin-top:28px;background:#fff;color:var(--obsidian)}.again:hover{background:#ffe3e6}
+table{width:100%;border-collapse:collapse;margin-top:64px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:16px 0 16px 16px;border-top:1px solid #ffffff59;font-weight:400}
+thead th{border:0;font-weight:600;padding-block:0 12px}
+th:first-child{text-align:left;padding-left:0}
+td,thead th{white-space:nowrap}td.best{font-weight:700}
+.race .lead+*{max-width:none}
+.after{margin-top:24px}
+
+.light{background:var(--surface);color:var(--obsidian);color-scheme:light}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px 64px;align-items:start}
+.two pre{background:var(--panel);color:var(--surface);border-radius:14px;padding:26px 28px}
+.light pre{background:var(--obsidian)}
+.term p{margin-top:18px;font-size:16px;color:var(--muted)}
+.two pre i{font-style:normal;color:var(--muted)}
+.ways{list-style:none;margin:72px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:64px}
+.ways a{display:block;padding:20px 0;border-top:1px solid var(--line);text-decoration:none}
+.ways strong{display:block;font-size:18px;font-weight:600}
+.ways span{color:var(--muted);font-size:16px}
+.ways a:hover strong{text-decoration:underline;text-decoration-color:var(--crimson);text-decoration-thickness:2px}
+
+.film{background:linear-gradient(var(--obsidian) 50%,var(--panel) 50%)}
+.screen{position:relative;display:block;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:var(--panel)}
+.screen img,.screen iframe{display:block;width:100%;height:100%;border:0;object-fit:cover}
+.play{position:absolute;right:24px;bottom:24px;display:flex;align-items:center;gap:10px;background:var(--crimson);color:#fff;font-weight:600;border-radius:10px;padding:12px 18px}
+.screen:hover .play{background:#be1724}
+
+footer{border-top:1px solid var(--line);padding-block:40px 56px;font-size:15px;color:var(--muted)}
+footer .wrap{display:grid;gap:20px}
+footer nav{display:flex;flex-wrap:wrap;gap:4px 24px}
+footer nav a{padding-block:8px;color:var(--surface)}
+footer p{max-width:80ch}
+@media(max-width:900px){
+  .hero{grid-template-columns:minmax(0,1fr);gap:24px;padding-top:8px}
+  .drop{order:-1;justify-self:start;width:min(46vw,240px);margin-left:-3vw}
+  .has{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .two,.try,.ways{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:600px){
+  header .brand img{height:26px}header nav a{padding-inline:8px;font-size:15px}header{gap:8px}
+  header .wide{display:none}
+  .cmd{flex-direction:column;padding-left:18px}.copy{width:100%}
+  .sand figure{display:none}
+  .has{grid-template-columns:minmax(0,1fr);gap:24px}
+  .lane{grid-template-columns:minmax(0,1fr);gap:4px}.bar{height:36px}
+  table{font-size:13px;letter-spacing:-.01em}th,td{padding:14px 0 14px 8px}
+  .two pre{padding:20px;font-size:14px}
+  .play{right:12px;bottom:12px;padding:9px 14px;font-size:15px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <a class="brand" href="index.html" aria-label="Bloodman"><img src="assets/logo.svg" alt=""></a>
+  <nav aria-label="Site"><a class="wide" href="demo/index.html">Demo</a><a href="docs.html">Docs</a><a class="wide" href="guide/compare.html">How it compares</a><a href="https://github.com/juanpalopez/bloodman">GitHub</a></nav>
+</header>
+
+<main id="main">
+<div class="wrap hero">
+  <div>
+    <h1>Your AI agent needs a machine. <br>It doesn't have to be yours.</h1>
+    <p class="lead">Bloodman gives it a sandbox, a virtual machine of its own. Underneath is a full container engine, with the commands you know from Docker. Open source, for Linux and Macs with Apple silicon.</p>
+    <div class="get">
+      <fieldset class="pick" aria-label="Your system">
+        <label><input type="radio" name="system" id="linux" checked>Linux</label>
+        <label><input type="radio" name="system" id="mac">Mac</label>
+      </fieldset>
+      <div class="cmd linux"><pre>curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh</pre><button class="copy" type="button">Copy</button></div>
+      <div class="cmd mac"><pre>brew install juanpalopez/tap/bloodman</pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p class="see"><a href="demo/index.html">See a demo</a><span>What a sandbox and a container can and can't do</span></p>
+    <p class="early">This is an early release with no outside security audit. Don't trust it with malicious code yet. <a href="guide/security.html">Read its limits</a></p>
+  </div>
+  <svg class="drop" viewBox="140 20 744 984" aria-hidden="true"><g transform="translate(-480.57 -324.6) scale(1.0275)">
+    <g fill="#D71C2A">
+      <path style="--y:-90px" d="M966 347C886.4 493.9 757 636.7 698 758L763.5 796L966 679L1168.5 796L1234 758C1175 636.7 1045.6 493.9 966 347Z"/>
+      <path style="--x:-90px;--y:50px;animation-delay:.08s" d="M677.5 799C653 851 640 909 640 955A326 326 0 0 0 943 1281.2V1184L742 1068V836Z"/>
+      <path style="--y:-60px;animation-delay:.3s" d="M966 732L1140 833H966L1034.5 873L966 912.3L810 822.3Z"/>
+      <path style="--x:-60px;--y:35px;animation-delay:.38s" d="M788 863L943 952.3V1130.5L788 1041.3Z"/>
+    </g>
+    <g fill="#7A0C19">
+      <path style="--y:-90px" d="M966 347L1104 758.7L1168.5 796L1234 758C1175 636.7 1045.6 493.9 966 347Z"/>
+      <path style="--x:90px;--y:50px;animation-delay:.08s" d="M1254.5 799C1279 851 1292 909 1292 955A326 326 0 0 1 989 1281.2V1184L1190 1068V836Z"/>
+      <path style="--x:60px;--y:35px;animation-delay:.38s" d="M1144 838V1041.3L989 1130.5V952.3L1055 914.3V992.5Z"/>
+    </g>
+  </g></svg>
+</div>
+
+<section class="film" id="watch" aria-label="The film" hidden><div class="wrap">
+  <a class="screen" id="film" href="https://youtu.be/Yjv2i0uoOdg"><img src="home/video.jpg" width="1600" height="900" alt="A scene from the Bloodman film: an agent in a glass box with one shared directory"><span class="play"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path fill="currentColor" d="M0 0l14 8-14 8z"/></svg>Play the film</span></a>
+</div></section>
+
+<section class="sand band"><div class="wrap">
+  <h2>One directory, and only the sites you allow</h2>
+  <p class="lead">That is what an agent sees of yours from inside a sandbox. It can install and run what it likes, because it does so in a virtual machine and not on yours.</p>
+  <figure><img src="files/docs/images/sandbox.svg" width="931" height="370" alt="A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else"></figure>
+  <dl class="has">
+    <div><dt>A kernel of its own</dt><dd>Each sandbox is a virtual machine, not a process beside yours.</dd></div>
+    <div><dt>No network until you say so</dt><dd>You name the hosts it may reach. Every other attempt is refused and logged.</dd></div>
+    <div><dt>Your API key stays outside</dt><dd>The agent gets a placeholder. A proxy on your machine puts the real key into its requests.</dd></div>
+    <div><dt>Your Git data stays yours</dt><dd>It can edit your files, but it can't change your project's history or hooks.</dd></div>
+  </dl>
+  <div class="try">
+    <div><h3>Start Claude Code in one</h3>
+<pre>cd ~/my-project
+export ANTHROPIC_API_KEY=...
+bloodman sandbox run -d --name agent \
+  --allow dev --key anthropic node:22
+bloodman exec agent \
+  npm install -g @anthropic-ai/claude-code
+bloodman exec -it agent claude</pre>
+      <p>On some Linux systems this needs one more step. <a href="guide/agents.html">Run an AI agent</a></p></div>
+    <div><h3>See what it tried to reach</h3>
+      <ul class="log">
+        <li><b>allow</b><span>registry.npmjs.org:443</span></li>
+        <li class="key"><b>key</b><span>POST api.anthropic.com/v1/messages</span></li>
+        <li class="deny"><b>deny</b><span>example.org:80</span></li>
+      </ul>
+      <p><code>bloodman sandbox log agent</code> shows each attempt. Open another host while it runs, with no restart. <a href="guide/sandboxes.html">Sandboxes</a></p></div>
+  </div>
+</div></section>
+
+<section class="light band"><div class="wrap">
+  <div class="two">
+    <div><h2>You already know the commands</h2>
+      <p class="lead">Bloodman builds, pushes and runs containers, and the everyday commands work as they do in Docker. It is one program. On Linux, it needs no background service and no root.</p></div>
+<pre><i># build an image and start it</i>
+bloodman build -t shop .
+bloodman run -d --name shop -p 8080:80 shop
+
+<i># look inside</i>
+bloodman logs -f shop
+bloodman exec -it shop sh</pre>
+  </div>
+</div></section>
+
+<section class="race band"><div class="wrap">
+  <h2>Twenty containers, started and done in 0.4 seconds<a href="#measured" aria-label="How this was measured" style="text-decoration:none">*</a></h2>
+  <p class="lead">The bars run at real speed.</p>
+  <div class="lanes" id="lanes">
+    <div class="lane" data-s="0.419"><span>Bloodman</span><div class="run"><div class="bar" style="--w:.2041"></div><output>0.4 s</output></div></div>
+    <div class="lane" data-s="1.990"><span>Docker</span><div class="run"><div class="bar" style="--w:.9693"></div><output>2.0 s</output></div></div>
+    <div class="lane" data-s="2.053"><span>Podman</span><div class="run"><div class="bar" style="--w:1"></div><output>2.1 s</output></div></div>
+  </div>
+  <button class="again" id="again" type="button">Run it again</button>
+  <table>
+    <thead><tr><th scope="col">Other tests</th><th scope="col">Bloodman</th><th scope="col">Docker</th><th scope="col">Podman</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Start a container</th><td class="best">71 ms</td><td>258 ms</td><td>469 ms</td></tr>
+      <tr><th scope="row">Start 196 at once</th><td class="best">2.2 s</td><td>8.4 s</td><td>not run</td></tr>
+      <tr><th scope="row">Start 990, no network</th><td class="best">4.3 s</td><td>48.8 s</td><td>not run</td></tr>
+      <tr><th scope="row">Run a command in one</th><td class="best">4.3 ms</td><td>77 ms</td><td>141 ms</td></tr>
+      <tr><th scope="row">Data through a port</th><td>2.5 GB/s</td><td class="best">2.6 GB/s</td><td>2.1 GB/s</td></tr>
+      <tr><th scope="row">Engine memory, ten idle containers</th><td>30 MB</td><td>213 MB</td><td class="best">4 MB</td></tr>
+    </tbody>
+  </table>
+  <p class="after"><a href="guide/compare.html">See every test, and how we ran them</a></p>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div class="two">
+    <div><h2>Designed with AI agents in mind</h2>
+      <p class="lead">An agent on your machine can start sandboxes for its own work: to run code it doesn't trust, or to test on another system. You set the directory, the sites and the number, and the tools give it no way to change them.</p></div>
+    <div class="term"><pre><i># give Claude Code sandboxes as tools, over MCP</i>
+claude mcp add bloodman -- bloodman mcp \
+  --workspace ~/my-project --allow dev</pre>
+      <p>On Linux, set it up with one <code>sudo</code> rule, which is what makes the limits hold. <a href="guide/operate.html">Let an agent use Bloodman</a></p></div>
+  </div>
+  <ul class="ways">
+    <li><a href="guide/install.html"><strong>Install</strong><span>What you need on Linux and on a Mac</span></a></li>
+    <li><a href="guide/containers.html"><strong>Containers</strong><span>Run images, publish ports and keep data</span></a></li>
+    <li><a href="guide/build.html"><strong>Build and push images</strong><span>From a Dockerfile to a registry</span></a></li>
+    <li><a href="guide/sandboxes.html"><strong>Sandboxes</strong><span>Choose what one can reach and share</span></a></li>
+    <li><a href="guide/docker.html"><strong>Use it under Docker</strong><span>Keep Docker, and let Bloodman start the containers</span></a></li>
+    <li><a href="guide/blood.html"><strong>For people who write Blood</strong><span>A container runtime whose source you can read</span></a></li>
+  </ul>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <p id="measured">* Containers, measured on cloud machines with 4 processors, as root. <a href="guide/compare.html#how-we-tested">How we tested</a></p>
+  <nav aria-label="More"><a href="docs.html">Docs</a><a href="guide/commands.html">Commands</a><a href="guide/security.html">Security and limits</a><a href="llms.txt">For AI agents</a><a href="https://github.com/juanpalopez/bloodman">Source</a><a href="https://github.com/juanpalopez/bloodman/issues">Report a problem</a></nav>
+  <p>Apache 2.0 licensed. Not part of the Blood project.</p>
+</div></footer>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  if (/Mac/.test(navigator.platform)) $('mac').checked = true;
+
+  for (const b of document.querySelectorAll('.copy')) b.onclick = async () => {
+    const pre = b.previousElementSibling;
+    try { await navigator.clipboard.writeText(pre.textContent); b.textContent = 'Copied'; }
+    catch { getSelection().selectAllChildren(pre); b.textContent = 'Selected'; }
+    setTimeout(() => b.textContent = 'Copy', 1600);
+  };
+
+  // Every bar grows at the same pace and stops at its own measured time, so the end is a plain bar chart.
+  const lanes = [...document.querySelectorAll('.lane')].map(l => ({ s: +l.dataset.s, bar: l.querySelector('.bar'), out: l.querySelector('output') }));
+  const longest = Math.max(...lanes.map(l => l.s));
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let turn = 0;
+  const race = () => {
+    const mine = ++turn, t0 = performance.now();
+    const step = now => {
+      if (mine !== turn) return;
+      const t = Math.max(0, now - t0) / 1000;
+      for (const l of lanes) {
+        const at = Math.min(t, l.s);
+        l.bar.style.setProperty('--w', at / longest);
+        l.out.textContent = at.toFixed(1) + ' s';
+      }
+      if (t < longest) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  if (calm) $('again').hidden = true;
+  else {
+    $('again').onclick = race;
+    const seen = new IntersectionObserver(es => { if (es[0].isIntersecting) { seen.disconnect(); race(); } }, { threshold: .8 });
+    seen.observe($('lanes'));
+  }
+
+  // The film is private on YouTube until 2 January 2027, 08:00 in London. After that, this line and `hidden` can go.
+  if (Date.now() >= Date.UTC(2027, 0, 2, 8, 2)) $('watch').hidden = false;
+
+  // YouTube is only contacted once somebody presses play.
+  $('film').onclick = e => {
+    e.preventDefault();
+    const f = document.createElement('iframe');
+    f.src = 'https://www.youtube-nocookie.com/embed/Yjv2i0uoOdg?autoplay=1';
+    f.title = 'The Bloodman film'; f.allow = 'autoplay; fullscreen; picture-in-picture'; f.allowFullscreen = true;
+    const box = document.createElement('div'); box.className = 'screen'; box.append(f);
+    $('film').replaceWith(box); f.focus();
+  };
+}
+</script>
+</body>
+</html>

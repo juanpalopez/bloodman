@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodman demo: what is allowed, and what isn’t</title>
+<meta name="claude:search" content="An interactive demo of Bloodman. Choose a sandbox or a regular container, an example and a setup, and see what the program in it can and can't do, each with the recorded command as proof.">
+<meta name="description" content="Choose a sandbox or a regular container, and see what the program in it can and can’t do. In your browser, with recorded output.">
+<link rel="canonical" href="https://bloodman.dev/demo/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bloodman.dev/demo/">
+<meta property="og:title" content="See what is allowed, and what isn’t">
+<meta property="og:description" content="Sandbox or regular container: see what the program in it can and can’t do, in your browser.">
+<meta property="og:image" content="https://bloodman.dev/assets/image.png">
+<link rel="icon" href="../assets/icon.svg">
+<style>
+@font-face{font-family:Inter;src:url(../fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(../fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root{color-scheme:dark;--crimson:#d71c2a;--obsidian:#100f14;--panel:#18171c;--slate:#252429;--line:#36353a;--edge:#77767d;--surface:#f8f8f8;--muted:#a1a1a3;--no:#f4a1ab;--yes:#9fd8a8;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--obsidian);color:var(--surface);font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:2px solid var(--surface);outline-offset:3px}
+h1,h2,h3,p,ul,pre{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;text-align:left}
+code,pre{font-family:var(--mono);font-variant-ligatures:none}
+.wrap{width:min(1180px,100% - 40px);margin-inline:auto}
+
+/* The header and the footer are the same as on the homepage, home/index.html. */
+header{display:flex;align-items:center;gap:8px 28px;padding-block:20px}
+header img{display:block;height:30px;width:auto}
+header .brand{margin-right:auto}
+header nav{display:flex;gap:4px}
+header nav a{padding:10px 12px;text-decoration:none;font-weight:500;font-size:16px}
+header nav a:hover,header [aria-current]{text-decoration:underline}
+
+.say{padding-block:4px 18px}
+h1{font-size:clamp(30px,3.4vw,40px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
+.say p{margin-top:8px;color:var(--muted);font-size:18px}
+h2{font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
+
+/* What the two are: a drawing each of what shares what. */
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 48px;margin-top:20px}
+.kinds svg{display:block;width:100%;height:auto;margin-bottom:16px}
+.kinds svg text{font:500 14px Inter,system-ui,sans-serif;fill:var(--surface);text-anchor:middle}
+.kinds svg .left{text-anchor:start}.kinds svg .dim{fill:#c4c4c8}
+.kinds h3{font-size:20px;letter-spacing:-.01em;line-height:1.3}
+.kinds ul{display:grid;gap:2px;margin:8px 0;color:#c4c4c8}
+.kinds li{padding-left:18px;position:relative}
+.kinds li::before{content:"";position:absolute;left:2px;top:.68em;width:6px;height:6px;border-radius:1px;background:var(--edge)}
+.kinds .for{font-weight:600}
+
+/* The run: what is typed on the left, and what came of it on the right. */
+#run{scroll-margin-top:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+#switch{display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;gap:20px;grid-column:2}
+#switch button{min-height:48px;padding:6px 10px;background:none;border:0;border-radius:10px;color:var(--muted);font-size:20px;font-weight:600;text-align:left}
+#switch button:first-child{text-align:right}
+#switch button:hover,#switch [aria-pressed=true]{color:var(--surface)}
+#switch i{display:block;height:44px;padding:4px;border:2px solid var(--surface);border-radius:22px;cursor:pointer}
+#switch i::before{content:"";display:block;width:32px;height:32px;border-radius:50%;background:var(--surface);transition:transform .2s}
+#switch.right i::before{transform:translateX(40px)}
+@media(prefers-reduced-motion:reduce){#switch i::before{transition:none}}
+#play{display:flex;align-items:center;justify-content:center;gap:10px;justify-self:end;min-width:150px;min-height:48px;padding:0 20px;border:2px solid transparent;border-radius:10px;background:var(--crimson);color:#fff;font-size:18px;font-weight:600}
+#play:hover{background:#be1724}
+#play.pause{background:none;border-color:var(--edge)}#play.pause:hover{background:var(--slate)}
+#play svg{width:14px;height:15px;fill:currentColor}
+#more{margin-top:14px;color:var(--muted);font-size:16px}
+#more a{display:inline-block;padding:10px 8px;color:var(--surface)}
+.body{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
+.term{display:flex;flex-direction:column;background:#08070a}
+#who{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--line);font-size:14px;font-weight:600;color:#929198}
+#who span{padding:9px 20px;border-bottom:3px solid transparent}
+#who .on{color:var(--surface);border-color:var(--surface)}
+#who .on+span{border-color:transparent}
+#who span+.on{background:#2a1418;border-color:var(--crimson)}
+#screen{flex:1 0 360px;height:360px;overflow-y:auto;padding:16px 20px;font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+#screen .step+.step{margin-top:14px}
+#screen .in{padding-left:14px;border-left:3px solid var(--crimson)}
+#screen .in+.in{margin-top:0;padding-top:14px}
+#screen .t{margin-top:4px;font:500 15px/1.5 Inter,system-ui,sans-serif}
+#screen .n{font:500 15px/1.5 Inter,system-ui,sans-serif;color:var(--muted)}
+#screen .c{font-weight:600}
+.p,.y{color:var(--muted)}.b{font-weight:700}.g{color:var(--yes)}.r{color:var(--no)}.a{color:#a9c4f5}
+#screen .in .p{color:#ff6b76}
+.bar{display:flex;align-items:center;gap:16px;min-height:84px;padding:12px 20px;border-top:1px solid var(--line)}
+#say{flex:1;font-size:16px;line-height:1.45}
+#say b{font-weight:600}
+#say small{display:block;margin-top:4px;color:#c4c4c8;font-size:16px;font-weight:400;letter-spacing:0}
+#say.done{font-size:20px;font-weight:600;line-height:1.35;letter-spacing:-.01em}
+.side{display:flex;flex-direction:column;padding:14px 20px 12px;border-left:1px solid var(--line)}
+.side p{color:#c4c4c8;font-size:15px}
+#marks{margin-top:6px}
+#marks .head{padding:10px 0 6px;font-size:14px;font-weight:600;border-bottom:1px solid var(--line)}
+#marks .why{grid-column:2/4;color:#c4c4c8;font-size:15px;line-height:1.45}
+#marks button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:4px 12px;width:100%;min-height:44px;padding:7px 4px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--muted)}
+#marks button:hover .w{text-decoration:underline;text-underline-offset:.2em}
+#marks .w{line-height:1.35}
+#marks .tag{font-size:14px;font-weight:600}
+#marks .set{color:var(--surface)}
+#marks .now{background:var(--slate);box-shadow:-20px 0 0 var(--slate),20px 0 0 var(--slate)}
+.sign{display:block;width:22px;height:22px}
+.ok .sign,.ok .tag,.kept .sign,.kept .tag{color:var(--yes)}.stop .sign,.stop .tag{color:#c4c4c8}
+.leak .tag{padding:3px 8px;border-radius:6px;background:var(--crimson);color:#fff}
+.own,.what{margin-top:48px;padding-top:28px;border-top:1px solid var(--line)}
+.own>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.lab{display:block;font-weight:500}
+.cmd{display:flex;align-items:center;gap:8px;margin-top:8px;padding:10px 10px 10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.cmd code{flex:1;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.cmd button{flex:none;min-height:44px;padding:0 14px;background:var(--slate);border:0;border-radius:8px;font-size:14px;font-weight:500}
+.cmd button:hover{background:var(--line)}
+footer{margin-top:56px;border-top:1px solid var(--line);padding-block:40px 56px;font-size:15px;color:var(--muted)}
+footer .wrap{display:grid;gap:20px}
+footer nav{display:flex;flex-wrap:wrap;gap:4px 24px}
+footer nav a{padding-block:8px;color:var(--surface)}
+footer p{max-width:80ch}
+@media(max-width:600px){
+  header .brand img{height:26px}header nav a{padding-inline:8px;font-size:15px}header{gap:8px}
+  header .wide{display:none}
+}
+@media(max-width:860px){
+  .kinds,.body,.own>div{grid-template-columns:minmax(0,1fr)}
+  .kinds{gap:36px}
+  .body{display:flex;flex-direction:column}.side{display:contents}
+  #about{padding:12px 16px;border-bottom:1px solid var(--line)}
+  #marks{order:2;margin:0;padding:4px 16px 12px}
+  #screen{flex:none;height:210px;padding-inline:16px;font-size:13px}
+  #about{order:-1}
+  #say.done{font-size:18px}.bar{padding-inline:16px}#who span{padding-inline:12px;font-size:13px}
+  .bar{min-height:100px}
+  #switch{grid-template-columns:auto 72px auto;justify-content:center;gap:8px;grid-column:1}.top{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 12px}#play{justify-self:stretch}#switch button{padding-inline:4px;font-size:17px}#switch.right i::before{transform:translateX(28px)}
+}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="../index.html" aria-label="Bloodman"><img src="../assets/logo.svg" alt=""></a>
+  <nav aria-label="Site"><a class="wide" href="index.html" aria-current="page">Demo</a><a href="../docs.html">Docs</a><a class="wide" href="../guide/compare.html">How it compares</a><a href="https://github.com/juanpalopez/bloodman">GitHub</a></nav>
+</header>
+<main class="wrap">
+  <div class="say">
+    <h1>See what’s allowed, and what isn’t</h1>
+    <p>An AI agent fixes a bug, then installs a bad package by mistake. Watch it in a sandbox, then flip the switch.</p>
+  </div>
+  <section id="run" aria-label="The demo">
+    <div class="top"><div id="switch" role="group" aria-label="Sandbox or container"><button></button><i></i><button></button></div><button id="play"></button></div>
+    <div class="body">
+      <div class="term">
+        <div id="who"><span>You, on your machine</span><span></span></div>
+        <pre id="screen" tabindex="0" aria-label="Terminal"></pre>
+        <div class="bar"><div id="say" role="status"></div></div>
+      </div>
+      <div class="side"><p id="about"></p><ul id="marks"></ul></div>
+    </div>
+  </section>
+  <p id="more"></p>
+  <section class="what"><h2>What is the difference?</h2><div class="kinds" id="kinds"></div></section>
+  <section class="own" id="own"><h2>Try it on your own machine</h2><div id="install"></div></section>
+</main>
+<footer><div class="wrap">
+  <p>The commands and their output were recorded with Bloodman <span id="version"></span> on Linux. Nothing runs here, and long waits are shortened. No AI was working: after the real install, a script of ours with fixed steps took the place of Claude Code. bad-package is harmless, and collect.example.com is a test server, both ours too. Bloodman has had no outside security audit. Its <a href="../guide/security.html">security page</a> says what is missing.</p>
+  <nav aria-label="More"><a href="../docs.html">Docs</a><a href="../guide/commands.html">Commands</a><a href="../guide/security.html">Security and limits</a><a href="https://github.com/juanpalopez/bloodman">Source</a><a href="https://github.com/juanpalopez/bloodman/issues">Report a problem</a></nav>
+  <p>Apache 2.0 licensed. Not part of the Blood project.</p>
+</div></footer>
+
+<script src="scenarios.js"></script>
+<script src="recording.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)');
+const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
+const icon = d => `<svg class="sign" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const signs = {
+  wait: icon('<circle cx="11" cy="11" r="4" stroke-width="2"/>'), ok: icon('<path d="M4 12l5 5L18 6"/>'), stop: icon('<path d="M5 5l12 12M17 5L5 17"/>'),
+  kept: icon('<path d="M11 1.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z" stroke-width="2"/><path d="M7.5 11l2.5 2.5 4.5-5" stroke-width="2"/>'),
+  leak: `<svg class="sign" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 1l10.5 19H.5z" fill="#d71c2a"/><path d="M11 8v5m0 3v.1" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+};
+const pictures = {play: '<svg viewBox="0 0 12 13" aria-hidden="true"><path d="M1 0l11 6.5L1 13z"/></svg>', pause: '<svg viewBox="0 0 12 13" aria-hidden="true"><path d="M1 0h4v13H1zM7 0h4v13H7z"/></svg>'};
+
+// Your machine, with its Linux at the bottom. A container stands on that Linux, a sandbox has walls and a Linux of its own.
+const narrow = matchMedia('(max-width: 600px)');
+function drawing(own) {
+  const n = narrow.matches, w = n ? 146 : 212, m = n ? 256 : 372, net = n ? 316 : 472, mid = 18 + w / 2, files = n ? 176 : 252, gate = n ? 270 : 388;
+  const box = (x, y, w, h, fill, more = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fill}" ${more}/>`;
+  const label = (x, y, t, c = '') => `<text x="${x}" y="${y}" class="${c}">${t}</text>`;
+  const line = own ? '#77767d' : '#f8f8f8', r = n ? 26 : 30;
+  return `<svg viewBox="0 0 ${n ? 360 : 520} 226" aria-hidden="true">${box(1, 1, m, 224, '#252429')}${label(18, 23, 'Your machine', 'left dim')}
+    ${box(12, 182, m - 22, 34, '#4b4a51')}${label((m + 2) / 2, 204, 'Your Linux')}
+    ${box(files, own ? 104 : 118, m - files - 11, 64, '#36353a')}${label((files + m - 11) / 2, own ? 132 : 146, 'Your files', 'dim')}${label((files + m - 11) / 2, own ? 150 : 164, 'and keys', 'dim')}
+    ${own ? box(18, 36, w, 136, '#100f14', 'stroke="#f8f8f8" stroke-width="4"') + label(mid, 57, 'Sandbox') + box(30, 66, w - 24, 50, '#d71c2a') + label(mid, 96, 'Your agent') + box(30, 122, w - 24, 38, '#4b4a51') + label(mid, 146, 'Its own Linux')
+      : `<path d="M18 182V104q0-6 6-6h${w - 12}q6 0 6 6V182" fill="none" stroke="#c4c4c8" stroke-width="2" stroke-dasharray="6 5"/>` + label(mid, 119, 'Container') + box(30, 132, w - 24, 50, '#d71c2a') + label(mid, 162, 'Your app')}
+    <path d="${own ? `M${20 + w} 74H${gate}` : `M${mid} 98V74H${net - r}`}" stroke="#f8f8f8" stroke-width="2.5" fill="none"/>
+    ${own ? `<path d="M${gate} 50v48" stroke="#f8f8f8" stroke-width="6" stroke-linecap="round"/>${n ? '' : '<path d="M400 74h40" stroke="#77767d" stroke-width="2.5" stroke-dasharray="3 7" stroke-linecap="round"/>'}` : ''}
+    <circle cx="${net}" cy="74" r="${r}" fill="#18171c" stroke="${line}" stroke-width="2.5"/><path d="M${net - r} 74h${2 * r}M${net} ${74 - r}c-20 ${r * .6}-20 ${r * 1.4} 0 ${2 * r}c20-${r * .6} 20-${r * 1.4} 0-${2 * r}" fill="none" stroke="${line}" stroke-width="1.5"/>${label(net, 30, 'Internet')}
+    ${own ? n ? label(net - 2, 122, 'Closed', 'dim') : label(450, 128, 'Closed until', 'dim') + label(450, 146, 'you allow a site', 'dim') : label(net, 126, 'Open', 'dim')}</svg>`;
+}
+
+// A small terminal: colours, and the redrawing that npm's spinner does.
+function terminal(into) {
+  const lines = [[]]; let x = 0, cls = '';
+  const colour = {1: 'b', 31: 'r', 32: 'g', 34: 'a', 36: 'a', 90: 'y'};
+  return text => {
+    for (const [, seq, arg, cmd, ch] of text.matchAll(/(\x1b\[([?\d;]*)([A-Za-z])|\x1b[=>])|([^\x1b])/g)) {
+      const line = lines.at(-1);
+      if (ch === '\n') { lines.push([]); x = 0; }
+      else if (ch === '\r') x = 0;
+      else if (ch === '\t') x = (x >> 3) + 1 << 3;
+      else if (ch) { while (line.length < x) line.push([' ', '']); line[x++] = [ch, cls]; }
+      else if (cmd === 'G') x = (+arg || 1) - 1;
+      else if (cmd === 'K') line.length = Math.min(line.length, x);
+      else if (cmd === 'm') cls = arg.split(';').map(n => colour[n]).filter(Boolean).join(' ');
+    }
+    into.innerHTML = lines.map(l => { let s = '', was = null; for (const [c, k] of l) { if (k !== was) { s += (was === null ? '' : '</span>') + `<span class="${k}">`; was = k; } s += esc(c); } return s + (was === null ? '' : '</span>'); }).join('\n');
+  };
+}
+
+const seen = new Set(), show = (x, now) => x.scrollIntoView({block: 'start', behavior: now || still.matches ? 'auto' : 'smooth'});
+let kind, example, all, turn = 0, current = 0, playing = false, done = false, resume = null;
+const marks = () => [...$('marks').querySelectorAll('button')];
+const wait = (ms, mine) => new Promise((go, stop) => {
+  const check = () => mine !== turn ? stop(0) : playing ? go() : resume = check;
+  setTimeout(check, ms);
+});
+// How long it takes to read a text.
+const reading = text => Math.max(1300, 900 + 250 * text.split(' ').length);
+function button() {
+  $('play').className = playing ? 'pause' : '';
+  $('play').innerHTML = playing ? pictures.pause + 'Pause' : pictures.play + (done ? 'Play again' : 'Play');
+}
+const say = (title, text = '') => { $('say').innerHTML = `<span>${title ? `<b>${title}</b> ` : ''}${text}</span>`; };
+function set(i, quiet) {
+  const m = all[i], b = marks()[i];
+  marks().forEach(x => x.classList.remove('now'));
+  b.className = `set ${quiet ? '' : 'now'} ${m.end}`;
+  b.removeAttribute('aria-label');
+  b.setAttribute('aria-expanded', false);
+  b.innerHTML = `${signs[m.end]}<span class="w">${m.what}</span><span class="tag">${m.tag}</span>`;
+  if (!quiet) say(`${m.what}: ${m.tag.toLowerCase()}.`, m.why);
+}
+// A row that isn't played yet starts there. One that is opens its reason.
+function press(i) {
+  const b = marks()[i];
+  if (!b.classList.contains('set')) { play(all[i].step); marks()[i].focus({preventScroll: true}); return; }
+  if (playing) { playing = false; button(); }
+  const open = b.getAttribute('aria-expanded') !== 'true';
+  b.setAttribute('aria-expanded', open);
+  if (open) b.insertAdjacentHTML('beforeend', `<span class="why">${all[i].why}</span>`); else b.querySelector('.why').remove();
+  const row = $('screen').children[all[i].step];
+  if (open && row) $('screen').scrollTop = row.offsetTop - $('screen').offsetTop - 12;
+}
+
+// Plays the run from a step on. The steps before it are there at once.
+async function play(from = 0) {
+  const mine = ++turn, name = `${kind.id}-${example.id}`;
+  // The terminal follows, unless the visitor has scrolled up to read.
+  let follow = true;
+  $('screen').onscroll = () => { const s = $('screen'); follow = s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
+  const down = () => { if (follow) $('screen').scrollTop = $('screen').scrollHeight; };
+  playing = true; done = false; resume = null; button();
+  $('screen').innerHTML = ''; $('say').className = ''; say('', example.steps[0].note + '.');
+  all = example.steps.flatMap((s, n) => s.marks.map(m => ({...m, step: n})));
+  const split = all.findIndex(m => ['kept', 'leak'].includes(m.end)), head = t => `<li class="head">${t}</li>`;
+  $('marks').innerHTML = all.map((m, i) => (example.groups && (i === 0 || i === split) ? head(example.groups[i && 1]) : '') +
+    `<li><button aria-label="${m.what}: play from here">${signs.wait}<span class="w">${m.what}</span><span class="tag"></span></button></li>`).join('');
+  marks().forEach((b, i) => b.onclick = () => press(i));
+  try {
+    for (const [n, step] of example.steps.entries()) {
+      const fast = n < from, row = document.createElement('div'), inside = step.at === 'inside', runs = recording[name][n];
+      const pause = ms => fast ? 0 : wait(ms, mine);
+      current = n;
+      const agent = inside && example.steps.some(s => s.agent), [you, other] = $('who').children;
+      you.className = inside ? '' : 'on'; other.className = inside ? 'on' : '';
+      other.textContent = `${example.steps.some(s => s.agent) ? 'Your agent, inside' : 'Inside'} the ${kind.id}`;
+      row.className = `step${inside ? ' in' : ''}`;
+      row.innerHTML = `<div class="n">${step.note}</div><div><span class="p">${agent ? 'agent $' : inside ? '#' : '$'}</span> <span class="c"></span></div><div></div>`;
+      $('screen').append(row); down();
+      await pause(450);
+      const typed = row.querySelector('.c'), out = row.children[2], write = terminal(out);
+      if (!fast && !still.matches) for (let k = 2; k < step.cmd.length; k += 2) { typed.textContent = step.cmd.slice(0, k); down(); await pause(18); }
+      typed.textContent = step.cmd; down();
+      await pause(250);
+      let was = 0;
+      for (const [t, text] of runs) { await pause(Math.min(400, (t - was) * 1000)); was = t; write(text); down(); }
+      out.innerHTML = out.innerHTML.replace(/(\n|<span class="[^"]*"><\/span>)+$/, ''); down();
+      if (step.say && !fast) { say('', step.say); await pause(reading(step.say)); }
+      // What the agent found stays in the terminal when the line below it moves on.
+      if (step.say && inside) { row.insertAdjacentHTML('beforeend', `<div class="t">${step.say}</div>`); down(); }
+      for (const [i, m] of all.entries()) if (m.step === n) { await pause(200); set(i, fast); await pause(reading(`${m.what} ${m.why}`)); }
+    }
+  } catch (stopped) { if (stopped) throw stopped; return; }
+  playing = false; done = true; button();
+  marks().forEach(x => x.classList.remove('now'));
+  seen.add(`${kind.id}-${example.id}`);
+  const other = kinds.find(k => k !== kind), same = other.examples.some(x => x.id === example.id) && !seen.has(`${other.id}-${example.id}`);
+  $('say').className = 'done'; say('', example.done + (same ? `<small>Flip the switch to see the same in a ${other.name.toLowerCase()}.</small>` : ''));
+}
+$('play').onclick = e => {
+  if (e.detail > 1) return;
+  if (done) return play();
+  playing = !playing; button();
+  if (playing && resume) { const go = resume; resume = null; go(); }
+};
+
+// Waits for the visitor to press play.
+function hold() {
+  playing = false; button();
+  if (!current) say('', `Press Play to watch it in a ${kind.name.toLowerCase()}.`);
+}
+// Shows the other kind at the same place: the same step of the same example, or its end.
+function flip(k) {
+  const same = k.examples.find(x => x.id === example.id);
+  if (!same) return choose(k, k.examples[0]);
+  const now = example.steps[current], to = done ? same.steps.length : Math.max(0, same.steps.findIndex(s => s.cmd === now.cmd && s.at === now.at)), paused = !playing && !done;
+  choose(k, same, to);
+  if (paused) hold();
+}
+function choose(k, e, from = 0) {
+  kind = k; example = e;
+  history.replaceState(null, '', `#${k.id}-${e.id}`);
+  $('more').innerHTML = 'More examples: ' + k.examples.filter(x => x !== e).map(x => `<a href="#${k.id}-${x.id}">${x.name}</a>`).join(' ');
+  $('switch').className = k === kinds[1] ? 'right' : '';
+  $('switch').querySelectorAll('button').forEach((b, i) => { b.textContent = kinds[i].name; b.ariaPressed = kinds[i] === k; b.onclick = () => kinds[i] === kind || flip(kinds[i]); });
+  $('switch').querySelector('i').onclick = () => flip(kinds.find(x => x !== kind));
+  $('about').textContent = e.about;
+  play(from);
+}
+
+const lines = [['On Linux', 'curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes'], ['On a Mac with Apple silicon', 'brew install juanpalopez/tap/bloodman']];
+$('install').innerHTML = lines.map(([l, c], i) => `<div><span class="lab">${l}</span><div class="cmd"><code>${esc(c)}</code><button data-c="${i}">Copy</button></div></div>`).join('');
+$('install').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText(lines[b.dataset.c][1]); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Selected'; }
+});
+$('version').textContent = version;
+
+(narrow.onchange = () => $('kinds').innerHTML = kinds.map(x => `<div>${drawing(x.id === 'sandbox')}<h3>${x.name}</h3><p>${x.line}</p><ul>${x.points.map(p => `<li>${p}</li>`).join('')}</ul><p class="for">${x.for}</p></div>`).join(''))();
+
+// The demo waits for Play. A link such as /demo/#container-bug opens that run.
+function open() {
+  const [k, e] = location.hash.slice(1).split('-'), first = !kind, to = kinds.find(x => x.id === k) || first && kinds[0];
+  if (!to) return;
+  choose(to, to.examples.find(x => x.id === e) || to.examples[0]);
+  if (first) hold();
+  const top = $('run').getBoundingClientRect().top;
+  if (top < 0 || top > innerHeight / 2) show($('run'), true);
+}
+addEventListener('hashchange', open);
+open();
+}
+</script>
+</body>
+</html>

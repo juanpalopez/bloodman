@@ -16,6 +16,10 @@ What changed for people who use Bloodman. The notes of a release are its part of
 - **Fix:** a command in a sandbox, or any container command on a Mac, could wait for ever when the machine was busy while the sandbox started.
 - **Kubernetes and Nomad:** tested as the runtime of both. See [Use it under Kubernetes and Nomad](docs/kubernetes.md).
 
+## [0.1.3]
+
+Fixes how input reaches a command in a sandbox, and on a Mac in any container. After a command that ended before it had read all its input, the next command could hang or get its input wrong. Bloodman now sends input only once the command has started. Please update.
+
 ## [0.1.2]
 
 Fixes a fault on Macs: after about a thousand connections to published ports within a few seconds, the virtual machine for containers could stop for good, and only ending it by force helped. It now keeps running. In such a burst it refuses new connections and commands until old connections are gone, which takes some seconds.
