@@ -1,6 +1,6 @@
 # The documentation site, made by blud: https://github.com/ryuzcorp/blud
 title = "Bloodman"
-description = "Containers and sandboxes for AI agents on Linux, in one program written in Blood."
+description = "Containers and sandboxes for AI agents on Linux and Macs with Apple silicon, in one program written in Blood."
 url = "https://bloodman.dev"
 repository = "https://github.com/juanpalopez/bloodman"
 branch = "main"
