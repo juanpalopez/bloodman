@@ -70,3 +70,13 @@ test "mounts stay off the kernel's own files" {
     assert may_cover(sys, "/sys/fs/cgroup") && may_cover(sys, "/sys")
     assert may_cover(0xef53, "/data")
 }
+
+test "a filter that leaves the kernel's keys alone" {
+    let refuses = Seccomp { default_action: "SCMP_ACT_ERRNO", syscalls: [SyscallRule { names: ["read"], action: "SCMP_ACT_ALLOW" }, SyscallRule { names: ["keyctl"], action: "SCMP_ACT_ERRNO" }] }
+    assert !can_use_keys(.Some(refuses))
+    assert can_use_keys(.Some(Seccomp { default_action: "SCMP_ACT_ERRNO", syscalls: [SyscallRule { names: ["read", "add_key"], action: "SCMP_ACT_ALLOW" }] }))
+    assert can_use_keys(.Some(Seccomp { default_action: "SCMP_ACT_ALLOW" }))
+    assert can_use_keys(.Some(Seccomp { default_action: "SCMP_ACT_ALLOW", syscalls: [SyscallRule { names: ["keyctl"], action: "SCMP_ACT_ERRNO" }] }))
+    assert !can_use_keys(.Some(usual_seccomp()))
+    assert can_use_keys(.None)
+}

@@ -126,6 +126,9 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
     defer restore_terminal(0, saved)
     let (told, tell) = pipe_pair()?
     defer close_fd(tell)
+    let (all_sent, say_sent) = pipe_pair()?
+    defer close_fd(all_sent)
+    defer close_fd(say_sent)
     // One process sends and this one receives, so that neither can block the other.
     let own = my_pid()
     let sender = fork_now()?
@@ -135,7 +138,7 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
         // Ctrl-C reaches both processes, but only the one that receives decides what becomes of it.
         ignore_signals([1, 2, 3, 15], true)
         close_fd(tell)
-        send_input(line, r.tty, input, told, own)
+        send_input(line, r.tty, input, told, own, say_sent)
         exit_now(0)
     }
     defer { let _ = try signal_to(sender, SIGKILL); let _ = try wait_for(sender) }
@@ -167,13 +170,15 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
             // From here on everything belongs to this command.
             f.at = at_bytes(f.buf, std.bytes.of_str(nonce)) + nonce.len()
             begun = true
+            let _ = write_fd(tell, [0])
         }
         while f.next() is .Some((letter, body)) {
             match letter {
                 'O' => { let _ = write_fd(1, body) }
                 'X' => { let _ = write_fd(2, body) }
                 'C' => {
-                    cut_file(lock)
+                    // Otherwise the next command on this line waits a moment first.
+                    if !input || wait_fd([all_sent], [1], 0)[0] & 1 != 0 { cut_file(lock) }
                     return if body.is_empty() { 255 } else { body[0].to_i32() }
                 }
                 _ => fail trouble(std.text.from_utf8_lossy(body)),
@@ -208,12 +213,14 @@ pub fn answers_soon(e: Engine, p: Place) -> bool needs { System } {
     false
 }
 
-priv fn send_input(line: i32, tty: bool, input: bool, told: i32, parent: i32) needs { System } {
+priv fn send_input(line: i32, tty: bool, input: bool, told: i32, parent: i32, say_sent: i32) needs { System } {
     let open = input
     if !open { let _ = send_frame(line, 'E', b"") }
     let size: Option<(u32, u32)> = .None
     let part = [0u8; 32768]
     let one = [0u8; 1]
+    // Nothing of the input is sent before the command has the line.
+    let heard = false
     loop {
         if parent_pid() != parent { return }
         if tty {
@@ -223,15 +230,15 @@ priv fn send_input(line: i32, tty: bool, input: bool, told: i32, parent: i32) ne
                 if now is .Some((rows, cols)) { let _ = send_frame(line, 'W', std.bytes.of_str("$rows $cols")) }
             }
         }
-        let has = wait_fd([if open { 0 } else { -1 }, told], [1, 1], 300)
+        let has = wait_fd([if open && heard { 0 } else { -1 }, told], [1, 1], 300)
         if has[1] != 0 {
             // The other process is gone, and the line with it.
             if read_fd(told, mut one) == 0 { return }
-            let _ = send_frame(line, 'S', std.bytes.of_str("${one[0]}"))
+            if one[0] == 0 { heard = true } else { let _ = send_frame(line, 'S', std.bytes.of_str("${one[0]}")) }
         }
         if has[0] == 0 { continue }
         let n = read_fd(0, mut part)
-        if n == 0 { open = false; let _ = send_frame(line, 'E', b"") } else if !send_frame(line, 'I', part[..n]) { return }
+        if n == 0 { open = false; if send_frame(line, 'E', b"") && !tty { let _ = write_fd(say_sent, b"x") } } else if !send_frame(line, 'I', part[..n]) { return }
     }
 }
 

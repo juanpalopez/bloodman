@@ -235,7 +235,7 @@ priv fn prepare(s: Setup, o: CreateOptions, spec: Spec, mut r: Record, line: i32
     }
     let _ = control("hide the process", 4, 0)?
     new_session()
-    if o.new_keyring { new_keyring() }
+    if o.new_keyring { leave_keyring(spec.linux.seccomp)? }
     let kinds: Vec<str> = []
     for n in spec.linux.namespaces { if n.path == "" { kinds.push(n.kind.clone()) } }
     let own_cgroup = kinds.contains("cgroup")

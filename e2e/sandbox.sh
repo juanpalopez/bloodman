@@ -104,6 +104,11 @@ for i in range(6):
 print(*said)
 P
 )"
+timeout 2 "$V" exec -i repo sleep 300 </dev/zero >/dev/null 2>&1
+check "nor does input that nobody took" "fine 0" "$(timeout 30 "$V" exec repo echo fine) $(at_repo sh -c 'ps | grep -c "[s]leep 300"')"
+check "much input goes through" "$(head -c 20000000 /dev/zero | cksum)" "$(head -c 20000000 /dev/zero | timeout 60 "$V" exec -i repo sh -c 'sleep 1; cksum')"
+check "commands with much input, one after the other" "4 x" "$(for _ in 1 2 3 4; do head -c 3000000 /dev/zero | timeout 30 "$V" exec -i repo head -c 9 | wc -c; echo said | timeout 30 "$V" exec -i repo cat; done | sort | uniq -c | awk '{print $1, $2}' | xargs | sed 's/^4 9 4 said$/4 x/')"
+check "output at the very end" "300000" "$(head -c 3000000 /dev/zero | timeout 30 "$V" exec -i repo sh -c 'head -c 300000 /dev/zero' | wc -c)"
 check "Git works in the sandbox" "two one" "$(at_repo git log --format=%s 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 check "its commits come out as a bundle" "two" "$(at_repo git bundle create - main 2>/dev/null >"$BOX/b"; git clone -q -b main "$BOX/b" "$BOX/clone" 2>/dev/null; git -C "$BOX/clone" log -1 --format=%s)"
 at_repo sh -c '

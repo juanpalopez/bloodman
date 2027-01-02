@@ -471,6 +471,15 @@ pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { System } {
     true
 }
 
+/// Writes what fits now to a descriptor that never waits, and answers how much that was. Nothing when the other side is gone.
+pub fn write_some(fd: i32, bytes: [u8]) -> Option<u64> needs { System } {
+    loop {
+        try { return .Some(Linux.c_write(fd, bytes)?.to_u64()) } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN { return .Some(0) } else if code != std.os.EINTR { return .None },
+        }
+    }
+}
+
 /// Shows `title` in the list of processes in place of the words this program was started with, which
 /// every user of the machine can read there. Nothing may use those words from then on, only copies.
 pub fn show_as(title: str) needs { System } {
@@ -879,9 +888,13 @@ pub fn load_device_program(cgroup: i32, code: std.bytes.Bytes) needs { System } 
     let _ = told("attach the device filter", try Linux.s_bpf(nr, 8, attach, 128))?
 }
 
-/// Leaves the caller's kernel key ring for an empty one.
-pub fn new_keyring() needs { System } {
-    let _ = (try Linux.s_keyctl(if is_arm() { 219 } else { 250 }, 1, 0, 0, 0, 0)).ok()
+/// Leaves the caller's kernel key ring for an empty one. A kernel without key rings has none to leave.
+pub fn new_keyring() needs { System } fails { Trouble } {
+    try { let _ = Linux.s_keyctl(if is_arm() { 219 } else { 250 }, 1, 0, 0, 0, 0)? } catch { std.os.Errno { code } => {
+        // ENOSYS and EDQUOT
+        if code == 38 { return }
+        fail trouble("make a key ring for the container: ${if code == 122 { "this user has as many as kernel.keys.maxkeys allows" } else { why(code) }}")
+    } }
 }
 
 /// A new terminal: `(master, number)`. `at` is the devpts it comes from.
