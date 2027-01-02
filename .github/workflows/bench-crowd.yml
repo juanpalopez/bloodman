@@ -1,0 +1,66 @@
+name: Ten sandboxes at once
+
+# Ten sandboxes at once, 24 rounds as root and 24 without, with the Bloodman of this branch. Each command has to answer.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/bench-crowd]
+    paths: [e2e/rootless/**, .github/workflows/bench-crowd.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [crowd]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - run: blood build -o out/bloodman --target x86_64-unknown-linux-musl
+      - name: Install Bloodman
+        env:
+          BLOODMAN_VERSION: 0.1.2
+          GH_TOKEN: ""
+        # These machines let their user write to /usr/local/bin, which others don't. The installer rightly gives a
+        # program there no right to run without root.
+        run: |
+          sudo chown root:root /usr/local /usr/local/bin; sudo chmod 755 /usr/local /usr/local/bin
+          curl -fsSL "https://github.com/juanpalopez/bloodman/releases/download/v$BLOODMAN_VERSION/install.sh" | sh -s -- --sandboxes
+          sudo install -m 755 out/bloodman /usr/local/bin/bloodman; git log --oneline -1; bloodman --version
+          sudo apt-get install -y -qq --no-install-recommends linux-image-virtual dbus-user-session uidmap
+          k=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1); sudo install -m 644 "$k" /usr/local/share/
+          echo "KERNEL=/usr/local/share/${k##*/}" >> "$GITHUB_ENV"
+          sudo chmod 666 /dev/kvm
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-docker
+        if: matrix.part == 'one' || matrix.part == 'many'
+      - name: Start a second Docker without root
+        if: matrix.part == 'one' || matrix.part == 'many'
+        run: |
+          v=$(dpkg-query -W -f '${Version}' docker-ce)
+          sudo apt-get install -y -qq --allow-downgrades "docker-ce-rootless-extras=$v" slirp4netns
+          dockerd-rootless-setuptool.sh install --force
+          systemctl --user is-active docker || { journalctl --user -u docker --no-pager | tail -30; exit 1; }
+          sudo systemctl is-active docker
+      - name: Measure
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          lscpu | grep 'Model name'; uname -r; free -m | head -2; podman --version || true
+          bloodman run --rm alpine id
+          sleep 60  # what the installations left running
+          uptime
+          engines=bloodman,docker,podman; [ "$PART" != one ] || engines="$engines,podman with runc"
+          python3 -I e2e/rootless/bench.py "$PART" --engines "$engines" --kernel "$KERNEL" --out numbers.json
+      - if: always()
+        run: python3 -c 'import json; print(json.dumps(json.load(open("numbers.json"))))'
