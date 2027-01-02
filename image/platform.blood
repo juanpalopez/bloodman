@@ -1,0 +1,93 @@
+/// Images for another kind of processor than this machine's. The kernel hands their programs to an emulator,
+/// which is registered with it under /proc/sys/fs/binfmt_misc.
+namespace bloodman
+
+/// The kinds of processors whose programs Bloodman runs, as images name them, with what they are called elsewhere,
+/// and what an ELF file for them has in the bytes 18 and 19.
+priv const KINDS_OF_CPU: [(str, str, str); 2] = [("amd64", "x86_64", "3e00"), ("arm64", "aarch64", "b700")]
+priv const BINFMT: str = "/proc/sys/fs/binfmt_misc"
+
+/// Reads `linux/amd64`, `amd64`, `linux/arm64/v8` and the like as `amd64` or `arm64`. Nothing stays nothing.
+pub fn read_platform(word: str) -> str fails { Trouble } {
+    if word == "" { return "" }
+    let parts = word.lower().split("/")
+    if parts.len() > 1 && parts[0] == "linux" { parts = parts.slice(1, parts.len()) }
+    for (arch, other, _) in KINDS_OF_CPU {
+        if parts[0] != arch && parts[0] != other { continue }
+        if parts.len() == 1 || (parts.len() == 2 && arch == "arm64" && parts[1] == "v8") { return arch.clone() }
+    }
+    fail misuse("the platform $word is not supported here; there are linux/amd64 and linux/arm64")
+}
+
+/// As an image keeps it: nothing for this machine's own kind.
+pub fn foreign(arch: str) -> str needs { System } { if arch == machine() { "" } else { arch.clone() } }
+
+pub fn platform_of(i: Image) -> str needs { System } { "linux/${if i.arch == "" { machine() } else { i.arch.clone() }}" }
+
+/// The other kinds of processors.
+pub fn other_kinds() -> Vec<str> needs { System } {
+    let own = machine()
+    [arch.clone() for (arch, _, _) in KINDS_OF_CPU if arch != own]
+}
+
+/// Whether an entry of binfmt_misc runs programs for the processor with `code`, also in a container that does not
+/// have the emulator: only with the flag F does the kernel hold on to the emulator's file.
+pub fn entry_runs(entry: str, code: str) -> bool {
+    let (on, held, magic, offset) = (false, false, "", "")
+    for l in entry.split("\n") {
+        if l == "enabled" { on = true }
+        if l.starts_with("flags:") { held = l[6..].contains("F") }
+        if l.starts_with("offset ") { offset = l[7..].trim().clone() }
+        if l.starts_with("magic ") { magic = l[6..].trim().clone() }
+    }
+    on && held && offset == "0" && magic.len() == 40 && magic.starts_with("7f454c4602") && magic.ends_with(code)
+}
+
+priv fn has_emulator(arch: str) -> bool needs { System } {
+    for (name, _, code) in KINDS_OF_CPU {
+        if name != arch { continue }
+        for f in std.sys.Fs.list(BINFMT) ?? [] {
+            if f.name == "register" || f.name == "status" { continue }
+            if entry_runs(std.sys.Fs.read_text("$BINFMT/${f.name}") ?? "", code) { return true }
+        }
+    }
+    false
+}
+
+/// Whether programs for `arch` run here, or will after `need_arch`.
+pub fn can_run(arch: str) -> bool needs { System } { arch == "" || arch == machine() || in_mac_machine() || has_emulator(arch) }
+
+/// Makes sure that programs for `arch` run. A Mac's machine gets its emulator at the first use; on other machines
+/// that is for its owner to do, because it counts for all programs there.
+pub fn need_arch(arch: str) needs { System } fails { Trouble } {
+    if arch == "" || arch == machine() || has_emulator(arch) { return }
+    if !in_mac_machine() {
+        fail problem("program_missing", "this machine cannot run programs for linux/$arch. An emulator can: install qemu-user-static, or on Debian 13, Ubuntu 25.04 and newer qemu-user-binfmt")
+    }
+    let _ = try run_tool(["/sbin/modprobe", "binfmt_misc"])
+    if !(std.sys.Fs.exists("$BINFMT/register") ?? false) { mount("binfmt_misc", BINFMT, "binfmt_misc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "")? }
+    if has_emulator(arch) { return }
+    for (name, cpu, code) in KINDS_OF_CPU {
+        if name != arch { continue }
+        let program = "/usr/bin/qemu-$cpu"
+        if !(std.sys.Fs.exists(program) ?? false) {
+            std.sys.Stdio.eprintln("getting the emulator for linux/$arch from Alpine, which happens once")
+            let t = run_tool(["/sbin/apk", "add", "--quiet", "--no-progress", "--no-cache", "--wait", "60", "qemu-$cpu"])?
+            if t.code != 0 { fail trouble("install the emulator for linux/$arch: ${one_line(if t.err == "" { std.text.from_utf8_lossy(t.out.view_of()) } else { t.err })}") }
+        }
+        // P keeps the name that a program was called by, and F the emulator's file for containers. Without C, a
+        // setuid program gains nothing: the emulator listens to variables that anybody can set.
+        let head = "\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x${code[..2]}\\x${code[2..]}"
+        let mask = "\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\xfc\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff"
+        let fd = open_fd("$BINFMT/register", O_WRONLY)?
+        let _ = write_fd(fd, std.bytes.of_str(":bloodman-$arch:M::$head:$mask:$program:PF"))
+        close_fd(fd)
+    }
+    // Another command may have been faster, and then the kernel refused this one.
+    if !has_emulator(arch) { fail trouble("the kernel did not take the emulator for linux/$arch") }
+}
+
+/// Keeps images for another processor away from sandboxes, whose virtual machines have no emulator.
+pub fn only_own_kind(i: Image) needs { System } fails { Trouble } {
+    if i.arch != "" { fail problem("wrong_platform", "${shown_name(i)} is an image for linux/${i.arch}. A sandbox runs only images for linux/${machine()}; bloodman run can run this one") }
+}

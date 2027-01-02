@@ -97,14 +97,35 @@ All instructions, several stages, `ARG` before `FROM`, here-documents (`RUN <<EO
 
 The tests build the same Dockerfiles with Docker and compare the images file by file, with owners, permissions and times.
 
+### For another kind of processor
+
+`--platform linux/amd64` builds for x86-64 processors, and `--platform linux/arm64` for ARM:
+
+```bash
+bloodman build --platform linux/amd64 -t me/tool .
+```
+
+Each `RUN` then goes through an [emulator](containers.md#images-for-another-processor), which is slow for compilers. If yours can build for other processors, let it run on your own and copy the result:
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM golang:alpine AS build
+ARG TARGETARCH
+COPY . .
+RUN GOARCH=$TARGETARCH go build -o /tool .
+
+FROM alpine
+COPY --from=build /tool /tool
+```
+
+The name of an image you build belongs to the last build, whatever it was for.
+
 ### What is not
 
-- Images for another kind of processor than yours, and images for several at once
+- Images for several kinds of processors at once
 - Building from a Git address, and `ADD` of one
 - `RUN --mount=type=ssh`, `--security` and `--device`
 - `COPY --parents`, and `--chmod` in letters such as `u+x`
 - Other languages than that of Dockerfiles. A `# syntax=` line is read over.
 - Sharing the memory of steps between machines (`--cache-from`, `--cache-to`), attestations, and `buildx bake`
-- `HEALTHCHECK` is written into the image, but Bloodman doesn't run it
 - `ADD` of archives packed with `xz`, `bzip2` or `zstd` needs that program on your machine
 - Saving an image to a file, and loading it from one

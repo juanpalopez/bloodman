@@ -68,3 +68,5 @@ This works with `sudo` and without. Without root we tested it on Ubuntu 24.04, w
 On a machine with cgroup v1, add `--cgroup-manager cgroupfs` after `podman`, as our tests do there.
 
 We ran our tests with Bloodman in the place of `runc` under all three, with cgroup v1 and v2. [How it compares](compare.md#in-the-place-of-runc) has the results. The scripts are in the source, so you can run them on your own: `e2e/docker.sh`, `e2e/podman.sh` and `e2e/containerd.sh`.
+
+For the nodes of a cluster, see [Use it under Kubernetes and Nomad](kubernetes.md).

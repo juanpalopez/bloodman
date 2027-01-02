@@ -53,7 +53,11 @@ Check the name and the tag. For a private image, use [`bloodman login`](build.md
 
 ### `there is no image for linux/amd64`
 
-The image was only made for other processors.
+The image was only made for other processors, and none of them can be emulated here. See [Images for another processor](containers.md#images-for-another-processor).
+
+### `this machine cannot run programs for linux/arm64`
+
+It has no emulator for them. Install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
 
 ### `download: curl: ...`
 
@@ -98,6 +102,10 @@ See [a kernel for sandboxes](install.md#a-kernel-for-sandboxes).
 ### `this machine has no /dev/kvm, so the sandbox runs on a slow emulated processor`
 
 It works, slowly. Use a real machine, or turn on nested virtualization for your virtual machine.
+
+### `the processor gave up on the virtual machine (KVM: entry failed, hardware error ...)`
+
+Bloodman starts the sandbox again, up to two times. We have seen this on some Intel cloud machines with nested virtualization, where it seems to be a fault of the Linux kernel. If all three starts fail, try a newer kernel or another type of machine.
 
 ### `--key ... takes its key from ..., which is not set here`
 

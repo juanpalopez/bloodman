@@ -51,12 +51,15 @@ pub struct ImageHistory {
 /// The value of each member of a set, as Go programs write one.
 @derive(std.Json)
 pub struct Nothing {}
-/// How to ask a program whether it is well. Times are in nanoseconds. Bloodman keeps this for others, and does not ask.
+/// How to find out whether a container works, as an image or `--health-cmd` says it. Times are in nanoseconds,
+/// and none or zero means the usual.
 @derive(std.Json)
 pub struct Healthcheck {
+    /// `CMD` and a program with its arguments, `CMD-SHELL` and a line for the shell, or `NONE`.
     @std.Json(rename: "Test", omit_empty: true) pub test_words: Vec<str> = []
     @std.Json(rename: "Interval", omit_empty: true) pub interval: Option<i64> = .None
     @std.Json(rename: "Timeout", omit_empty: true) pub timeout: Option<i64> = .None
+    /// While a container is this young, a failure does not count.
     @std.Json(rename: "StartPeriod", omit_empty: true) pub start_period: Option<i64> = .None
     @std.Json(rename: "StartInterval", omit_empty: true) pub start_interval: Option<i64> = .None
     @std.Json(rename: "Retries", omit_empty: true) pub retries: Option<i64> = .None
@@ -91,6 +94,11 @@ pub struct Image {
     pub pulled: str = ""
     /// It came from Docker Hub without a login, under this name, so anybody can have it.
     pub public: bool = false
+    /// The kind of processor it is for, such as `amd64`, when that is not this machine's.
+    @std.Json(omit_empty: true) pub arch: str = ""
+    /// It answers to its name alone although it is for another processor, because there was no other or because
+    /// it was made here. Others have to be asked for with `--platform`.
+    pub only: bool = false
     /// The layers, lowest first, by the digest of their unpacked bytes.
     pub layers: Vec<str> = []
     pub defaults: ImageDefaults = ImageDefaults {}
@@ -138,7 +146,7 @@ priv fn Registry.get(r: Registry, path: str, accept: str, into: str) -> str need
 
 priv fn fetch(argv: Vec<str>) -> str needs { System } fails { Trouble } {
     let t = run_tool(argv)?
-    if t.code != 0 { fail trouble("download: ${t.err}") }
+    if t.code != 0 { fail problem("registry_failed", "download: ${t.err}") }
     std.text.from_utf8_lossy(t.out.view_of())
 }
 
@@ -174,7 +182,7 @@ pub fn Registry.log_in(r: Registry) needs { System } fails { Trouble } {
     for line in (std.sys.Fs.read_text("${r.box}/headers") ?? "").split("\n") { if line.lower().starts_with("www-authenticate:") { header = line.clone() } }
     let login = if r.openly { "" } else { saved_login(r.data, r.name) }
     if header.lower().contains("basic ") {
-        if login == "" { fail trouble("${r.name.full}: the registry wants a login; give it one with bloodman login ${r.name.full.split("/")[0]}") }
+        if login == "" { fail problem("login_needed", "${r.name.full}: the registry wants a login; give it one with bloodman login ${r.name.full.split("/")[0]}") }
         private_file("${r.box}/token", "Authorization: Basic $login\n")?
         return
     }
@@ -205,8 +213,8 @@ priv fn Registry.manifest(r: Registry, reference: str) -> Vec<u8> needs { System
         r.log_in()?
         code = r.get("manifests/$reference", KINDS, file)?
     }
-    if code == "401" || code == "403" || code == "404" { fail trouble("${r.name.full}: there is no such image, or it needs a login; see bloodman login") }
-    if code != "200" { fail trouble("${r.name.full}: the registry answered with status $code") }
+    if code == "401" || code == "403" || code == "404" { fail problem("image_not_found", "${r.name.full}: there is no such image, or it needs a login; see bloodman login", ["bloodman login ${r.name.full.split("/")[0]}"]) }
+    if code != "200" { fail problem("registry_failed", "${r.name.full}: the registry answered with status $code") }
     let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { kind, .. } => fail trouble("read $file: $kind") }
     if is_digest(reference) && digest_of(bytes) != reference { fail trouble("${r.name.full}: the registry sent something else than $reference") }
     bytes
@@ -232,18 +240,20 @@ pub fn Registry.blob(r: Registry, d: Descriptor, into: str) needs { System } fai
         r.log_in()?
         code = r.get("blobs/${d.digest}", "*/*", into)?
     }
-    if code != "200" { fail trouble("${r.name.full}: the registry answered with status $code for ${d.digest}") }
+    if code != "200" { fail problem("registry_failed", "${r.name.full}: the registry answered with status $code for ${d.digest}") }
     if digest_of_file(into)? != d.digest { fail trouble("${r.name.full}: ${d.digest} arrived damaged") }
 }
 
 pub fn layer_dir(data: str, diff: str) -> str { "$data/layers/${diff[7..39]}" }
-pub fn image_file(data: str, full: str) -> str { "$data/images/${std.enc.hex_str(std.bytes.of_str(full))}.json" }
+/// One name can have an image for this machine and, beside it, one for another kind of processor.
+pub fn image_file(data: str, full: str, arch: str) -> str { "$data/images/${std.enc.hex_str(std.bytes.of_str(full))}${if arch == "" { "" } else { ".$arch" }}.json" }
 
 pub fn machine() -> str needs { System } { if is_arm() { "arm64" } else { "amd64" } }
 
 /// Downloads an image and unpacks the layers this machine does not have yet. `openly` is without a login,
-/// and without `keep` the image does not take the place of the one that has its name here.
-pub fn pull(data: str, name: ImageName, openly: bool = false, keep: bool = true) -> Image needs { System } fails { Trouble } {
+/// and without `keep` the image does not take the place of the one that has its name here. `arch` is the kind of
+/// processor; without it, this machine's comes first, and then another whose programs run here.
+pub fn pull(data: str, name: ImageName, arch: str = "", openly: bool = false, keep: bool = true) -> Image needs { System } fails { Trouble } {
     let using = use_layers(data)?
     defer close_fd(using)
     let box = work_dir(data, "pull")?
@@ -253,13 +263,13 @@ pub fn pull(data: str, name: ImageName, openly: bool = false, keep: bool = true)
     let bytes = r.manifest(name.reference)?
     let digest = digest_of(bytes)
     let m = from_json<Manifest>(bytes, "the manifest of ${name.full}")?
-    if !m.manifests.is_empty() {
-        let ours = machine()
-        let fit: Option<str> = .None
-        for d in m.manifests {
-            if d.platform is .Some(p) { if p.os == "linux" && p.architecture == ours && fit is .None { fit = .Some(d.digest.clone()) } }
-        }
-        let .Some(found) = fit else { fail trouble("${name.full}: there is no image for linux/$ours") }
+    let ours = machine()
+    let got = if arch == "" { ours.clone() } else { arch.clone() }
+    let chosen = !m.manifests.is_empty()
+    if chosen {
+        let fit = manifest_for(m, got)
+        if fit is .None && arch == "" { for other in other_kinds() { if fit is .None && can_run(other) { fit = manifest_for(m, other); got = other.clone() } } }
+        let .Some(found) = fit else { fail problem("wrong_platform", "${name.full}: there is no image for linux/${if arch == "" { ours } else { arch.clone() }}") }
         if !is_digest(found) { fail trouble("${name.full}: the image names a part by the digest \"$found\", which Bloodman does not know") }
         m = from_json<Manifest>(r.manifest(found)?, "the manifest of ${name.full}")?
     }
@@ -267,6 +277,14 @@ pub fn pull(data: str, name: ImageName, openly: bool = false, keep: bool = true)
     r.blob(about, "$box/config")?
     let raw = std.sys.Fs.read("$box/config") catch { std.sys.IoError { kind, .. } => fail trouble("read the image's config: $kind") }
     let config = from_json<ImageConfig>(raw, "the config of ${name.full}")?
+    // An image that is there for one kind only says in its config which.
+    let says = (try read_platform(config.architecture)).ok() ?? config.architecture.clone()
+    if !chosen && says != "" && says != got {
+        if arch != "" { fail problem("wrong_platform", "${name.full}: there is no image for linux/$arch, only for linux/$says") }
+        // Some say something wrong, so what cannot run is tried all the same.
+        if other_kinds().contains(says) && can_run(says) { got = says } else { std.sys.Stdio.eprintln("bloodman: careful: ${name.full} says it is for linux/$says, and this machine is linux/$ours") }
+    }
+    if arch == "" && got != ours { std.sys.Stdio.eprintln("${name.full}: there is none for linux/$ours, so this is the one for linux/$got. It runs in an emulator, which is slower") }
     let diffs = config.rootfs.diff_ids.clone()
     if diffs.len() != m.layers.len() { fail trouble("${name.full}: the config and the manifest disagree on the number of layers") }
     for d in diffs { if !is_digest(d) { fail trouble("${name.full}: a layer has the digest \"$d\", which Bloodman does not know") } }
@@ -307,10 +325,14 @@ pub fn pull(data: str, name: ImageName, openly: bool = false, keep: bool = true)
         name: name.full.clone(), id: about.digest.clone(), digest: move digest, size, layers: diffs, defaults: config.config.clone(),
         pulled: std.time.format_rfc3339(std.sys.Clock.wall()),
         public: name.full.starts_with("docker.io/") && (openly || saved_login(data, name) == ""),
+        arch: foreign(got), only: arch == "" && got != ours,
     }
     if keep {
         keep_config(data, image.id, raw)?
         save_image(data, image)?
+        // What this machine's kind had under the name is not there any more, and would be started instead.
+        if image.only { std.sys.Fs.remove(image_file(data, name.full, "")) ?? () }
+        note_event(data, about_thing("image", "pull", name.full))
     }
     image
 }
@@ -330,9 +352,42 @@ priv fn get_layer(data: str, r: Registry, d: Descriptor, diff: str, i: u64) need
     std.sys.Stdio.eprintln("  ${diff[7..19]} ready, ${(d.size + 524288) / 1048576} MB")
 }
 
-pub fn find_image(data: str, name: ImageName) -> Option<Image> needs { System } {
-    let text = std.sys.Fs.read_text(image_file(data, name.full)) ?? return .None
+/// Downloads an image that somebody only wants to use. Where the name is that of an image from here for another
+/// kind of processor, a registry may have a stranger's under it, so that takes a `pull` in so many words.
+pub fn fetch_missing(data: str, name: ImageName, arch: str) -> Image needs { System } fails { Trouble } {
+    if kept_image(data, name) is .Some(i) && i.digest == "" {
+        let want = if arch == "" { machine() } else { arch.clone() }
+        fail trouble("${name.full} was made here, and only for ${platform_of(i)}. Build it for linux/$want too, or get one of that name from its registry with bloodman pull --platform linux/$want ${name.full}")
+    }
+    pull(data, name, arch)?
+}
+
+priv fn manifest_for(m: Manifest, arch: str) -> Option<str> {
+    for d in m.manifests { if d.platform is .Some(p) { if p.os == "linux" && p.architecture == arch { return .Some(d.digest.clone()) } } }
+    .None
+}
+
+priv fn image_at(data: str, name: ImageName, arch: str) -> Option<Image> needs { System } {
+    let text = std.sys.Fs.read_text(image_file(data, name.full, arch)) ?? return .None
     (try std.json.decode<Image>(text)).ok()
+}
+
+/// The image to run for a name. Without `arch` that is the one for this machine, or one for another kind of
+/// processor if that is all there can be.
+pub fn find_image(data: str, name: ImageName, arch: str = "") -> Option<Image> needs { System } {
+    if arch == "" || arch == machine() {
+        if image_at(data, name, "") is .Some(i) { return .Some(i) }
+        if arch != "" { return .None }
+    }
+    for a in other_kinds() { if arch == "" || arch == a { if image_at(data, name, a) is .Some(i) { if arch != "" || i.only { return .Some(i) } } } }
+    .None
+}
+
+/// The image that has a name here, whatever it is for.
+pub fn kept_image(data: str, name: ImageName) -> Option<Image> needs { System } {
+    if find_image(data, name) is .Some(i) { return .Some(i) }
+    for a in other_kinds() { if image_at(data, name, a) is .Some(i) { return .Some(i) } }
+    .None
 }
 
 pub fn all_images(data: str) -> Vec<Image> needs { System } {

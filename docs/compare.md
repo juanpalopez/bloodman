@@ -47,7 +47,7 @@ We can't say how fast Bloodman's sandboxes are, because we haven't measured it.
 
 ![Start 20 containers at once: Bloodman 0.4 s, Docker 2.0 s, Podman 2.1 s.](images/compare-many.svg)
 
-Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle events, health checks, plugins and names between containers, which Bloodman doesn't. We haven't measured where the difference comes from. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
+Less is better. The bar is the median, and the thin line goes from the fastest to the slowest run. Docker and Podman also handle plugins, which Bloodman doesn't have. Its events and health checks came after this test, and cost next to nothing: in a later run on a slower machine, a start took 76 ms with them and 77 ms before, and 318 ms with Docker. containerd's own command, `ctr`, sets up no network, so it isn't in the first graph.
 
 ### Hundreds at once
 

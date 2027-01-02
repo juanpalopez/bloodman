@@ -1,0 +1,182 @@
+/// Networks that people make beside the one all containers share. Containers in the same one find each
+/// other by name, and those outside do not reach them.
+namespace bloodman
+
+@derive(std.Json)
+pub struct Net {
+    pub name: str = ""
+    /// The bridge on this machine.
+    pub bridge: str = ""
+    /// The address of this machine in it, where its containers send what is for outside.
+    pub gateway: str = ""
+    /// The first addresses, such as `10.212.3`, and how many bits they all share.
+    pub range: str = ""
+    pub bits: u64 = 24
+    pub labels: Vec<str> = []
+    pub created: str = ""
+}
+
+/// One connection of a container.
+@derive(std.Json)
+pub struct Link {
+    pub network: str = ""
+    pub ip: str = ""
+    /// More names that it has in this network.
+    pub aliases: Vec<str> = []
+}
+
+priv const RANGE: str = "10.212"
+
+/// The network that containers are in when nobody says otherwise. Names do not work in it, as with Docker.
+pub fn shared_net() -> Net { Net { name: "bridge", bridge: "bloodman0", gateway: "10.213.0.1", range: "10.213", bits: 16 } }
+
+priv fn net_file(e: Engine, name: str) -> str { "${e.data}/networks/$name.json" }
+
+pub fn find_net(e: Engine, name: str) -> Net needs { System } fails { Trouble } {
+    if name == "bridge" { return shared_net() }
+    check_id(name) catch { Trouble { .. } => fail misuse("\"$name\" is not a name for a network") }
+    let text = std.sys.Fs.read_text(net_file(e, name)) catch { _ => fail problem("network_not_found", "there is no network $name; make it with bloodman network create $name") }
+    std.json.decode<Net>(text) catch { _ => fail trouble("the file of the network $name is damaged") }
+}
+
+pub fn has_net(e: Engine, name: str) -> bool needs { System } { std.sys.Fs.exists(net_file(e, name)) ?? false }
+
+pub fn all_nets(e: Engine) -> Vec<Net> needs { System } {
+    let out: Vec<Net> = []
+    for f in std.sys.Fs.list("${e.data}/networks") ?? [] { if (try std.json.decode<Net>(std.sys.Fs.read_text("${e.data}/networks/${f.name}") ?? "")).ok() is .Some(n) { out.push(n.clone()) } }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
+
+/// Writes down a new network with addresses that no other has.
+pub fn create_net(e: Engine, name: str, labels: Vec<str>) -> Net needs { System } fails { Trouble } {
+    check_id(name) catch { Trouble { .. } => fail misuse("\"$name\" is not a name for a network: use letters, digits, _, -, + and .") }
+    if "bridge none host default".split(" ").contains(name) { fail trouble("the name $name is taken") }
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    if has_net(e, name) { fail problem("name_taken", "there is a network $name already", ["bloodman network ls"]) }
+    make_dirs("${e.data}/networks")?
+    let taken = [n.range.clone() for n in all_nets(e)]
+    for i in 0..256u64 {
+        // The bridge may belong to another data directory.
+        if taken.contains("$RANGE.$i") || has_interface("bloodman-$i") { continue }
+        let n = Net { name: name.clone(), bridge: "bloodman-$i", gateway: "$RANGE.$i.1", range: "$RANGE.$i", labels: labels.clone(), created: now_text() }
+        save_text(net_file(e, name), std.json.encode(n))?
+        raise_bridge(e, n)?
+        note_event(e.data, about_thing("network", "create", name))
+        return n
+    }
+    fail trouble("there are 256 networks already; remove some with bloodman network rm")
+}
+
+pub fn remove_net(e: Engine, name: str) needs { System } fails { Trouble } {
+    let lock = take_lock(e)?
+    defer close_fd(lock)
+    let n = find_net(e, name)?
+    if name == "bridge" { fail trouble("the network bridge is always there") }
+    for c in all_containers(e) { if c.links.any({ l => l.network == name }) { fail problem("in_use", "the container ${if c.name == "" { c.id[..12].clone() } else { c.name.clone() }} is in the network $name; remove it first") } }
+    remove_bridge(e, n)
+    std.sys.Fs.remove(net_file(e, name)) catch { std.sys.IoError { kind, .. } => fail trouble("remove the network $name: $kind") }
+    note_event(e.data, about_thing("network", "destroy", name))
+}
+
+/// Reads what `--network` may say more than a name: `name=N,alias=A,alias=B`.
+pub fn parse_link(word: str) -> Link fails { Trouble } {
+    if !word.contains("=") { return Link { network: word.clone() } }
+    let l = Link {}
+    for p in word.split(",") {
+        let at = p.find("=") ?? p.len()
+        let value = if at < p.len() { p[at + 1..].clone() } else { "" }
+        match p[..at].clone() {
+            "name" => { l.network = value }
+            "alias" => l.aliases.push(value),
+            _ => fail misuse("--network \"$word\" should look like NAME, or name=NAME,alias=ANOTHER"),
+        }
+    }
+    for a in l.aliases { check_id(a) catch { Trouble { .. } => fail misuse("\"$a\" is not a name for a container") } }
+    l
+}
+
+/// Gives a container its addresses. Hold the lock until it is saved with them.
+pub fn take_addresses(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    let all = all_containers(e)
+    if c.wishes.network == "bridge" { c.ip = free_address([o.ip.clone() for o in all])?; return }
+    let links: Vec<Link> = []
+    for l in c.links {
+        let n = find_net(e, l.network)?
+        let taken: Vec<str> = []
+        for o in all { for x in o.links { taken.push(x.ip.clone()) } }
+        let ip = ""
+        for i in 2..255u64 { if !taken.contains("${n.range}.$i") { ip = "${n.range}.$i"; break } }
+        if ip == "" { fail trouble("all addresses in the network ${n.name} are in use") }
+        links.push(Link { ip, ..l.clone() })
+    }
+    if !links.is_empty() { c.ip = links[0].ip.clone() }
+    c.links = links
+}
+
+/// The lines of /etc/hosts for `c`: this machine, itself, and everyone in its networks.
+pub fn hosts_for(e: Engine, c: Container) -> str needs { System } fails { Trouble } {
+    let w = c.wishes
+    let out = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n${if c.ip == "" { "127.0.0.1" } else { c.ip.clone() }}\t${w.hostname}\n"
+    if in_mac_machine() { out.push("$MAC_ADDRESS\thost.docker.internal host.bloodman.internal\n") }
+    for h in w.hosts { out.push(hosts_line(h)?) }
+    if !c.links.is_empty() {
+        let all = all_containers(e)
+        for l in c.links { for o in all { for x in o.links { if x.network == l.network { out.push("${x.ip}\t${std.text.join(names_within(o, x), " ")}\n") } } } }
+    }
+    out
+}
+
+priv fn names_within(c: Container, l: Link) -> Vec<str> {
+    let names: Vec<str> = []
+    if c.name != "" { names.push(c.name.clone()) }
+    for a in l.aliases { if !names.contains(a) { names.push(a.clone()) } }
+    names.push(c.id[..12].clone())
+    names
+}
+
+/// Tells the running containers in the networks of `c` that it has come or gone. They see their file
+/// through a mount, so it has to stay the same file.
+pub fn tell_peers(e: Engine, c: Container) needs { System } {
+    if c.links.is_empty() { return }
+    let Ok(lock) = try take_lock(e) else { return }
+    defer close_fd(lock)
+    for o in all_containers(e) {
+        if o.id == c.id || !keeper_lives(o) || !o.links.any({ l => c.links.any({ m => m.network == l.network }) }) { continue }
+        let Ok(text) = try hosts_for(e, o) else { continue }
+        // Nobody in the container can put a link here: to them it is one file, mounted on its own.
+        let Ok(fd) = try open_fd("${box_of(e, o.id)}/hosts", O_WRONLY) else { continue }
+        cut_file(fd)
+        let _ = write_fd(fd, std.bytes.of_str(text))
+        close_fd(fd)
+    }
+}
+
+pub fn network_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "quiet json yaml", "label", "q=quiet l=label", 99)?
+    let what = if w.rest.is_empty() { "ls" } else { w.rest[0].clone() }
+    let names = if w.rest.is_empty() { [] } else { w.rest.slice(1, w.rest.len()) }
+    match what {
+        "ls" => {
+            let all = all_nets(e)
+            if as_data(w) { print_data(w, std.json.encode(all))?; return }
+            if !w.has("quiet") { out("${pad("NETWORK", 32)}${pad("ADDRESSES", 20)}CONTAINERS\n") }
+            let inside = all_containers(e)
+            for n in all {
+                let count: u64 = 0
+                for c in inside { if c.links.any({ l => l.network == n.name }) { count += 1 } }
+                out(if w.has("quiet") { "${n.name}\n" } else { "${pad(n.name, 32)}${pad("${n.range}.0/${n.bits}", 20)}$count\n" })
+            }
+        }
+        "create" => {
+            if names.is_empty() { fail misuse("network create: which name?") }
+            for n in names { let _ = create_net(e, n, w.all("label"))?; answer_thing(e, "$n\n", "network", n, "created") }
+        }
+        "rm" => {
+            if names.is_empty() { fail misuse("network rm: which network?") }
+            for n in names { remove_net(e, n)?; answer_thing(e, "$n\n", "network", n, "removed") }
+        }
+        _ => fail unknown_word("unknown_command", "unknown command \"network $what\"; there are ls, create and rm", what, ["ls", "create", "rm"]),
+    }
+}

@@ -1,0 +1,97 @@
+/// Volumes with a name: directories that outlive the containers that use them.
+namespace bloodman
+
+pub fn volume_dir(e: Engine, name: str) -> str { "${e.data}/volumes/$name" }
+
+priv fn project_file(e: Engine, name: str) -> str { "${e.data}/volume-projects/$name" }
+
+/// The Compose project that a volume was made for, or nothing.
+pub fn project_of_volume(e: Engine, name: str) -> str needs { System } { (std.sys.Fs.read_text(project_file(e, name)) ?? "").trim().clone() }
+
+/// The directory of a named volume. A new one starts with what the image has at `target`, as with Docker,
+/// so that a program finds the files and the owner it expects. `project` is that of the container, if any.
+pub fn ready_volume(e: Engine, name: str, rootfs: str, target: str, project: str) -> str needs { System } fails { Trouble } {
+    let dir = volume_dir(e, name)
+    if std.sys.Fs.exists(dir) ?? false { return dir }
+    make_dirs("${e.data}/volumes")?
+    // Made elsewhere first, so that nobody finds it half full.
+    let fresh = "${e.data}/volumes/+${new_id()?[..16]}"
+    make_dirs(fresh)?
+    let root = open_fd(rootfs, O_PATH)?
+    defer close_fd(root)
+    let there = open_if_there(root, target, O_RDONLY | 0x10000) catch { Trouble { what } => { std.sys.Fs.remove_tree(fresh) ?? (); fail trouble("fill the volume $name: $what") } }
+    if there >= 0 {
+        defer close_fd(there)
+        let t = run_tool(["cp", "-a", "/proc/${my_pid()}/fd/$there/.", "$fresh/"])?
+        if t.code != 0 { std.sys.Fs.remove_tree(fresh) ?? (); fail trouble("fill the volume $name: ${t.err}") }
+    }
+    if project != "" {
+        make_dirs("${e.data}/volume-projects")?
+        save_text(project_file(e, name), project)?
+    } else { std.sys.Fs.remove(project_file(e, name)) ?? () }
+    if (try std.sys.Fs.rename(fresh, dir)).is_err() {
+        std.sys.Fs.remove_tree(fresh) ?? ()
+        if !(std.sys.Fs.exists(dir) ?? false) { fail trouble("cannot make the volume $name") }
+    } else { note_event(e.data, about_thing("volume", "create", name)) }
+    dir
+}
+
+pub fn all_volumes(e: Engine) -> Vec<str> needs { System } {
+    let out = [d.name.clone() for d in std.sys.Fs.list("${e.data}/volumes") ?? [] if !d.name.starts_with("+")]
+    out.sort()
+    out
+}
+
+/// The containers that have the volume `name`.
+priv fn users_of(all: Vec<Container>, name: str) -> Vec<str> {
+    [if c.name == "" { c.id[..12].clone() } else { c.name.clone() } for c in all if c.wishes.volumes.any({ v => v.starts_with("$name:") })]
+}
+
+pub fn remove_volume(e: Engine, name: str) needs { System } fails { Trouble } {
+    check_id(name) catch { Trouble { .. } => fail problem("volume_not_found", "there is no volume $name", ["bloodman volume ls"]) }
+    let dir = volume_dir(e, name)
+    if !(std.sys.Fs.exists(dir) ?? false) { fail problem("volume_not_found", "there is no volume $name", ["bloodman volume ls"]) }
+    let users = users_of(all_containers(e), name)
+    if !users.is_empty() { fail problem("in_use", "the volume $name belongs to ${std.text.join(users, ", ")}; remove that first") }
+    std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { kind, .. } => fail trouble("remove the volume $name: $kind") }
+    std.sys.Fs.remove(project_file(e, name)) ?? ()
+    note_event(e.data, about_thing("volume", "destroy", name))
+}
+
+/// Removes the volumes that were made for `c` alone and so have no name that a person chose.
+pub fn remove_own_volumes(e: Engine, c: Container) needs { System } {
+    for name in c.wishes.own_volumes { let _ = try remove_volume(e, name) }
+}
+
+@derive(std.Json)
+priv struct VolumeRow { name: str, path: str, containers: Vec<str> }
+
+pub fn volume_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "quiet json yaml", "", "q=quiet", 99)?
+    let what = if w.rest.is_empty() { "ls" } else { w.rest[0].clone() }
+    let names = if w.rest.is_empty() { [] } else { w.rest.slice(1, w.rest.len()) }
+    match what {
+        "ls" => {
+            let all = all_containers(e)
+            let rows = [VolumeRow { name: n.clone(), path: volume_dir(e, n), containers: users_of(all, n) } for n in all_volumes(e)]
+            if as_data(w) { print_data(w, std.json.encode(rows))?; return }
+            if !w.has("quiet") { out("${pad("VOLUME", 40)}CONTAINERS\n") }
+            for r in rows { out(if w.has("quiet") { "${r.name}\n" } else { "${pad(r.name, 40)}${std.text.join(r.containers, ", ")}\n" }) }
+        }
+        "create" => {
+            if names.is_empty() { fail misuse("volume create: which name?") }
+            for n in names {
+                check_id(n)?
+                let fresh = !(std.sys.Fs.exists(volume_dir(e, n)) ?? false)
+                make_dirs(volume_dir(e, n))?
+                if fresh { std.sys.Fs.remove(project_file(e, n)) ?? (); note_event(e.data, about_thing("volume", "create", n)) }
+                answer_thing(e, "$n\n", "volume", n, "created")
+            }
+        }
+        "rm" => {
+            if names.is_empty() { fail misuse("volume rm: which volume?") }
+            for n in names { remove_volume(e, n)?; answer_thing(e, "$n\n", "volume", n, "removed") }
+        }
+        _ => fail unknown_word("unknown_command", "unknown command \"volume $what\"; there are ls, create and rm", what, ["ls", "create", "rm"]),
+    }
+}

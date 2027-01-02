@@ -1,0 +1,464 @@
+/// Reads the files of a Compose project into a plan: what to run, with everything in it that only this
+/// machine and this person's shell know. Needs no rights, so that it works on a Mac and for `compose config`.
+namespace bloodman
+
+/// Another service that has to be up first, or healthy, or done.
+@derive(std.Json)
+pub struct Before { pub service: str = "", pub condition: str = "service_started", pub required: bool = true, pub restart: bool = false }
+
+@derive(std.Json)
+pub struct PlannedService {
+    pub name: str = ""
+    pub image: str = ""
+    /// The command line of `run` that means this service, without its name, networks and labels.
+    pub words: Vec<str> = []
+    /// The words of its entrypoint after the program, which `compose run` keeps before another command.
+    pub after_entrypoint: Vec<str> = []
+    /// The kind of processor it is for, or nothing.
+    pub arch: str = ""
+    /// As `--network` takes them.
+    pub networks: Vec<str> = []
+    pub container_name: str = ""
+    pub scale: u64 = 1
+    /// `always`, `missing`, `never` or `build`.
+    pub pull: str = "missing"
+    /// The directory its image is built in, or nothing when the image is only downloaded.
+    pub context: str = ""
+    /// The options of `build` for it.
+    pub build: Vec<str> = []
+    /// A Dockerfile that stands in the Compose file.
+    pub dockerfile: str = ""
+    /// Whether the file names the image, and not only says how to build it.
+    pub named: bool = true
+    pub after: Vec<Before> = []
+    /// How many services in a row have to be up before this one.
+    pub depth: u64 = 0
+}
+
+/// A network or a volume: its name on this machine, and whether the project only uses it.
+@derive(std.Json)
+pub struct Planned { pub key: str = "", pub name: str = "", pub external: bool = false }
+
+@derive(std.Json)
+pub struct ProjectPlan {
+    pub name: str = ""
+    /// Whether there was a file. Without one, only what runs already is known.
+    pub known: bool = false
+    /// Those that take part, in an order in which they can start.
+    pub services: Vec<PlannedService> = []
+    /// The names of all, also of those that no active profile has.
+    pub all: Vec<str> = []
+    pub networks: Vec<Planned> = []
+    pub volumes: Vec<Planned> = []
+}
+
+/// What `compose` was told before its command.
+pub const COMPOSE_VALUES: str = "file project-name profile env-file project-directory plan"
+
+priv const FILE_NAMES: str = "compose.yaml compose.yml docker-compose.yml docker-compose.yaml"
+priv const MORE_NAMES: str = "compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml"
+
+/// A project as its files say it, all put together and with the variables filled in.
+pub struct Project {
+    pub name: str = ""
+    pub dir: str = ""
+    pub tree: Tree = .Nothing
+    pub vars: Map<str, str> = Map.new()
+    pub profiles: Vec<str> = []
+    pub known: bool = false
+}
+
+priv fn warn_of(text: str) needs { System } { std.sys.Stdio.eprintln("bloodman: ${safe_text(text)}") }
+priv fn is_there(path: str) -> bool needs { System } { std.sys.Fs.exists(path) ?? false }
+
+/// The directory `path` with its full name.
+priv fn whole_dir(path: str) -> str needs { System } fails { Trouble } {
+    std.sys.Fs.resolve(if path == "" { "." } else { path.clone() }) catch { std.sys.IoError { .. } => fail problem("bad_file", "there is no directory $path") }
+}
+
+/// The first directory from here upwards that has a Compose file, and the files in it.
+priv fn look_for_files(from: str) -> (str, Vec<str>) needs { System } {
+    let dir = from.clone()
+    loop {
+        for n in FILE_NAMES.split(" ") {
+            if !is_there(std.path.join(dir, n)) { continue }
+            let files: Vec<str> = [std.path.join(dir, n)]
+            for m in MORE_NAMES.split(" ") { if is_there(std.path.join(dir, m)) { files.push(std.path.join(dir, m)); break } }
+            return (dir, files)
+        }
+        if dir == "/" || dir == "" { return ("", []) }
+        dir = std.path.parent(dir) ?? "/"
+    }
+}
+
+/// Reads what `w` asks for: its files, or else those that are here. Without any there is only the name.
+pub fn load_project(w: Words) -> Project needs { System } fails { Trouble } {
+    let p = Project { vars: own_variables() }
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let given = w.all("file")
+    let dir = w.get("project-directory")
+    // `.env` may name the files, so it is read first, from where they are expected.
+    let files: Vec<str> = []
+    if given.is_empty() && p.vars.lookup("COMPOSE_FILE") is .None { let (found, those) = look_for_files(whole_dir(dir)?); if dir == "" { dir = found }; files = those }
+    if dir == "" && !given.is_empty() && given[0] != "-" { dir = std.path.parent(given[0]) ?? "." }
+    p.dir = whole_dir(dir)?
+    let env_files = w.all("env-file")
+    if env_files.is_empty() && is_there("${p.dir}/.env") { env_files.push("${p.dir}/.env") }
+    let from_files: Map<str, str> = Map.new()
+    for f in env_files { for (k, v) in read_env(text_of(f)?, f, p.vars)? { from_files.insert(k.clone(), v.clone()) } }
+    for (k, v) in from_files.entries() { if p.vars.lookup(k) is .None { p.vars.insert(k.clone(), v.clone()) } }
+    if !given.is_empty() { files = given } else if p.vars.lookup("COMPOSE_FILE") is .Some(list) {
+        if list != "" {
+            files = [if f.starts_with("/") || f == "-" { f.clone() } else { std.path.join(whole_dir(w.get("project-directory"))?, f) } for f in list.split(p.vars.lookup("COMPOSE_PATH_SEPARATOR") ?? ":")]
+            if w.get("project-directory") == "" && files[0] != "-" { p.dir = whole_dir(std.path.parent(files[0]) ?? ".")? }
+        }
+    }
+    p.profiles = if !w.all("profile").is_empty() { w.all("profile") } else { [x.trim().clone() for x in (p.vars.lookup("COMPOSE_PROFILES") ?? "").split(",") if x.trim() != ""] }
+    let said = if w.get("project-name") != "" { w.get("project-name") } else { p.vars.lookup("COMPOSE_PROJECT_NAME") ?? "" }
+    if files.is_empty() {
+        if said == "" { fail problem("file_not_found", "there is no compose.yaml here or in a directory above; name one with --file") }
+        p.name = project_name(said, true)?
+        return p
+    }
+    p.known = true
+    // The name may be used in the files, and may stand in them too.
+    let trees: Vec<Tree> = [parse_tree(if f == "-" { read_input("-")? } else { text_of(f)? }, short_name(f))? for f in files]
+    let missing: Vec<str> = []
+    let own = ""
+    for t in trees { if t.at("name").word() != "" { own = fill_text(t.at("name").word(), p.vars)? } }
+    p.name = if said != "" { project_name(said, true)? } else if own != "" { project_name(own, true)? } else { project_name(last_part(p.dir), false)? }
+    p.vars.insert("COMPOSE_PROJECT_NAME", p.name.clone())
+    for i in 0..trees.len() {
+        let t = ready_file(fill_in(trees[i], p.vars, mut missing)?, files[i], p.dir, home, p.vars, mut missing)?
+        p.tree = merge(p.tree, t, "")
+    }
+    for m in missing { warn_of("the variable $m is not set, so it is empty") }
+    for (key, v) in p.tree.entries() {
+        if key == "version" || key.starts_with("x-") || v is .Nothing { continue }
+        if key == "include" { fail problem("bad_file", "Bloodman cannot include other Compose files yet; give them with --file") }
+        if !"name services networks volumes secrets configs".split(" ").contains(key) { fail problem("bad_file", "the Compose file has \"$key\" at the top, which Bloodman does not know") }
+    }
+    // Only now, because an earlier file or the service that is extended may say where.
+    for (name, s) in p.tree.at("services").entries() {
+        let b = s.at("build")
+        if !(b is .Nothing) && b.at("context").word() == "" { p.tree = p.tree.with("services", p.tree.at("services").with(name, s.with("build", b.with("context", .Word(p.dir.clone()))))) }
+    }
+    if p.tree.at("services").entries().is_empty() { fail problem("bad_file", "the Compose file has no services") }
+    p
+}
+
+priv fn short_name(path: str) -> str { if path == "-" { "the input" } else { last_part(path) } }
+
+priv fn text_of(file: str) -> str needs { System } fails { Trouble } {
+    std.sys.Fs.read_text(file) catch { _ => fail problem("bad_file", "cannot read $file as text") }
+}
+
+/// Project names become part of other names, so they are short of signs. A directory's name is made to fit.
+priv fn project_name(word: str, strict: bool) -> str fails { Trouble } {
+    let out = ""
+    for c in std.bytes.of_str(word.lower()) {
+        let letter = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if letter || (out != "" && (c == '-' || c == '_')) { out.push(std.text.from_utf8_lossy([c])) }
+    }
+    if out == "" || (strict && out != word) { fail problem("bad_file", "\"$word\" is not a name for a project: use small letters, digits, - and _, and start with a letter or digit; see --project-name") }
+    out
+}
+
+/// One file with its services in the same form, and with those that they extend.
+priv fn ready_file(t: Tree, file: str, dir: str, home: str, vars: Map<str, str>, mut missing: Vec<str>) -> Tree needs { System } fails { Trouble } {
+    if t is .Nothing { return t.clone() }
+    if !(t is .Map(_)) { fail problem("bad_file", "${short_name(file)} should be a map, with services:") }
+    let all = t.at("services")
+    let out: Vec<(str, Tree)> = []
+    for (name, _) in all.entries() { out.push((name.clone(), whole_service(all, name, file, dir, home, vars, 0, mut missing)?)) }
+    // The files of secrets and configs start here too.
+    let ready = if out.is_empty() { t } else { t.with("services", .Map(out)) }
+    for kind in ["secrets", "configs"] {
+        let some = [(k.clone(), if x.at("file").word() == "" { x.clone() } else { x.with("file", .Word(from_dir(x.at("file").word(), dir, home))) }) for (k, x) in t.at(kind).entries()]
+        if !some.is_empty() { ready = ready.with(kind, .Map(some)) }
+    }
+    ready
+}
+
+priv fn whole_service(all: Tree, name: str, file: str, dir: str, home: str, vars: Map<str, str>, depth: u64, mut missing: Vec<str>) -> Tree needs { System } fails { Trouble } {
+    if depth > 20 { fail problem("bad_file", "the service $name extends itself") }
+    let raw = all.at(name)
+    if raw is .Nothing { fail problem("bad_file", "the service $name in ${short_name(file)} is empty") }
+    let own = same_form(raw, dir, home) catch { t => fail t.saying("service $name: ${t.what}") }
+    let base = own.at("extends")
+    if base is .Nothing { return own }
+    own = own.with("extends", .Nothing)
+    let other = if base is .Word(w) { w.clone() } else { base.at("service").word() }
+    let from = base.at("file").word()
+    if other == "" { fail problem("bad_file", "service $name: extends needs the service") }
+    if from == "" {
+        if all.at(other) is .Nothing { fail problem("bad_file", "the service $name extends $other, which is not in ${short_name(file)}") }
+        return merge(whole_service(all, other, file, dir, home, vars, depth + 1, mut missing)?, own, "")
+    }
+    // Its paths start where that file is.
+    let path = from_dir(from, dir, home)
+    let there = fill_in(parse_tree(text_of(path)?, from)?, vars, mut missing)?.at("services")
+    if there.at(other) is .Nothing { fail problem("bad_file", "the service $name extends $other, which is not in $from") }
+    merge(whole_service(there, other, path, std.path.parent(path) ?? "/", home, vars, depth + 1, mut missing)?, own, "")
+}
+
+/// Whether the service takes part: it has no profiles, one of them is active, or a person named it.
+priv fn is_active(p: Project, name: str, s: Tree, named: Vec<str>) -> bool fails { Trouble } {
+    if s.at("profiles") is .Nothing || named.contains(name) || p.profiles.contains("*") { return true }
+    words_of("profiles", s.at("profiles"))?.any({ x => p.profiles.contains(x) })
+}
+
+/// Makes the plan. `named` are the services that the command line names.
+pub fn make_plan(p: Project, named: Vec<str>) -> ProjectPlan needs { System } fails { Trouble } {
+    let plan = ProjectPlan { name: p.name.clone(), known: p.known }
+    if !p.known { return plan }
+    let services = p.tree.at("services")
+    plan.all = [n.clone() for (n, _) in services.entries()]
+    for n in named { if !plan.all.contains(n) { fail problem("bad_file", "there is no service $n; there are ${std.text.join(plan.all, ", ")}") } }
+    plan.networks = [planned("network", "driver external name attachable labels enable_ipv4 enable_ipv6", p, k, v)? for (k, v) in p.tree.at("networks").entries()]
+    plan.volumes = [planned("volume", "driver external name labels", p, k, v)? for (k, v) in p.tree.at("volumes").entries()]
+    if !plan.networks.any({ n => n.key == "default" }) { plan.networks.push(Planned { key: "default", name: "${p.name}_default" }) }
+    let some: Vec<PlannedService> = []
+    for (name, s) in services.entries() {
+        check_id(name) catch { Trouble { .. } => fail problem("bad_file", "\"$name\" is not a name for a service") }
+        if !is_active(p, name, s, named)? { continue }
+        some.push(plan_service(p, plan, name, s) catch { t => fail t.saying("service $name: ${t.what}") })
+    }
+    plan.services = in_order(some, plan.all)?
+    plan
+}
+
+priv fn planned(kind: str, known: str, p: Project, key: str, v: Tree) -> Planned fails { Trouble } {
+    let external = false
+    let name = v.at("name").word()
+    for (k, x) in v.entries() {
+        if x is .Nothing || k.starts_with("x-") { continue }
+        if !known.split(" ").contains(k) { fail problem("bad_file", "the $kind $key has \"$k\", which Bloodman cannot do yet") }
+        if k == "driver" && x.word() != "" && x.word() != "bridge" && x.word() != "local" && x.word() != "default" { fail problem("bad_file", "the $kind $key wants the driver ${x.word()}; Bloodman has only its own") }
+        if k == "enable_ipv6" && x.word().lower() != "false" { fail problem("bad_file", "the network $key wants IPv6, which Bloodman does not have yet") }
+        if k == "enable_ipv4" && x.word().lower() != "true" { fail problem("bad_file", "the network $key wants to be without IPv4, which Bloodman cannot do") }
+        // An older form has the name in here.
+        if k == "external" { if x is .Map(_) { external = true; if name == "" { name = x.at("name").word() } } else { external = x.word().lower() == "true" } }
+    }
+    Planned { key: key.clone(), name: if name != "" { name } else if external { key.clone() } else { "${p.name}_$key" }, external }
+}
+
+/// The variables of a service: those of its files, and on top those it has itself.
+pub fn variables_of(p: Project, s: Tree) -> Vec<(str, str)> needs { System } fails { Trouble } {
+    let out: Vec<(str, str)> = []
+    if s.at("env_file") is .List(items) {
+        for x in items {
+            let needed = true
+            let raw = false
+            let file = x.word()
+            for (k, v) in x.entries() {
+                match k {
+                    "path" => { file = v.word() }
+                    "required" => { needed = v.word().lower() != "false" }
+                    "format" => { if v.word() != "raw" { fail problem("bad_file", "the format of an env_file is raw, or left out") }; raw = true }
+                    _ => fail problem("bad_file", "env_file has \"$k\", which Bloodman does not know"),
+                }
+            }
+            if !needed && !is_there(file) { continue }
+            let text = text_of(file)?
+            if raw {
+                for l in text.split("\n") { let eq = l.find("=") ?? 0; if eq > 0 && !l.starts_with("#") { set_pair(mut out, l[..eq].clone(), l[eq + 1..].clone()) } }
+                continue
+            }
+            for (k, v) in read_env(text, file, p.vars)? { set_pair(mut out, k, v) }
+        }
+    }
+    for (k, v) in s.at("environment").entries() {
+        if v is .Nothing { if p.vars.lookup(k) is .Some(here) { set_pair(mut out, k, here) }; continue }
+        set_pair(mut out, k, word_of("environment.$k", v)?)
+    }
+    out
+}
+
+priv fn plan_service(p: Project, plan: ProjectPlan, name: str, s: Tree) -> PlannedService needs { System } fails { Trouble } {
+    let out = PlannedService { name: name.clone(), container_name: s.at("container_name").word() }
+    let rest: Vec<(str, Tree)> = []
+    let more: Vec<(str, str)> = []
+    let no_network = false
+    for (key, v) in s.entries() {
+        if v is .Nothing { continue }
+        match key {
+            // These are read below, or say nothing about how it runs.
+            "container_name" | "environment" | "env_file" | "profiles" | "networks" | "develop" | "expose" | "annotations" | "attach" => {}
+            "build" => read_build(p, v, home_dir(), mut out)?,
+            "x-bloodman" => fail problem("bad_file", "a service of a project cannot be a sandbox yet; start it with bloodman sandbox run"),
+            "logging" => warn_of("service $name: logging is left out; Bloodman keeps the output of a container in its own log"),
+            "scale" => { out.scale = number(word_of(key, v)?, "container")? }
+            "deploy" => {
+                let left = v.clone()
+                if v.at("replicas") is .Word(n) { out.scale = number(n, "container")?; left = left.with("replicas", .Nothing) }
+                if v.at("mode").word() == "replicated" { left = left.with("mode", .Nothing) }
+                if !left.entries().is_empty() { rest.push((key.clone(), left.clone())) }
+            }
+            "pull_policy" => { out.pull = match word_of(key, v)? { "always" => "always", "never" => "never", "build" => "build", "missing" | "if_not_present" => "missing", _ => fail problem("bad_file", "pull_policy is always, missing, never or build") } }
+            "network_mode" => {
+                let w = word_of(key, v)?
+                if !"host none bridge".split(" ").contains(w) { fail problem("bad_file", "network_mode is host, none or bridge; Bloodman cannot share another container's network yet") }
+                if !(s.at("networks") is .Nothing) { fail problem("bad_file", "network_mode and networks exclude each other") }
+                out.networks = [w]
+                no_network = true
+            }
+            "depends_on" => for (other, x) in v.entries() {
+                let b = Before { service: other.clone() }
+                for (k, y) in x.entries() {
+                    let w = word_of("depends_on.$other.$k", y)?
+                    match k {
+                        "condition" => { if !"service_started service_healthy service_completed_successfully".split(" ").contains(w) { fail problem("bad_file", "depends_on: \"$w\" is not a condition") }; b.condition = w }
+                        "required" => { b.required = w.lower() == "true" }
+                        "restart" => { b.restart = w.lower() == "true" }
+                        _ => fail problem("bad_file", "depends_on has \"$k\", which Bloodman does not know"),
+                    }
+                }
+                out.after = [a.clone() for a in out.after if a.service != b.service]
+                out.after.push(b)
+            },
+            "links" => for w in words_of(key, v)? {
+                if w.contains(":") { fail problem("bad_file", "links: another name for a service goes under its networks, as aliases") }
+                if !out.after.any({ b => b.service == w }) { out.after.push(Before { service: w.clone() }) }
+            },
+            "secrets" | "configs" => {
+                let .List(items) = v else { fail problem("bad_file", "$key should be a list") }
+                for x in items { more.push(("volume", file_for(p, key, x)?)) }
+            }
+            _ => rest.push((key.clone(), v.clone())),
+        }
+    }
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let r = read_service(.Map(rest), p.dir, home)?
+    for (k, v) in variables_of(p, s)? { r.given.push(("env", "$k=$v")) }
+    for m in more { r.given.push(m.clone()) }
+    // Later volumes take the place of earlier ones, and names become those of the project.
+    let volumes: Vec<str> = []
+    for (k, v) in r.given {
+        if k != "volume" { continue }
+        let x = parse_volume(v)?
+        volumes = [o.clone() for o in volumes if (try parse_volume(o)).ok() is .Some(y) && y.target != x.target]
+        if x.source == "" || x.source.starts_with("/") { volumes.push(v.clone()); continue }
+        let .Some(known) = plan.volumes.find({ n => n.key == x.source }) else { fail problem("bad_file", "the volume ${x.source} is not among the volumes: at the end of the file") }
+        volumes.push("${known.name}${v[x.source.len()..]}")
+    }
+    r.given = [g.clone() for g in r.given if g.0 != "volume"]
+    for v in volumes { r.given.push(("volume", v.clone())) }
+    if r.image == "" { if out.context != "" { r.image = "${p.name}-$name"; out.named = false } else { fail problem("bad_file", "it names no image") } }
+    out.image = r.image.clone()
+    if out.context != "" { out.build.push("--tag=${out.image}") }
+    out.after_entrypoint = r.after_entrypoint.clone()
+    if out.container_name != "" && out.scale > 1 { fail problem("bad_file", "with a container_name there can be only one of it") }
+    if out.container_name != "" { check_id(out.container_name)? }
+    if !no_network {
+        let wanted: Vec<(str, Tree)> = if s.at("networks") is .Nothing { [("default", .Nothing)] } else { s.at("networks").entries() }
+        for (key, v) in wanted {
+            let .Some(net) = plan.networks.find({ n => n.key == key }) else { fail problem("bad_file", "the network $key is not among the networks: at the end of the file") }
+            let names: Vec<str> = [name.clone()]
+            for (k, x) in v.entries() {
+                if k == "aliases" { for a in words_of("aliases", x)? { if !names.contains(a) { names.push(a.clone()) } } }
+                else if k != "priority" && k != "gw_priority" && !(x is .Nothing) { fail problem("bad_file", "networks.$key has \"$k\", which Bloodman cannot do yet") }
+            }
+            out.networks.push("name=${net.name},${std.text.join(["alias=$a" for a in names], ",")}")
+        }
+    }
+    for (k, v) in r.given { if k == "platform" { out.arch = read_platform(v)? } }
+    if out.context != "" && out.arch != "" {
+        let named = [read_platform(x[11..])? for x in out.build if x.starts_with("--platform=")]
+        if named.is_empty() { out.build.push("--platform=linux/${out.arch}") } else if named[0] != out.arch { fail problem("bad_file", "platform is linux/${out.arch}, and build.platforms has another one") }
+    }
+    out.words = flat_words(with_service(Words {}, r, RUN_FLAGS, RUN_VALUES)?, RUN_FLAGS)
+    out
+}
+
+priv fn home_dir() -> str needs { System } { std.sys.Env.var("HOME") ?? "/" }
+
+/// What `build:` says, as options of `bloodman build`.
+priv fn read_build(p: Project, t: Tree, home: str, mut out: PlannedService) needs { System } fails { Trouble } {
+    out.context = t.at("context").word()
+    let w = out.build.clone()
+    for (key, v) in t.entries() {
+        let full = "build.$key"
+        if v is .Nothing || key == "context" { continue }
+        match key {
+            "dockerfile" => { if word_of(full, v)? != "Dockerfile" { w.push("--file=${from_dir(v.word(), out.context, home)}") } }
+            "dockerfile_inline" => { out.dockerfile = word_of(full, v)? }
+            "args" => for (k, x) in v.entries() {
+                if x is .Nothing { if p.vars.lookup(k) is .Some(here) { w.push("--build-arg=$k=$here") } } else { w.push("--build-arg=$k=${word_of("$full.$k", x)?}") }
+            },
+            "labels" => for x in pairs_of(full, v)? { w.push("--label=$x") },
+            "extra_hosts" => for x in words_of(full, v)? { w.push("--add-host=${x.replace("=", ":")}") },
+            "tags" => for x in words_of(full, v)? { w.push("--tag=$x") },
+            "target" | "network" => w.push("--$key=${word_of(full, v)?}"),
+            "platforms" => {
+                let all = words_of(full, v)?
+                if all.len() > 1 { fail problem("bad_file", "$full: Bloodman builds for one platform at a time") }
+                for x in all { w.push("--platform=$x") }
+            }
+            "no_cache" | "pull" => {
+                let on = word_of(full, v)?.lower()
+                if on != "true" && on != "false" { fail problem("bad_file", "$full should be true or false") }
+                if on == "true" { w.push(if key == "pull" { "--pull" } else { "--no-cache" }) }
+            }
+            "secrets" => {
+                let .List(items) = v else { fail problem("bad_file", "$full should be a list") }
+                for x in items {
+                    let name = if x is .Word(n) { n.clone() } else { x.at("source").word() }
+                    let s = p.tree.at("secrets").at(name)
+                    if s is .Nothing { fail problem("bad_file", "the secret $name is not among the secrets: at the end of the file") }
+                    let file = s.at("file").word()
+                    if file == "" { fail problem("bad_file", "the secret $name has no file:, and Bloodman cannot take it from elsewhere yet") }
+                    if file.contains(",") { fail problem("bad_file", "the secret $name has a comma in its path, which cannot be") }
+                    let id = last_part(if x.at("target").word() == "" { name } else { x.at("target").word() })
+                    w.push("--secret=id=$id,src=$file")
+                }
+            }
+            "cache_from" | "cache_to" | "provenance" | "sbom" => warn_of("service ${out.name}: $full is left out"),
+            _ => fail problem("bad_file", "it has \"$full\", which Bloodman cannot do yet"),
+        }
+    }
+    if out.dockerfile != "" && !(t.at("dockerfile") is .Nothing) { fail problem("bad_file", "build.dockerfile and build.dockerfile_inline exclude each other") }
+    out.build = w
+}
+
+/// The volume that puts a secret or a config into a container.
+priv fn file_for(p: Project, kind: str, x: Tree) -> str fails { Trouble } {
+    let key = if x is .Word(w) { w.clone() } else { x.at("source").word() }
+    let target = x.at("target").word()
+    let what = if kind == "secrets" { "secret" } else { "config" }
+    let t = p.tree.at(kind).at(key)
+    if t is .Nothing { fail problem("bad_file", "the $what $key is not among the $kind: at the end of the file") }
+    let file = t.at("file").word()
+    if file == "" { fail problem("bad_file", "the $what $key has no file:, and Bloodman cannot take it from elsewhere yet") }
+    for (k, v) in x.entries() { if k != "source" && k != "target" && !(v is .Nothing) { fail problem("bad_file", "the $what $key has \"$k\" here, which Bloodman cannot change; it is that of the file") } }
+    let usual = if kind == "secrets" { "/run/secrets" } else { "" }
+    let at = if target == "" { "$usual/$key" } else if target.starts_with("/") { target } else { "$usual/$target" }
+    if file.contains(":") || at.contains(":") { fail problem("bad_file", "the $what $key has a colon in its path, which cannot be") }
+    "$file:$at:ro"
+}
+
+/// Puts each service after those it depends on.
+pub fn in_order(some: Vec<PlannedService>, all: Vec<str>) -> Vec<PlannedService> fails { Trouble } {
+    let left = some.clone()
+    let out: Vec<PlannedService> = []
+    for s in left {
+        for b in s.after {
+            if some.any({ o => o.name == b.service }) || !b.required { continue }
+            fail trouble(if all.contains(b.service) { "the service ${s.name} depends on ${b.service}, whose profile is not active" } else { "the service ${s.name} depends on ${b.service}, which is not in the file" })
+        }
+    }
+    while !left.is_empty() {
+        let later: Vec<PlannedService> = []
+        for s in left {
+            let depth: u64 = 0
+            let waits = false
+            for b in s.after {
+                if out.find({ o => o.name == b.service }) is .Some(o) { depth = std.num.max<u64>(depth, o.depth + 1) } else if some.any({ o => o.name == b.service }) { waits = true }
+            }
+            if waits { later.push(s.clone()) } else { out.push(PlannedService { depth, ..s.clone() }) }
+        }
+        if later.len() == left.len() { fail problem("bad_file", "these services wait for each other: ${std.text.join([s.name.clone() for s in later], ", ")}") }
+        left = later
+    }
+    out
+}

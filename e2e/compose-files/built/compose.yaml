@@ -1,0 +1,19 @@
+services:
+  short: {build: ./app}
+  long:
+    build:
+      context: ./app
+      dockerfile: ../other.Dockerfile
+      args: [A=1, HOSTV, NOT_THERE]
+      target: last
+      tags: ["me/x:1", "me/x:2"]
+      labels: {k: v}
+  more:
+    extends: long
+    image: me/more
+    build: {args: {A: 2, B: "3"}}
+  inline:
+    build:
+      dockerfile_inline: |
+        FROM alpine
+        RUN echo $$HOME

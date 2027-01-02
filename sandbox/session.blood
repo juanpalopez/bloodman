@@ -54,13 +54,13 @@ pub fn send_frame(fd: i32, letter: u8, body: [u8]) -> bool needs { System } {
     write_fd(fd, b.view_of())
 }
 
-/// Reads what is there. False when the other side is gone.
+/// Reads what is there, which can be nothing on a line that never waits. False when the other side is gone.
 pub fn Frames.fill(mut f: Frames) -> bool needs { System } {
     let part = [0u8; 32768]
-    let n = read_fd(f.fd, mut part)
+    let got = read_now(f.fd, mut part)
     if f.at > 0 { f.buf = f.buf[f.at..].to_vec(); f.at = 0 }
-    f.buf.push_bytes(part[..n])
-    n > 0
+    if got is .Some(n) { f.buf.push_bytes(part[..n]) }
+    got != .None
 }
 
 /// The next whole frame that has been read. A length nobody sends is given as an empty `F`.
@@ -187,10 +187,11 @@ pub fn run_at(e: Engine, p: Place, r: Request, input: bool) -> i32 needs { Syste
     }
 }
 
-/// Waits until a virtual machine that was just started answers. False when it ended instead.
+/// Waits until a virtual machine that was just started answers. False when it ended instead, or said nothing for ten minutes.
 /// It asks anew every now and then, because a line that was opened too early stays silent.
 pub fn answers_soon(e: Engine, p: Place) -> bool needs { System } {
-    while place_lives(e, p) {
+    let all = std.time.Timer.start()
+    while place_lives(e, p) && all.elapsed_ms() < 600_000 {
         let (line, lock) = open_line(e, p) catch { Trouble { .. } => return false }
         defer close_fd(lock)
         defer close_fd(line)

@@ -2,7 +2,7 @@
 # Bloodman on a Mac, from the outside: bash e2e/mac.sh out/bloodman-macos-arm64
 # It uses a directory and a Linux machine of its own, and deletes both at the end (KEEP=1 keeps them).
 # TEST_DATA=DIR puts them elsewhere; DIR is deleted too.
-# PART=containers, PART=build, PART=lifecycle or PART=sandbox runs one part.
+# PART=containers, PART=build, PART=lifecycle, PART=sandbox or PART=files runs one part.
 set -u
 B=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 # Not taken from BLOODMAN_DATA, which may be where somebody has their real data.
@@ -142,6 +142,16 @@ lifecycle() {
   "$B" run --rm alpine echo one > "$T/one" 2>/dev/null & p=$!
   sleep 0.3; is "two commands while the machine starts" "one two" "$("$B" run --rm alpine echo two > "$T/two" 2>/dev/null; for _ in $(seq 100); do [ -s "$T/one" ] && break; sleep 0.1; done; echo $(cat "$T/one" "$T/two"))"
   wait $p
+  # As after an update of Bloodman.
+  older() { echo older > "$BLOODMAN_DATA/machine/version"; }
+  "$B" run -d --name runs alpine sleep 1000 >/dev/null; older
+  check "an update ends no container" "runs" "$("$B" ps 2>&1)"
+  check "and a command that fails says what to do" "machine stop" "$("$B" run --rm alpine false 2>&1)"
+  "$B" rm -f runs >/dev/null 2>&1; "$B" ps >/dev/null 2>&1; "$B" machine shell sleep 1000 </dev/null & p=$!; sleep 1; older
+  is "nor what runs in the machine itself" "" "$("$B" ps 2>&1 | grep updated)"
+  kill $p; wait $p 2>/dev/null; sleep 1
+  check "an idle machine starts again" "was updated" "$("$B" ps 2>&1)"
+  is "once" "" "$("$B" ps 2>&1 | grep updated)"
   check "another time zone and language change nothing" "running" "$(TZ=America/New_York LC_ALL=de_DE.UTF-8 "$B" machine status)"
   local state="$BLOODMAN_DATA/machine/state.json" vm
   vm=$(sed 's/.*"vm": *\([0-9]*\).*/\1/' "$state"); kill -9 "$(sed 's/.*"keeper": *\([0-9]*\).*/\1/' "$state")"; "$B" machine stop
@@ -222,10 +232,89 @@ sandbox() {
   cd /
 }
 
+# Compose, options from a file, networks, UDP and events.
+files() {
+  local c="$T/shop"; mkdir -p "$c/image"; ready
+  printf 'FROM alpine\nCMD ["sh", "-c", "while :; do printf \\"HTTP/1.0 200 OK\\\\r\\\\n\\\\r\\\\n$(cat /page) $WORD\\" | nc -l -p 80; done"]\n' > "$c/image/Dockerfile"
+  echo page > "$c/page"; echo "WORD=from-env" > "$c/.env"
+  cat > "$c/compose.yaml" <<Y
+services:
+  web:
+    build: image
+    environment: [WORD]
+    volumes: ["./page:/page:ro"]
+    ports: ["127.0.0.1:$((PORT + 3)):80"]
+    depends_on: {db: {condition: service_healthy}}
+    stop_grace_period: 1s
+  db:
+    image: alpine
+    command: sh -c 'sleep 0.5; echo ready > /data/ready; exec sleep 600'
+    init: true
+    stop_grace_period: 1s
+    volumes: [data:/data]
+    healthcheck: {test: [CMD, test, -e, /data/ready], interval: 100ms, retries: 50}
+volumes: {data: {}}
+Y
+  C() { (cd "$c" && "$B" compose "$@"); }
+  is "compose config" "db web" "$(echo $(C config --services 2>&1 | sort))"
+  is "compose up" 0 "$(C up -d > "$T/up" 2>&1; echo $?)"
+  is "a service with a file of the Mac and a variable" "page from-env" "$(curl -s --noproxy 127.0.0.1 --retry 5 --retry-all-errors --max-time 20 "http://127.0.0.1:$((PORT + 3))/")"
+  is "services by name" "page from-env" "$(C exec -T db wget -T 5 -qO- http://web/ 2>&1)"
+  check "compose ps" "web" "$(C ps 2>&1)"
+  check "events of containers" "start" "$("$B" events --since 5m --until now 2>&1)"
+  is "compose down" "0 none" "$(C down -v > "$T/down" 2>&1; echo $?) $("$B" ps -a | grep -q shop && echo some || echo none)"
+
+  "$B" run -d --name post -p "127.0.0.1:$((PORT + 4)):53/udp" perl:5-slim perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(Proto => "udp", LocalPort => 53) or die; while (1) { $s->send($t) if defined $s->recv($t, 70000) }' >/dev/null 2>&1; sleep 1
+  ask() { python3 - $((PORT + 4)) <<'P'
+import os, socket, sys
+good = 0
+for size in (1, 20, 1400, 8000):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.connect(("127.0.0.1", int(sys.argv[1]))); text = os.urandom(size)
+    try: s.send(text); good += s.recv(70000) == text
+    except OSError: pass
+print(good)
+P
+  }
+  is "a UDP port" 4 "$(ask)"
+  check "the same UDP port twice" "$((PORT + 4))" "$("$B" run --rm -p "127.0.0.1:$((PORT + 4)):53/udp" alpine true 2>&1)"
+  is "and it closes" "post 0" "$("$B" rm -f post) $(ask)"
+
+  # Before this, nothing for Intel processors is in the machine.
+  check "an Intel image, and words on the emulator" "getting the emulator for linux/amd64" "$("$B" run --rm --platform linux/amd64 alpine true 2>&1)"
+  is "it runs as Intel" "x86_64 x86_64" "$(echo $("$B" run --rm --platform linux/amd64 alpine sh -c 'uname -m; apk --print-arch' 2>&1))"
+  is "the name alone is ARM" "aarch64" "$("$B" run --rm alpine apk --print-arch 2>/dev/null)"
+  is "an image only for Intel" "x86_64" "$("$B" run --rm amd64/alpine uname -m 2>/dev/null)"
+  printf 'FROM alpine\nRUN apk --print-arch > /kind\n' | "$B" build -q --platform linux/amd64 -t intel - >/dev/null 2>&1
+  is "a build for Intel" "x86_64" "$("$B" run --rm intel cat /kind 2>&1)"
+  check "a sandbox refuses it" "A sandbox runs only images for linux/arm64" "$("$B" sandbox run --workspace none intel true 2>&1)"
+  is "node for Intel" "x64 499999500000" "$("$B" run --rm --platform linux/amd64 node:22-slim node -e 'let s = 0; for (let i = 0; i < 1e6; i++) s += i; console.log(process.arch, s)' 2>/dev/null)"
+  "$B" machine stop >/dev/null 2>&1
+  is "after the machine started again" "x86_64" "$("$B" run --rm --platform linux/amd64 alpine uname -m 2>/dev/null)"
+
+  printf 'image: alpine\ncommand: [sh, -c, "echo $$WORD; cat /page"]\nenvironment: {WORD: word}\nvolumes: ["./page:/page:ro"]\n' > "$c/run.yaml"
+  is "run --file" "word page" "$(echo $("$B" run --rm --file "$c/run.yaml" 2>&1))"
+  check "a list as YAML" "- " "$("$B" images --yaml 2>&1)"
+
+  local w="$T/described"; mkdir -p "$w/sub"
+  printf 'image: alpine\nmem_limit: 1g\ncpus: 2\ncommand: sleep 600\nx-bloodman: {workspace: .., allow: [%s]}\n' "$WEB" > "$w/sub/agent.yaml"
+  local before; before=$(cksum < "$w/sub/agent.yaml")
+  is "a sandbox from a file" 0 "$("$B" sandbox run -d --name described --file "$w/sub/agent.yaml" > "$T/said" 2>&1; echo $?)"
+  is "with its directory" "agent.yaml" "$("$B" exec described ls "$w/sub" 2>&1)"
+  check "and its hosts" "$WORDS" "$("$B" exec described wget -T 20 -qO- "http://$WEB/" 2>&1)"
+  "$B" exec described sh -c 'cd "$0" && echo bad >> sub/agent.yaml; echo bad > sub/new && mv sub/new sub/agent.yaml; rm -f sub/agent.yaml; mv sub gone; chmod 777 sub/agent.yaml' "$w" >/dev/null 2>&1
+  is "the directory itself, without a layer" "in" "$("$B" exec described sh -c 'mkdir -p /raw && mount --bind "$0" /raw && [ -f /raw/sub/agent.yaml ] && echo in' "$w" 2>&1)"
+  "$B" exec described sh -c 'cd /raw || exit
+    echo bad >> sub/agent.yaml; echo bad > sub/new && mv sub/new sub/agent.yaml; ln sub/agent.yaml second && echo bad >> second; rm -f sub/agent.yaml; mv sub gone; mv SUB gone; echo bad >> SUB/AGENT.yaml' >/dev/null 2>&1
+  is "which it cannot change" "$before" "$(cksum < "$w/sub/agent.yaml" 2>&1)"
+  is "but other files" "fine" "$("$B" exec described sh -c 'echo fine > "$0/sub/other"' "$w" 2>&1; cat "$w/sub/other")"
+  "$B" rm -f described >/dev/null
+}
+
 [ "${PART:-containers}" = containers ] && containers
 [ "${PART:-build}" = build ] && build
 [ "${PART:-lifecycle}" = lifecycle ] && lifecycle
 [ "${PART:-sandbox}" = sandbox ] && sandbox
+[ "${PART:-files}" = files ] && files
 "$B" machine stop
 if [ -z "${KEEP:-}" ]; then "$B" machine rm --force; rm -rf "$BLOODMAN_DATA"; fi
 echo "$good right, $bad wrong"

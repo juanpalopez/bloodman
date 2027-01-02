@@ -1,0 +1,19 @@
+services:
+  a:
+    image: "img:${TAG}"
+    env_file: vars.env
+    environment:
+      Q: "${QUOTED}"
+      S: "${SINGLE}"
+      R: $REF
+      D: ${DEF}
+      N: ${NOPE-none}
+      P: ${TAG:+plus}
+      E: ${EXP}
+      SP: ${SPACED}
+      U: ${URL}
+      M: $$NOT ${NESTED:-${TAG:-x}}
+      J: '{"a": "${TAG}"}'
+      PN: ${COMPOSE_PROJECT_NAME}
+  b: {image: b, profiles: [p1]}
+  c: {image: c, profiles: [p2]}

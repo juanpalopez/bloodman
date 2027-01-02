@@ -60,6 +60,10 @@ priv fn tell_qemu(qmp: i32, command: str) -> str needs { System } fails { Troubl
 
 priv struct OpenPort { owner: str, address: str, port: str }
 
+/// A port is `8080`, or `53/udp`.
+priv fn kind_of_port(port: str) -> str { if port.ends_with("/udp") { "udp" } else { "tcp" } }
+priv fn number_of_port(port: str) -> str { if port.ends_with("/udp") { port[..port.len() - 4].clone() } else { port.clone() } }
+
 /// Answers `NUMBER time`, `NUMBER open CONTAINER PORT ADDRESS` and `NUMBER close CONTAINER`.
 priv fn answer_ports(qmp: i32, line: str, mut all: Vec<OpenPort>) -> str needs { System } fails { Trouble } {
     let w = line.split(" ")
@@ -70,16 +74,16 @@ priv fn answer_ports(qmp: i32, line: str, mut all: Vec<OpenPort>) -> str needs {
     for p in all {
         // A port that was left open by a container that is gone is free in the machine, and so here.
         if (w[1] == "close" && p.owner == w[2]) || (w[1] == "open" && w.len() == 5 && p.port == w[3]) {
-            let _ = tell_qemu(qmp, "hostfwd_remove n tcp:${p.address}:${p.port}")?
+            let _ = tell_qemu(qmp, "hostfwd_remove n ${kind_of_port(p.port)}:${p.address}:${number_of_port(p.port)}")?
         } else { keep.push(OpenPort { owner: p.owner.clone(), address: p.address.clone(), port: p.port.clone() }) }
     }
     all = keep
     if w[1] == "close" { return "${w[0]} ok" }
     if w[1] != "open" || w.len() != 5 { return "${w[0]} unknown request" }
     // These words go into a command, so they have to be a port and an address.
-    let fine = (try port_number(w[3])).is_ok() && (w[4] == "" || (try address_bits(w[4])).is_ok())
+    let fine = (try port_number(number_of_port(w[3]))).is_ok() && (w[4] == "" || (try address_bits(w[4])).is_ok())
     if !fine { return "${w[0]} not a port" }
-    if tell_qemu(qmp, "hostfwd_add n tcp:${w[4]}:${w[3]}-:${w[3]}")? != "" { return "${w[0]} port ${w[3]} of the Mac cannot be opened; maybe something else uses it" }
+    if tell_qemu(qmp, "hostfwd_add n ${kind_of_port(w[3])}:${w[4]}:${number_of_port(w[3])}-:${number_of_port(w[3])}")? != "" { return "${w[0]} port ${w[3]} of the Mac cannot be opened; maybe something else uses it" }
     all.push(OpenPort { owner: w[2].clone(), address: w[4].clone(), port: w[3].clone() })
     "${w[0]} ok"
 }

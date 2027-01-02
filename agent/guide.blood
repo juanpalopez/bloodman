@@ -1,0 +1,121 @@
+/// `bloodman guide`: the documentation, in the program itself, so that an agent has the one that fits its version.
+namespace bloodman
+
+priv const OVERVIEW: str = """
+    Bloodman runs containers, and sandboxes for AI agents: virtual machines that see one directory and reach
+    only the hosts they are allowed. This is the guide to version VERSION.
+
+    A sandbox for work that should not touch the machine:
+      bloodman sandbox run -d --name work --allow dev node:22   shares the current directory
+      bloodman exec work sh -c 'npm ci && npm test'             ends with the program's exit code
+      bloodman sandbox log --json work                          hosts it reached or was refused
+      bloodman rm -f work
+    A container:
+      bloodman run --rm alpine echo hello
+      bloodman run -d --name web -p 8080:80 nginx
+      bloodman logs web; bloodman ps -a; bloodman stop web; bloodman rm web
+    Options are as Docker's. Use -d with a --name, then exec. Leave out -t, and give -i only to send input.
+
+    For a program, put --json before the command, or set BLOODMAN_JSON=1:
+      bloodman --json ps -a          one array, with the same fields always
+      bloodman --json stop web       one line for each container: how it is now
+      a failure is the last line of the error output:
+        {"ok":false,"error":"container_not_found","message":"...","command":"stop","exit_code":1,
+         "next":["bloodman ps -a"],"guide":"bloodman guide commands container","state":{...}}
+      error is a word that stays the same, state is what was found, next are commands that help.
+    Without --json the same is there as text, after "now:" and "next:".
+    run and exec end with the program's own exit code. 125: the container could not be made. 126: the program
+    can't be run. 127: it is not there. 128+N: ended by signal N.
+
+    Ask the person first: sandbox allow, --share-git, --key, --privileged, --device, --cap-add, --network host,
+    volumes outside the project, and stopping or removing what you didn't start.
+    Root and every user have containers of their own. What is missing may be there with sudo.
+
+    """
+
+pub struct Page { pub title: str, pub about: str, pub text: str }
+
+/// Splits a page of docs/ into what stands at its top and the rest.
+pub fn read_page(raw: str) -> Page {
+    let parts = raw.split("\n---\n")
+    let p = Page { title: "", about: "", text: std.text.join(parts.slice(1, parts.len()), "\n---\n").trim().clone() }
+    for l in parts[0].split("\n") {
+        if l.starts_with("title: ") { p.title = l[7..].trim().replace("\"", "") }
+        if l.starts_with("description: ") { p.about = l[13..].trim().replace("\"", "") }
+    }
+    p
+}
+
+/// The headings of a page with their level, and the line each stands in. What looks like one in an example is none.
+priv fn headings(text: str) -> Vec<(u64, u64, str)> {
+    let out: Vec<(u64, u64, str)> = []
+    let inside = false
+    let at: u64 = 0
+    for l in text.split("\n") {
+        if l.trim().starts_with("```") { inside = !inside }
+        let level: u64 = 0
+        while level < l.len() && std.bytes.of_str(l)[level] == '#' { level += 1 }
+        if !inside && level > 1 && level < l.len() && std.bytes.of_str(l)[level] == ' ' { out.push((at, level, l[level + 1..].trim().clone())) }
+        at += 1
+    }
+    out
+}
+
+pub fn sections_of(text: str) -> Vec<str> { [name.clone() for (_, _, name) in headings(text)] }
+
+/// As a link names a heading: in small letters, with - between the words.
+priv fn slug(name: str) -> str {
+    let out = ""
+    for w in name.lower().replace("-", " ").replace(",", " ").replace("`", "").replace("?", "").split(" ") { if w != "" { out = if out == "" { w.clone() } else { "$out-$w" } } }
+    out
+}
+
+/// The part of a page under the heading that fits `word` best, with the headings below it.
+pub fn section_of(text: str, word: str) -> Option<str> {
+    let want = slug(word)
+    let all = headings(text)
+    let found: Option<u64> = .None
+    for how in 0..3u64 {
+        for i in 0..all.len() {
+            let has = slug(all[i].2)
+            if found is .None && want != "" && (if how == 0 { has == want } else if how == 1 { has.starts_with(want) } else { has.contains(want) }) { found = .Some(i) }
+        }
+    }
+    let .Some(i) = found else { return .None }
+    let lines = text.split("\n")
+    let end = lines.len()
+    for j in i + 1..all.len() { if all[j].1 <= all[i].1 { end = all[j].0; break } }
+    .Some(std.text.join(lines.slice(all[i].0, end), "\n").trim().clone())
+}
+
+priv fn topic_list() -> str {
+    let out = "Topics, for bloodman guide TOPIC. bloodman guide TOPIC SECTION prints the part under one heading.\n\n"
+    for t in TOPICS.split(" ") { out.push("  ${pad(t, 17)}${read_page(page_of(t)).about}\n") }
+    out
+}
+
+@derive(std.Json)
+struct TopicRow { topic: str, title: str, about: str, sections: Vec<str> }
+
+pub fn guide_command(v: Voice, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "json help", "", "h=help", 99)?
+    let json = v.json || w.has("json")
+    let topic = if w.rest.is_empty() { "" } else { w.rest[0].lower().replace(".md", "") }
+    if topic == "list" {
+        let rows: Vec<TopicRow> = []
+        for t in TOPICS.split(" ") { let p = read_page(page_of(t)); rows.push(TopicRow { topic: t.clone(), title: p.title.clone(), about: p.about.clone(), sections: sections_of(p.text) }) }
+        out(if json { "${std.json.encode(rows)}\n" } else { topic_list() })
+        return
+    }
+    let text = if topic == "" || topic == "overview" { "${OVERVIEW.replace("VERSION", VERSION)}\n${topic_list()}" } else { read_page(page_of(topic)).text.clone() }
+    if text == "" { fail unknown_word("unknown_topic", "the guide has no topic \"$topic\"", topic, TOPICS.split(" "), ["bloodman guide list"]) }
+    if w.rest.len() > 1 {
+        let word = std.text.join(w.rest.slice(1, w.rest.len()), " ")
+        let .Some(part) = section_of(text, word) else {
+            let all = sections_of(text)
+            fail Trouble { what: "the topic $topic has no section \"$word\"", kind: "unknown_topic", now: "its sections are ${std.text.join(all, "; ")}", state: "{\"sections\":${quoted_list(all)}}", next: ["bloodman guide $topic"] }
+        }
+        text = part
+    }
+    out(if json { "{\"topic\":${json_text(if topic == "" { "overview" } else { topic })},\"version\":\"$VERSION\",\"text\":${json_text(text)}}\n" } else { "${text.trim()}\n" })
+}

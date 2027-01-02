@@ -1,0 +1,171 @@
+/// What happened to containers, images, networks and volumes, a line for each in the file `events`. Every
+/// command adds its own, so there is a history although no daemon listens.
+namespace bloodman
+
+@derive(std.Json)
+pub struct Event {
+    pub time: str = ""
+    /// The same as `time`, in nanoseconds since 1970.
+    pub time_nano: i64 = 0
+    /// `container`, `sandbox`, `image`, `network` or `volume`.
+    pub kind: str = ""
+    pub action: str = ""
+    /// Of a container. The others have only a name.
+    pub id: str = ""
+    pub name: str = ""
+    pub image: str = ""
+    pub exit_code: Option<i32> = .None
+    /// `healthy` or `unhealthy`, for the action `health`.
+    pub health: Option<str> = .None
+    pub labels: Vec<str> = []
+}
+
+/// At this size the file becomes `events.old`, and the one that had that name goes.
+priv const MOST_BYTES: u64 = 4 << 20
+
+priv fn nanos_of(t: std.time.Timestamp) -> i64 { t.ns }
+priv fn nanos_now() -> i64 needs { System } { nanos_of(std.sys.Clock.wall()) }
+
+/// Adds an event. A command does not fail because this could not be written. The steps of a build are none.
+pub fn note_event(data: str, move v: Event) needs { System } {
+    if v.kind != "step" { let _ = try write_event(data, move v) }
+}
+
+priv fn write_event(data: str, move v: Event) needs { System } fails { Trouble } {
+    let path = "$data/events"
+    let now = std.sys.Clock.wall()
+    v.time = std.time.format_rfc3339(now)
+    v.time_nano = nanos_of(now)
+    if (try std.sys.Fs.stat(path)).ok() is .Some(s) {
+        if s.len > MOST_BYTES {
+            let lock = open_fd("$data/events.lock", O_RDWR | O_CREAT)?
+            defer close_fd(lock)
+            // Who does not get the lock leaves it to the one who has it.
+            if try_lock_fd(lock) { if (try std.sys.Fs.stat(path)).ok() is .Some(again) { if again.len > MOST_BYTES { std.sys.Fs.rename(path, "$path.old") ?? () } } }
+        }
+    }
+    let fd = open_fd(path, O_WRONLY | O_CREAT | O_APPEND)?
+    defer close_fd(fd)
+    // In one piece, so that two that write at once do not mix.
+    let _ = write_fd(fd, std.bytes.of_str("${std.json.encode(v)}\n"))
+}
+
+pub fn about_container(c: Container, action: str) -> Event {
+    Event { kind: if c.step { "step" } else if c.wishes.sandbox is .Some(_) { "sandbox" } else { "container" }, action: action.clone(), id: c.id.clone(), name: c.name.clone(), image: c.image.clone(), labels: c.wishes.labels.clone() }
+}
+
+pub fn about_thing(kind: str, action: str, name: str) -> Event { Event { kind: kind.clone(), action: action.clone(), name: name.clone() } }
+
+/// What `bloodman events` was asked for.
+pub struct EventWishes {
+    pub since: i64 = 0
+    pub until: Option<i64> = .None
+    /// As `KEY=VALUE`. Of one key any value may fit, and every key has to.
+    pub filters: Vec<(str, str)> = []
+}
+
+/// Reads `10m`, which is so long ago, `now`, or a time such as `2027-01-01T12:00:00Z`.
+pub fn parse_moment(word: str, now: i64) -> i64 fails { Trouble } {
+    if word == "now" { return now }
+    if (try std.time.parse_rfc3339(word)).ok() is .Some(t) { return nanos_of(t) }
+    now - (parse_span(word) catch { Trouble { .. } => fail misuse("\"$word\" is not a time: write how long ago, such as 10m, or 2027-01-01T12:00:00Z, or now") })
+}
+
+pub fn event_fits(v: Event, w: EventWishes) -> bool {
+    if v.time_nano < w.since { return false }
+    if w.until is .Some(end) { if v.time_nano > end { return false } }
+    for (key, _) in w.filters {
+        let fits = w.filters.any({ f => f.0 == key && one_fits(v, key, f.1) })
+        if !fits { return false }
+    }
+    true
+}
+
+priv fn one_fits(v: Event, key: str, want: str) -> bool {
+    match key {
+        "kind" | "type" => v.kind == want,
+        "event" | "action" => v.action == want,
+        "container" => v.id != "" && (v.name == want || (want.len() >= 4 && v.id.starts_with(want))),
+        "image" => v.image == want || (v.kind == "image" && v.name == want) || v.image == "docker.io/library/$want" || v.image == "docker.io/library/$want:latest",
+        "label" => v.labels.any({ l => l == want || l.starts_with("$want=") }),
+        _ => false,
+    }
+}
+
+priv fn event_line(v: Event) -> str {
+    let facts: Vec<str> = []
+    if v.exit_code is .Some(n) { facts.push("exit=$n") }
+    if v.health is .Some(h) { facts.push("health=$h") }
+    if v.image != "" { facts.push("image=${v.image}") }
+    if v.id != "" && v.name != "" { facts.push("name=${v.name}") }
+    "${v.time} ${v.kind} ${v.action} ${if v.id == "" { v.name.clone() } else { v.id[..12].clone() }}${if facts.is_empty() { "" } else { " (${std.text.join(facts, ", ")})" }}\n"
+}
+
+/// Prints the whole lines in `left` that fit, and answers what is left.
+priv fn print_events(left: std.bytes.Bytes, w: EventWishes, json: bool) -> std.bytes.Bytes needs { System } {
+    let b = left.view_of()
+    let at: u64 = 0
+    let text: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..b.len() {
+        if b[i] != '\n' { continue }
+        let line = std.text.from_utf8_lossy(b[at..i])
+        at = i + 1
+        if (try std.json.decode<Event>(line)).ok() is .Some(v) { if event_fits(v, w) { text.push_str(if json { "$line\n" } else { event_line(v) }) } }
+    }
+    let _ = write_fd(1, text.view_of())
+    let rest: std.bytes.Bytes = std.bytes.Bytes.new()
+    rest.push_bytes(b[at..])
+    rest
+}
+
+priv fn read_rest(fd: i32, mut left: std.bytes.Bytes) needs { System } {
+    let part = [0u8; 65536]
+    loop {
+        let n = read_fd(fd, mut part)
+        if n == 0 { return }
+        left.push_bytes(part[..n])
+    }
+}
+
+pub fn events_command(e: Engine, args: Vec<str>) needs { System } fails { Trouble } {
+    let w = split_words(args, "json", "since until filter", "f=filter", 99)?
+    if !w.rest.is_empty() { fail misuse("events takes only options; to see one container, use --filter container=${w.rest[0]}") }
+    let now = nanos_now()
+    let wishes = EventWishes { since: if w.get("since") == "" { now } else { parse_moment(w.get("since"), now)? } }
+    if w.get("until") != "" { wishes.until = .Some(parse_moment(w.get("until"), now)?) }
+    for f in w.all("filter") {
+        let eq = f.find("=") ?? 0
+        if !"kind type event action container image label".split(" ").contains(f[..eq]) { fail misuse("--filter \"$f\" should be container=, event=, kind=, image= or label=, and a value") }
+        wishes.filters.push((f[..eq].clone(), f[eq + 1..].clone()))
+    }
+    let path = "${e.data}/events"
+    // Opened before the old one is read, so that none is lost between the two.
+    let fd = open_fd(path, O_RDONLY | O_CREAT)?
+    let left: std.bytes.Bytes = std.bytes.Bytes.new()
+    if w.get("since") != "" {
+        if (try open_fd("$path.old", O_RDONLY)).ok() is .Some(old) { read_rest(old, mut left); close_fd(old) }
+        left = print_events(left, wishes, w.has("json"))
+    }
+    let seen: u64 = 0
+    loop {
+        // Asked first, so that what came until then is still printed.
+        let over = if wishes.until is .Some(end) { nanos_now() > end } else { false }
+        let before = left.len()
+        read_rest(fd, mut left)
+        seen += left.len() - before
+        left = print_events(left, wishes, w.has("json"))
+        if over { close_fd(fd); return }
+        // A file shorter than what was read is a new one.
+        if (try std.sys.Fs.stat(path)).ok() is .Some(s) {
+            if s.len < seen {
+                read_rest(fd, mut left)
+                left = print_events(left, wishes, w.has("json"))
+                close_fd(fd)
+                fd = open_fd(path, O_RDONLY | O_CREAT)?
+                seen = 0
+                continue
+            }
+        }
+        std.time.sleep(std.time.millis(100))
+    }
+}

@@ -123,6 +123,7 @@ pub fn keep_sandbox(e: Engine, id: str) needs { System } fails { Trouble } {
     c.vm = 0
     c.exit = .Some(if done is .Ok(_) { 0 } else { 125 })
     c.finished = now_text()
+    if done is .Ok(_) { note_event(e.data, Event { exit_code: c.exit, ..about_container(c, "die") }) }
     if c.wishes.remove { remove_box(e, c.id) } else { save_container(e, c)? }
     done?
 }
@@ -133,7 +134,7 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     make_dirs("$box/run")?
     chmod("$box/run", 0o700)?
     for f in std.sys.Fs.list("$box/run") ?? [] { std.sys.Fs.remove("$box/run/${f.name}") ?? () }
-    let git = if s.workspace == "" || s.read_only || s.share_git { GitPlaces {} } else { find_git(s.workspace, s.workspace)? }
+    let git = places_to_keep(s, s.workspace)?
     save_text("$box/git", std.text.join(git.locked, "\0"))?
     let files = linux_files(e)?
     write_first("$box/first", files[1], GuestFacts { hostname: c.wishes.hostname.clone(), workspace: s.workspace.clone(), git: git.stores.clone(), uid: s.uid, gid: s.gid, sessions: SESSIONS, alpine: true })?
@@ -154,6 +155,7 @@ priv fn watch_sandbox(e: Engine, mut c: Container, s: SandboxWishes, box: str) n
     c.vm_began = began
     c.started = now_text()
     save_container(e, c)?
+    note_event(e.data, about_container(c, "start"))
     say(1, "ok")
     let nothing = open_fd("/dev/null", O_RDWR)?
     move_fd(nothing, 1)?

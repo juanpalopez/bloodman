@@ -47,9 +47,9 @@ pub fn parse_image(text: str) -> ImageName fails { Trouble } {
         repo = rest[first.len() + 1..].clone()
     }
     if host == "docker.io" && !repo.contains("/") { repo = "library/$repo" }
-    if host == "" || repo == "" { fail trouble("\"$text\" is not the name of an image") }
+    if host == "" || repo == "" { fail misuse("\"$text\" is not the name of an image") }
     let ok = only(host, ".-:") && only(host[..1], "") && only(repo, "._-/") && only(repo[..1], "") && !repo.contains("..") && !repo.contains("//") && !repo.starts_with("/") && !repo.ends_with("/")
-    if !ok || !only(reference, "._-:") || reference.len() > 128 { fail trouble("\"$text\" is not the name of an image") }
+    if !ok || !only(reference, "._-:") || reference.len() > 128 { fail misuse("\"$text\" is not the name of an image") }
     let full = if is_digest(reference) { "$host/$repo@$reference" } else { "$host/$repo:$reference" }
     if host == "docker.io" { host = "registry-1.docker.io" }
     ImageName { host: move host, repo: move repo, reference: move reference, full: move full }

@@ -89,7 +89,26 @@ before=$(state)
 "$V" sandbox run -d --name repo --workspace "$W" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
 at_repo() { timeout 20 "$V" exec repo "$@"; }
 at_repo sh -c "echo two >>file; $G commit -qam two" >/dev/null 2>&1
+# A caller that hangs up right after its request, as happens while a sandbox starts on a busy machine.
+[ "$(id -u)" != 0 ] || check "a request left behind does not swallow the next one" "fine fine fine fine fine fine" "$(python3 -I - "$V" "$BLOODMAN_DATA" <<'P' 2>&1
+import glob, json, os, socket, struct, subprocess, sys
+program, data = sys.argv[1:]
+os.chdir(os.path.dirname(glob.glob(data + "/**/run/line0", recursive=True)[0]))
+said = []
+for i in range(6):
+    line = socket.socket(socket.AF_UNIX); line.connect("line0")
+    request = json.dumps({"nonce": "%064d" % i, "args": ["sleep", "0.5"], "env": ["PATH=/bin"], "cwd": "/", "user": "", "tty": False, "patient": i % 2 == 0}).encode()
+    line.send(b"R" + struct.pack("<I", len(request)) + request); line.close()
+    try: said.append(subprocess.run([program, "exec", "repo", "echo", "fine"], capture_output=True, text=True, timeout=30).stdout.strip())
+    except subprocess.TimeoutExpired: said.append("hangs")
+print(*said)
+P
+)"
+timeout 2 "$V" exec -i repo sleep 300 </dev/zero >/dev/null 2>&1
+check "nor does input that nobody took" "fine 0" "$(timeout 30 "$V" exec repo echo fine) $(at_repo sh -c 'ps | grep -c "[s]leep 300"')"
+check "much input goes through" "$(head -c 20000000 /dev/zero | cksum)" "$(head -c 20000000 /dev/zero | timeout 60 "$V" exec -i repo sh -c 'sleep 1; cksum')"
 check "commands with much input, one after the other" "4 x" "$(for _ in 1 2 3 4; do head -c 3000000 /dev/zero | timeout 30 "$V" exec -i repo head -c 9 | wc -c; echo said | timeout 30 "$V" exec -i repo cat; done | sort | uniq -c | awk '{print $1, $2}' | xargs | sed 's/^4 9 4 said$/4 x/')"
+check "output at the very end" "300000" "$(head -c 3000000 /dev/zero | timeout 30 "$V" exec -i repo sh -c 'head -c 300000 /dev/zero' | wc -c)"
 check "Git works in the sandbox" "two one" "$(at_repo git log --format=%s 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 check "its commits come out as a bundle" "two" "$(at_repo git bundle create - main 2>/dev/null >"$BOX/b"; git clone -q -b main "$BOX/b" "$BOX/clone" 2>/dev/null; git -C "$BOX/clone" log -1 --format=%s)"
 at_repo sh -c '
@@ -119,5 +138,18 @@ timeout 20 "$V" exec layout sh -c '
 check "Git data is protected under any name" "$before" "$(cat "$L/.bare/config" "$L/meta/config" "$L/.git" "$L/apart/.git" | sha256sum)"
 check "a new bare repository is reported, and a pipe stops nothing" "2 0" "$(timeout 30 "$V" stop layout 2>"$BOX/said" >/dev/null; code=$?; echo "$(grep -cE 'careful: the sandbox made .*/(fresh|trap/.git)\.' "$BOX/said") $code")"
 "$V" rm -f layout >/dev/null
+printf 'FROM alpine\nHEALTHCHECK --interval=100ms CMD uname -r\n' | "$V" build -q -t checked - >/dev/null 2>&1
+id=$("$V" sandbox run -d --name checked --workspace none ${KERNEL:+--kernel "$KERNEL"} --memory 1g checked); sleep 1
+check "health checks are for containers only" "running none " "$("$V" ps --json | python3 -I -c 'import json, sys; print(*[c["status"] + " " + (c.get("health") or "none") for c in json.load(sys.stdin) if c["name"] == "checked"])') $(ls "$BLOODMAN_DATA/containers/$id" | grep health)"
+"$V" rm -f checked >/dev/null
+# The file that says what a sandbox may do is in the directory that it shares.
+mkdir -p "$BOX/conf/sub"; echo "image: alpine
+x-bloodman: {workspace: .., allow: [example.com]}" >"$BOX/conf/sub/agent.yaml"
+ln -s sub/agent.yaml "$BOX/conf/link.yaml"; chown -R $OWNER:$OWNER "$BOX/conf"; before=$(sha256sum <"$BOX/conf/sub/agent.yaml")
+"$V" sandbox run -d --rm --name conf --share-git ${KERNEL:+--kernel "$KERNEL"} --memory 1g --file "$BOX/conf/sub/agent.yaml" >/dev/null
+timeout 20 "$V" exec conf sh -c "cd $BOX/conf; echo x >new; echo '# more' >>sub/agent.yaml; mv new sub/agent.yaml; mv sub other; echo made >made" >/dev/null 2>&1
+check "a sandbox cannot change the file that describes it" "$before made" "$(sha256sum <"$BOX/conf/sub/agent.yaml") $(cat "$BOX/conf/made")"
+check "and a link that it could change is refused" "1" "$("$V" sandbox run -d --workspace "$BOX/conf" ${KERNEL:+--kernel "$KERNEL"} --file "$BOX/conf/link.yaml" 2>&1 | grep -c 'is a link in the shared directory')"
+"$V" stop conf >/dev/null
 echo; echo "$pass of $all passed"
 [ "$pass" = "$all" ]

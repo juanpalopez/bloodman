@@ -117,17 +117,19 @@ priv fn start_worker(line: str) -> i32 needs { System } fails { Trouble } {
 priv fn serve_line(line: str) needs { System } fails { Trouble } {
     let fd = open_fd(line, O_RDWR)?
     defer close_fd(fd)
+    // While nobody is at the other end, there seems to be something to read. A caller who comes just before the
+    // read would make it wait, and with it everything else this process has to do.
+    never_wait(fd)
     let f = Frames { fd }
-    // Callers take the first free line, so the later ones are mostly idle and need not look as often.
-    let first = last_part(line).ends_with("p1") || last_part(line).ends_with("p2") || last_part(line).ends_with("p3")
-    let quiet = std.time.Timer.start()
+    let changes = watch_changes(fd)?
+    defer close_fd(changes)
     while true {
         if wait_fd([fd], [1], -1)[0] & 1 == 0 || !f.fill() {
             // Nobody is there. What the last caller left half sent means nothing any more.
             f.buf = []
             f.at = 0
-            // Seldom when nobody came for a while, to spare the battery.
-            std.time.sleep(std.time.millis(if !first { 500 } else if quiet.elapsed_ms() < 30_000 { 50 } else { 150 }))
+            // The news of a caller can get lost while the system starts, so it also looks by itself now and then.
+            wait_change(changes, 1000)
             continue
         }
         while f.next() is .Some((letter, body)) {
@@ -139,15 +141,14 @@ priv fn serve_line(line: str) needs { System } fails { Trouble } {
             let r = std.json.decode<Request>(std.text.from_utf8_lossy(body)) catch { _ => { let _ = send_frame(fd, 'F', b"the request is damaged"); continue } }
             // The request can arrive before the news that its caller has.
             let heard = false
-            for _ in 0..100 {
+            for _ in 0..1000 {
                 if wait_fd([fd], [1], 0)[0] & 16 == 0 { heard = true; break }
                 std.time.sleep(std.time.millis(10))
             }
-            // The news got lost, as it can while the system starts. An answer would wait for ever, so the caller has to try again.
+            // The news got lost, as it can while the system starts, and not only late, as on a busy machine. An answer would wait for ever, so the caller has to try again.
             if !heard { continue }
             let _ = send_frame(fd, 'H', std.bytes.of_str(r.nonce))
             run_request(mut f, r) catch { Trouble { what } => { let _ = send_frame(fd, 'F', std.bytes.of_str(what)) } }
-            quiet = std.time.Timer.start()
         }
     }
 }
@@ -211,7 +212,17 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
     if !r.tty { close_fd(out); close_fd(err) }
     let code: Option<i32> = .None
     let printed = false
-    let grace: i32 = 0
+    // They wake the wait below when one of the two ends. Without them it looks by itself.
+    let ended = (try process_fd(pid)).ok() ?? -1
+    defer { if ended >= 0 { close_fd(ended) } }
+    let silent = (try process_fd(printer)).ok() ?? -1
+    defer { if silent >= 0 { close_fd(silent) } }
+    let grace: Option<std.time.Timer> = .None
+    // A command that does not read its input must not keep this process from the line, where the caller may hang up.
+    never_wait(input)
+    let waiting: Vec<u8> = []
+    let input_ends = false
+    let late_news = false
     loop {
         while reap_one(false) is .Some((who, how)) {
             if who == pid { code = .Some(how) }
@@ -219,17 +230,20 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
         }
         if code is .Some(n) {
             // A program left in the background may keep the output open, which nobody waits for long.
-            if printed || grace > 50 {
+            if printed || (grace is .Some(t) && t.elapsed_ms() > 250) {
                 if !printed { let _ = signal_to(printer, SIGKILL)?; let _ = try wait_for(printer) }
                 let _ = send_frame(f.fd, 'C', [n.to_u8()])
                 break
             }
-            grace += 1
+            if grace is .None { grace = .Some(std.time.Timer.start()) }
         }
+        let next_caller = false
         while f.next() is .Some((letter, body)) {
+            // Somebody else has the line already, and this command's caller is gone. It is their turn next.
+            if letter == 'R' || letter == 'Q' { f.at -= 5 + body.len(); next_caller = true; break }
             match letter {
-                'I' => if input >= 0 { let _ = write_fd(input, body) },
-                'E' => if r.tty { } else { close_fd(input); input = -1 },
+                'I' => if input >= 0 { waiting.push_bytes(body) },
+                'E' => input_ends = !r.tty,
                 'S' => { let _ = try signal_to(-pid, (std.num.parse_u64(std.text.from_utf8_lossy(body)) ?? 15).to_i32()) }
                 'W' => {
                     let w = std.text.from_utf8_lossy(body).split(" ")
@@ -238,11 +252,26 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
                 _ => {}
             }
         }
-        let has = wait_fd([f.fd], [1], if code is .None { 20 } else { 5 })[0]
+        if input >= 0 && !waiting.is_empty() {
+            if write_some(input, waiting) is .Some(n) { waiting = waiting[n..].to_vec() } else { waiting = [] }
+        }
+        if input >= 0 && input_ends && waiting.is_empty() { close_fd(input); input = -1 }
+        // With much input on hand it takes no more, and hears only when the caller hangs up.
+        let more: u32 = if waiting.len() < 1 << 18 { 1 } else { 0 }
+        let has: u32 = if next_caller { 16 } else {
+            wait_fd([f.fd, if code is .None { ended } else { -1 }, if printed { -1 } else { silent }, if waiting.is_empty() { -1 } else { input }],
+                [more, 1, 1, 4], if code is .None { 20 } else { 5 })[0]
+        }
         if has & 1 != 0 { if !f.fill() { has = 16 } }
+        // On a busy machine, the news that the caller before this one has left can come after this one's request,
+        // and then the news that this one is there follows at once. With half a frame on hand it was this one.
+        if has & 17 == 16 && code is .None && !next_caller && !late_news && f.buf.len() == f.at {
+            late_news = true
+            if comes_back(f.fd) { continue }
+        }
         if has & 17 == 16 && code is .None {
             // The person is gone, and with them the command, as when a terminal is closed.
-            let _ = signal_to(-pid, 1)?
+            let _ = try signal_to(-pid, 1)
             if r.patient {
                 let _ = try signal_to(printer, SIGKILL)
                 let _ = try wait_for(printer)
@@ -257,6 +286,16 @@ priv fn run_request(mut f: Frames, r: Request) needs { System } fails { Trouble 
         }
     }
     if input >= 0 { close_fd(input) }
+}
+
+/// Whether somebody is at the other end of the line again within a moment. It is shorter than the wait of a caller
+/// who finds the line cut off, so it takes nobody else for this one.
+priv fn comes_back(line: i32) -> bool needs { System } {
+    for _ in 0..20 {
+        if wait_fd([line], [1], 0)[0] & 16 == 0 { return true }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
 }
 
 priv fn pass_output(line: i32, out: i32, err: i32) needs { System } {

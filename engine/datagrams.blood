@@ -1,0 +1,73 @@
+/// Published UDP ports: one process for each carries datagrams between everyone outside and the container.
+namespace bloodman
+
+/// How many askers one port remembers at most. Anyone can make up addresses to ask from, so the one that was
+/// silent for the longest makes room for a new one.
+priv const MOST_ASKERS: u64 = 500
+/// After this long without a word, an asker is forgotten.
+priv const FORGET_AFTER_MS: u64 = 90_000
+
+/// Who sent a datagram, and to which of this machine's addresses, in the order of bytes that the kernel uses.
+pub struct Asker { pub from: u64, pub near: u32 }
+
+/// An asker, and the socket that asks the container in its name.
+priv struct Talk { asker: Asker, fd: i32, last: u64 }
+
+/// Which of the talks with these last times makes room for a new one.
+pub fn longest_silent(lasts: Vec<u64>) -> u64 {
+    let found: u64 = 0
+    for i in 0..lasts.len() { if lasts[i] < lasts[found] { found = i } }
+    found
+}
+
+/// Carries datagrams between the socket `door` and the port `inside` at `ip`, for as long as the door is open.
+pub fn carry_datagrams(door: i32, ip: u32, inside: u16) needs { System } fails { Trouble } {
+    let mail = new_mail()?
+    never_wait(door)
+    let clock = std.time.Timer.start()
+    let talks: Vec<Talk> = []
+    loop {
+        let fds: Vec<i32> = [door]
+        for t in talks { fds.push(t.fd) }
+        let has = wait_fd(fds, [1u32 for _ in fds], if talks.is_empty() { -1 } else { 5000 })
+        // POLLNVAL
+        if has[0] & 32 != 0 { return }
+        let now = clock.elapsed_ms()
+        for i in 0..talks.len() {
+            if has[i + 1] == 0 { continue }
+            talks[i].last = now
+            // Not all at once, so that one that says much does not silence the others.
+            for _ in 0..32 {
+                let .Some(n) = take_mail(mail, talks[i].fd) else { break }
+                send_mail(mail, door, n, .Some(talks[i].asker))
+            }
+        }
+        if has[0] != 0 {
+            for _ in 0..64 {
+                let .Some((n, asker)) = take_mail_from(mail, door) else { break }
+                let at = talks.len()
+                for i in 0..talks.len() { if talks[i].asker.from == asker.from && talks[i].asker.near == asker.near { at = i; break } }
+                if at == talks.len() {
+                    if talks.len() >= MOST_ASKERS {
+                        at = longest_silent([t.last for t in talks])
+                        close_fd(talks[at].fd)
+                    }
+                    // Datagrams may get lost, also where this machine has no room for one more socket.
+                    let Ok(fd) = try datagram_socket(ip, inside, false) else {
+                        if at < talks.len() { let _ = try talks.remove(at) }
+                        continue
+                    }
+                    never_wait(fd)
+                    let t = Talk { asker, fd, last: now }
+                    if at < talks.len() { talks[at] = t } else { talks.push(t) }
+                }
+                talks[at].last = now
+                send_mail(mail, talks[at].fd, n, .None)
+            }
+        }
+        let i: u64 = 0
+        while i < talks.len() {
+            if now - talks[i].last > FORGET_AFTER_MS { close_fd(talks[i].fd); let _ = try talks.remove(i) } else { i += 1 }
+        }
+    }
+}

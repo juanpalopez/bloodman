@@ -15,7 +15,7 @@ Bloodman is one program in three layers. Each layer uses the one below it.
 | Engine | `bloodman run`, `pull`, `ps` ... | Images, file systems, networks, ports and logs |
 | Runtime | `bloodman oci` | Turns a `config.json` into isolated processes |
 
-It has no C code of its own and no Blood packages as dependencies. It calls Linux directly.
+It has no C code of its own. Its one dependency is the `yaml` package of the Blood project, which can reach neither files nor the network. It calls Linux directly.
 
 ## No daemon
 

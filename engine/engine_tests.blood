@@ -12,12 +12,15 @@ test "sizes and CPUs" {
 test "volumes and ports" {
     assert parse_volume("/a:/b:ro")?.read_only
     assert !parse_volume("box:/b")?.read_only
-    for bad in ["/a", "/a:b", "/a:/", "/a:/b:x", "a/b:/c", ":/b"] { assert (try parse_volume(bad)).is_err() }
+    for bad in ["/", "/a:b", "/a:/", "/a:/b:x", "a/b:/c", ":/b"] { assert (try parse_volume(bad)).is_err() }
     let p = parse_port("127.0.0.1:8080:80")?
     assert p.address == 0x7f000001
     assert p.outside == 8080
-    assert p.inside == 80
-    for bad in ["80", "0:80", "80:70000", "a:1:2", "53:53/udp"] { assert (try parse_port(bad)).is_err() }
+    assert p.inside == 80 && !p.udp
+    let q = parse_port("5353:53/udp")?
+    assert q.outside == 5353 && q.inside == 53 && q.udp
+    assert longest_silent([5, 3, 9]) == 1
+    for bad in ["0", "80/sctp", "0:80", "80:70000", "a:1:2", "53:53/udp/udp"] { assert (try parse_port(bad)).is_err() }
 }
 
 test "capabilities are added and dropped" {
@@ -71,4 +74,73 @@ test "limits and hosts" {
 test "a user number that would wrap around to root is refused" {
     assert owner_number("1000", "user")? == 1000
     for bad in ["4294967295", "4294967296", "18446744073709551616", "-1", "x", ""] { assert (try owner_number(bad, "user")).is_err() }
+}
+
+test "times of health checks" {
+    assert parse_span("1m30s")? == 90_000_000_000
+    assert parse_span("500ms")? == 500_000_000
+    assert parse_span("0s")? == 0
+    for bad in ["", "5", "s", "1x", "1.5s", "99999999999h", "1é"] { assert (try parse_span(bad)).is_err() }
+}
+
+test "when a container starts again" {
+    assert starts_again("always", 0, 99)
+    assert !starts_again("on-failure", 0, 0)
+    assert starts_again("on-failure:2", 1, 1)
+    assert !starts_again("on-failure:2", 1, 2)
+    assert !starts_again("", 1, 0)
+    for bad in ["", "never", "always:2", "on-failure:x"] { assert (try check_restart(bad)).is_err() }
+}
+
+test "a network with other names" {
+    let l = parse_link("name=n,alias=a,alias=b")?
+    assert l.network == "n"
+    assert l.aliases == ["a", "b"]
+    for bad in ["name=n,alias=a b", "name=n,x=y"] { assert (try parse_link(bad)).is_err() }
+}
+
+test "the health check of an image is filled in by the person's" {
+    let c = Container {}
+    assert check_of(c) is .None
+    c.defaults.healthcheck = .Some(Healthcheck { test_words: ["CMD-SHELL", "true"], interval: .Some(5), retries: .Some(7) })
+    c.wishes.health = .Some(Healthcheck { interval: .Some(9) })
+    let h = check_of(c) ?? Healthcheck {}
+    assert h.test_words == ["CMD-SHELL", "true"]
+    assert (h.interval ?? 0) == 9
+    assert (h.retries ?? 0) == 7
+    c.wishes.sandbox = .Some(SandboxWishes {})
+    assert check_of(c) is .None
+    c.wishes.sandbox = .None
+    c.wishes.health = .Some(Healthcheck { test_words: ["NONE"] })
+    assert check_of(c) is .None
+}
+
+test "which events were asked for" {
+    let v = Event { time_nano: 50, kind: "container", action: "start", id: "abcdef", name: "web", image: "docker.io/library/alpine:latest", labels: ["team=a"] }
+    assert event_fits(v, EventWishes {})
+    assert !event_fits(v, EventWishes { since: 51 })
+    assert !event_fits(v, EventWishes { until: .Some(49) })
+    assert event_fits(v, EventWishes { filters: [("event", "die"), ("event", "start"), ("image", "alpine"), ("label", "team")] })
+    assert event_fits(v, EventWishes { filters: [("container", "abcd")] })
+    for (k, x) in [("container", "abc"), ("container", "we"), ("kind", "image"), ("label", "tea"), ("image", "alp")] { assert !event_fits(v, EventWishes { filters: [(k.clone(), x.clone())] }) }
+    assert parse_moment("10s", 60_000_000_000)? == 50_000_000_000
+    assert parse_moment("now", 7)? == 7
+    assert parse_moment("1970-01-01T00:00:02Z", 7)? == 2_000_000_000
+    assert (try parse_moment("yesterday", 7)).is_err()
+}
+
+test "which release is newer" {
+    for (a, b) in [("0.2.0", "0.1.2"), ("0.10.0", "0.9.9"), ("1.0.0", "0.99.99")] {
+        assert is_newer(a, b)
+        assert !is_newer(b, a)
+    }
+    assert !is_newer("0.2.0", "0.2.0")
+    for bad in ["", "1.2", "1.2.3.4", "1.2.x", "1..3", "1.2.-3", "1.2.3\n", "1.2.3; true", "9999999999.0.0"] { assert version_numbers(bad) is .None }
+    assert (version_at("https://github.com/juanpalopez/bloodman/releases/tag/v0.1.2\n") ?? "") == "0.1.2"
+    for bad in ["https://github.com/juanpalopez/bloodman/releases", "https://github.com/x/tag/v1.2.3/../y", ""] { assert version_at(bad) is .None }
+    assert (homebrew_of("/opt/homebrew/Cellar/bloodman/0.1.2/bin/bloodman") ?? "") == "/opt/homebrew"
+    assert homebrew_of("/Users/me/bloodman/out/bloodman") is .None
+    let digest = "192ef72f2d77192ef72f2d77192ef72f2d77192ef72f2d77192ef72f2d77abcd"
+    assert listed_digest("$digest  other\n$digest  install.sh\n", "install.sh") == digest
+    assert listed_digest("$digest  other-install.sh\n", "install.sh") == ""
 }

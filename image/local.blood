@@ -65,34 +65,43 @@ pub fn read_config(data: str, i: Image) -> Vec<u8> needs { System } fails { Trou
 
 pub fn shown_name(i: Image) -> str { if i.name == "" { i.id[7..19].clone() } else { i.name.clone() } }
 
-priv fn file_of(data: str, i: Image) -> str { image_file(data, if i.name == "" { "none@${i.id}" } else { i.name.clone() }) }
+priv fn file_of(data: str, i: Image) -> str { image_file(data, if i.name == "" { "none@${i.id}" } else { i.name.clone() }, i.arch) }
 
 pub fn save_image(data: str, i: Image) needs { System } fails { Trouble } { save_text(file_of(data, i), std.json.encode(i))? }
 
 /// The image that `word` names: by its name, or by its ID or at least four characters of that.
 pub fn local_image(data: str, word: str) -> Option<Image> needs { System } fails { Trouble } {
-    if (try parse_image(word)).ok() is .Some(name) { if find_image(data, name) is .Some(i) { return .Some(i) } }
+    if (try parse_image(word)).ok() is .Some(name) { if kept_image(data, name) is .Some(i) { return .Some(i) } }
+    image_by_id(data, word)?
+}
+
+pub fn image_by_id(data: str, word: str) -> Option<Image> needs { System } fails { Trouble } {
     let id = if word.starts_with("sha256:") { word[7..].clone() } else { word.clone() }
     if id.len() < 4 || id.len() > 64 { return .None }
     for c in std.bytes.of_str(id) { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None } }
     let out: Option<Image> = .None
     for i in all_images(data) {
         if !i.id.starts_with("sha256:$id") { continue }
-        if out is .Some(o) { if o.id != i.id { fail trouble("more than one image starts with $word") } }
+        if out is .Some(o) { if o.id != i.id { fail problem("ambiguous_name", "more than one image starts with $word") } }
         out = .Some(i.clone())
     }
     out
 }
 
 pub fn known_image(data: str, word: str) -> Image needs { System } fails { Trouble } {
-    let .Some(i) = local_image(data, word)? else { fail trouble("there is no image $word here") }
+    let .Some(i) = local_image(data, word)? else { fail problem("image_not_found", "there is no image $word here", ["bloodman images", "bloodman pull $word"]) }
     i
 }
 
 /// Gives an image one more name.
 pub fn tag_image(data: str, i: Image, name: ImageName) needs { System } fails { Trouble } {
     if is_digest(name.reference) { fail trouble("${name.full} is a digest, which an image cannot be given as a name") }
-    save_image(data, Image { name: name.full.clone(), public: false, ..i.clone() })?
+    // No registry is known to have it under a name in another place.
+    let repo = name.full[..name.full.len() - name.reference.len() - 1].clone()
+    let digest = if i.name.starts_with("$repo:") || i.name.starts_with("$repo@") { i.digest.clone() } else { "" }
+    save_image(data, Image { name: name.full.clone(), public: false, only: i.arch != "", digest, ..i.clone() })?
+    // The name is this image's alone now, and not that of one for another processor too.
+    for a in joined([""], other_kinds()) { if a != i.arch { std.sys.Fs.remove(image_file(data, name.full, a)) ?? () } }
     // It has a name now, and is not kept a second time without one.
     std.sys.Fs.remove(file_of(data, Image { name: "", ..i.clone() })) ?? ()
 }
@@ -125,6 +134,8 @@ pub fn remove_image(data: str, word: str, used: Vec<str>, all_names: bool) needs
     }
     if !same { std.sys.Fs.remove(config_file(data, gone.id)) ?? () }
     for l in gone.layers { if !keep.contains(l) { remove_layer(data, l[7..39].clone()) } }
+    // The name may have had an image for another processor too.
+    if by_name { if named is .Some(name) { if kept_image(data, name) is .Some(_) { remove_image(data, word, used, all_names)? } } }
 }
 
 /// `short` is the part of the digest that the layer's directory is called by.
@@ -140,7 +151,7 @@ pub fn clear_layers(data: str, used: Vec<str>) -> u64 needs { System } fails { T
     close_fd(lock)
     let alone = open_fd("$data/layers.lock", O_RDWR | O_CREAT)?
     defer close_fd(alone)
-    if !try_lock_fd(alone) { fail trouble("something is being pulled, built or pushed now; try again when it is done") }
+    if !try_lock_fd(alone) { fail problem("busy", "something is being pulled, built or pushed now; try again when it is done") }
     for d in ["cache", "cache-mounts"] { std.sys.Fs.remove_tree("$data/$d") ?? () }
     for f in std.sys.Fs.list("$data/tmp") ?? [] {
         // Only what these commands left behind when they were ended. Others work in there too.

@@ -92,7 +92,7 @@ pub fn usual_size() -> (i64, u64) needs { System } {
 /// A program that Homebrew may have installed where this shell does not look.
 pub fn mac_tool(name: str) -> str needs { System } fails { Trouble } {
     find_program(name, ["PATH=${std.sys.Env.var("PATH") ?? ""}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) catch {
-        Trouble { .. } => fail trouble("Bloodman needs QEMU on a Mac, and $name is not there; install it with: brew install qemu"),
+        Trouble { .. } => fail problem("program_missing", "Bloodman needs QEMU on a Mac, and $name is not there; install it with: brew install qemu"),
     }
 }
 
@@ -209,11 +209,16 @@ pub fn start_apart(args: Vec<str>) needs { System } fails { Trouble } {
 
 /// Makes sure that the machine runs.
 pub fn need_machine(e: Engine) needs { System } fails { Trouble } {
-    if is_ready(e) && machine_lives(e) { return }
+    if is_ready(e) && machine_lives(e) && is_current(e) { return }
     let dir = machine_dir(e)
     let lock = open_fd("$dir/lock", O_RDWR | O_CREAT)?
     defer close_fd(lock)
     lock_fd(lock)?
+    if is_ready(e) && machine_lives(e) && !is_current(e) {
+        if is_busy(e) { return }
+        std.sys.Stdio.eprintln("Bloodman was updated, so its Linux machine starts again")
+        stop_machine(e)?
+    }
     // Another command may have started it meanwhile, or was ended while it did.
     if machine_lives(e) { if is_ready(e) { return }; wait_machine(e)?; return }
     let _ = mac_tool("qemu-system-aarch64")?
@@ -229,14 +234,31 @@ pub fn need_machine(e: Engine) needs { System } fails { Trouble } {
     })?
     std.sys.Stdio.eprintln(if fresh { "setting up the Linux machine for containers, which happens once" } else { "starting the Linux machine for containers" })
     start_apart(["--data", e.data.clone(), "keep-machine"])?
+    save_text("$dir/version", who_started(e))?
     wait_machine(e)?
 }
 
 priv fn wait_machine(e: Engine) needs { System } fails { Trouble } {
     let dir = machine_dir(e)
-    if !answers_soon(e, machine_place(e)) { fail trouble("the Linux machine did not start: ${last_words("$dir/log")}") }
+    if !answers_soon(e, machine_place(e)) { fail problem("machine_failed", "the Linux machine did not start: ${last_words("$dir/log")}") }
     save_text("$dir/made", "")?
     save_text("$dir/run/ready", "")?
+}
+
+/// This version, and the process that it is about, because an older version leaves the file as it is.
+priv fn who_started(e: Engine) -> str needs { System } {
+    let s = machine_state(e)
+    "$VERSION ${s.vm} ${s.vm_began}"
+}
+
+/// Whether the machine was started by this version, and so runs it.
+priv fn is_current(e: Engine) -> bool needs { System } { (std.sys.Fs.read_text("${machine_dir(e)}/version") ?? "") == who_started(e) }
+
+/// Whether something in the machine would end with it, such as a container, a command or a shell: any process but
+/// the kernel's, the machine's own /init and those that look. Also when it does not say.
+priv fn is_busy(e: Engine) -> bool needs { System } {
+    let look = "all=$$(ps -N --ppid 2 -p 2 -o args=) && [ -n \"$$all\" ] && ! echo \"$$all\" | grep -Evq '^(/init|/bin/sh -c all=|ps -N |grep -Evq )|<defunct>$$'"
+    ((try run_at(e, machine_place(e), Request { args: ["/bin/sh", "-c", look], env: ["PATH=/usr/sbin:/usr/bin:/sbin:/bin"], cwd: "/" }, false)).ok() ?? 1) != 0
 }
 
 /// What a virtual machine said last that tells why it ended.
@@ -247,7 +269,7 @@ pub fn last_words(log: str) -> str needs { System } {
 }
 
 /// The commands that may talk to a registry.
-priv const REGISTRY_COMMANDS: str = "pull push build run create make-disk"
+priv const REGISTRY_COMMANDS: str = "pull push build run create compose make-disk"
 
 /// Runs this program's Linux half in the machine, as if it had been started here.
 pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bool, more: Vec<str> = []) -> i32 needs { System } fails { Trouble } {
@@ -261,7 +283,11 @@ pub fn in_machine(e: Engine, args: Vec<str>, tty: bool, input: bool, patient: bo
     if logins != "" { env.push("$LOGINS=$logins") }
     for m in more { env.push(m.clone()) }
     for p in proxy_settings() { env.push(p.clone()) }
-    run_at(e, machine_place(e), Request { args: joined(["/usr/local/bin/bloodman"], args), env, cwd: "/", tty, patient }, input)?
+    if e.voice.json { env.push("BLOODMAN_JSON=1") }
+    let code = run_at(e, machine_place(e), Request { args: joined(["/usr/local/bin/bloodman"], args), env, cwd: "/", tty, patient }, input)?
+    // The older program in there may not know what this one asks for.
+    if code != 0 && !is_current(e) { std.sys.Stdio.eprintln("bloodman: the Linux machine still runs the version from before the update, because something runs in it. bloodman machine stop ends that, and the next command starts the new one") }
+    code
 }
 
 /// Ends the containers and then the machine, or the machine at once where it does not answer.

@@ -44,8 +44,8 @@ On Linux, [it](operate.md) usually runs as root, and takes requests from an agen
 
 | Area | Not there yet |
 | --- | --- |
-| Commands | `save`, `load`, `cp`, compose, restart policies |
-| Network | UDP ports, IPv6, lookup of containers by name, published ports for sandboxes |
+| Commands | `save`, `load`, `cp` |
+| Network | IPv6, published ports for sandboxes |
 | Platforms | There is no version for Windows or for Macs with Intel processors. Sandboxes on ARM were only tested on a Mac. |
 | Images | Layers packed with zstd, and file names that are not UTF-8 |
 | Runtime | SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
@@ -64,7 +64,7 @@ On Linux, Bloodman also runs as an ordinary user. Root in a container is then yo
 
 - OCI hooks, which have nothing to do with Git's.
 - User namespaces under Docker and containerd.
-- A real Kubernetes cluster. Pods were only tested through containerd.
+- A Kubernetes cluster of more than one node. [One node was tested](kubernetes.md#what-we-tested).
 - A full agent session with an API key. With a Claude plan it [works](agents.md#use-a-claude-plan).
 
 ## Report a problem

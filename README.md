@@ -6,7 +6,7 @@
 Bloodman runs containers, and sandboxes for AI agents, on Linux and on a Mac. It is a single program written in [Blood](https://blood-lang.org), with no background service and no C code of its own.
 
 > [!WARNING]
-> Bloodman is at version 0.1.3 and has had **no outside security audit**. It isn't ready for hostile code. [Security and limits](docs/security.md) says what is missing and untested.
+> Bloodman is at version 0.2.0 and has had **no outside security audit**. It isn't ready for hostile code. [Security and limits](docs/security.md) says what is missing and untested.
 
 ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](docs/images/sandbox.svg)
 
@@ -24,7 +24,7 @@ brew install juanpalopez/tap/bloodman
 bloodman run --rm alpine echo hello
 ```
 
-[Install](docs/install.md) says what you need and how to build Bloodman yourself. On Linux it runs [with or without root](docs/install.md#without-root). Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
+[Install](docs/install.md) says what you need and how to build Bloodman yourself. Later, `bloodman upgrade` gets the newest version. On Linux it runs [with or without root](docs/install.md#without-root). Next, run [your first container](docs/containers.md) or [your first sandbox](docs/sandboxes.md).
 
 ## What it does
 
@@ -36,6 +36,7 @@ bloodman run --rm alpine echo hello
 | Run Claude Code or another agent that way | `bloodman sandbox run --key anthropic` | [Run an AI agent](docs/agents.md) |
 | Let an agent start and use sandboxes itself | `bloodman mcp` | [Let an agent use Bloodman](docs/operate.md) |
 | Use it as the runtime underneath Docker | `bloodman-runc` | [Use it under Docker](docs/docker.md) |
+| Use it on the nodes of a cluster | `bloodman-runc` | [Use it under Kubernetes and Nomad](docs/kubernetes.md) |
 | Start a container from an OCI bundle | `bloodman oci run` | [OCI runtime](docs/oci.md) |
 | Read a container runtime written in Blood | the source | [For people who write Blood](docs/blood.md) |
 

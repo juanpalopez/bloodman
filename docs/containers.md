@@ -44,6 +44,23 @@ bloodman rm web
 
 `rm -f` does both at once. A stopped container keeps its files, and `bloodman start web` goes on with them.
 
+## Images for another processor
+
+Bloodman takes the image for your own kind of processor. `--platform` asks for the other one:
+
+```bash
+bloodman run --rm --platform linux/amd64 alpine uname -m
+```
+
+There are `linux/amd64`, for Intel and AMD, and `linux/arm64`. If an image isn't made for your processor and the other kind runs on your machine, Bloodman takes that and says so.
+
+- **An emulator runs these programs**, much slower than your own kind. On a Mac, Bloodman [installs it](mac.md#images-for-intel-processors). On Linux, install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
+- **Both can be here under one name.** The name alone means the one for your processor.
+- **An image you built** is only for the processor you built it for. `run --platform` with another one refuses, and doesn't look for the name in a registry, where it may be somebody else's.
+- **On a Mac, `sudo` and other programs that change the user** gain no rights in such a container. Start it with `--user root` instead.
+- **Some programs don't work in the emulator**, such as debuggers, and others that look closely at the system.
+- **Sandboxes** run only images for your own processor.
+
 ## Work in a container
 
 Use `-it` for a shell, and `--rm` to delete the container when you leave:
@@ -78,14 +95,23 @@ hi
 | `--network bridge` | An address of its own in `10.213.0.0/16` and a way out to the internet. This is the default. |
 | `--network none` | Only its own loopback |
 | `--network host` | Your machine's network, unseparated |
+| `--network NAME` | A network that you made, with names between its containers |
 
-`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge network. A container serves at most 1000 connections to its ports at a time, and more wait.
+`-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge or a network of your own. A container serves at most 1000 connections to its ports at a time, and more wait.
 
 Without root, Linux lets you publish only ports from 1024 up. Bridge networks then need the program `pasta`, from the package `passt`. Without it, `none` and `host` still work.
 
 Other machines reach only published ports. New connections from them to a container's own address are dropped.
 
-Containers on the bridge can reach each other by address. There is no lookup by container name. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
+In a network of your own, containers find each other by name, and containers outside don't reach them:
+
+```bash
+bloodman network create shop
+bloodman run -d --name db --network shop redis:alpine
+bloodman run --rm --network shop redis:alpine redis-cli -h db ping
+```
+
+Containers on the default bridge can reach each other by address. There is no lookup by name there. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
 
 ## Set limits
 
@@ -128,6 +154,41 @@ A name without a registry means Docker Hub, and one without a tag means `latest`
 
 [Build and push images](build.md) makes your own.
 
+## Keep the options in a file
+
+A long command is easier to keep as a file, in the words that Compose uses for a service:
+
+```bash
+bloodman run -d --file web.yaml
+```
+
+[Describe it in a file](files.md) lists what can be in it. For several containers that belong together, see [Run a Compose project](compose.md).
+
+## Check that it works
+
+Many images say how to find out whether their program works, and Bloodman does so. You can also give a check of your own:
+
+```bash
+bloodman run -d --name web --health-cmd 'wget -q -O /dev/null http://127.0.0.1/' --health-interval 10s nginx:alpine
+```
+
+`bloodman ps` shows `starting`, `healthy` or `unhealthy`. After three failures in a row, or `--health-retries`, a container counts as unhealthy. It goes on running, and `--restart` doesn't start it again for that. `--no-healthcheck` turns off the check of the image.
+
+## Watch what happens
+
+`bloodman events` prints a line when a container is made, starts, ends, or changes its health, and when images, networks and volumes come and go. `--since` adds what was before, and `--until now` stops there:
+
+```console
+$ bloodman events --since 10m --until now --filter container=web
+2027-01-01T13:40:02.101Z container create 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
+2027-01-01T13:40:02.168Z container start 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
+2027-01-01T13:40:12.240Z container health 3f2a9c1be07d (health=healthy, image=docker.io/library/nginx:alpine, name=web)
+```
+
+Filters are `container`, `event`, `kind`, `image` and `label`. The actions are `create`, `start`, `die`, `stop`, `kill`, `restart`, `pause`, `unpause`, `health` and `destroy`, and `pull` and `delete` for images. `--json` prints a JSON object on each line.
+
+No daemon is needed for this: every command writes what it did into a file, which keeps the last 4 to 8 MB.
+
 ## After a restart
 
-Bloodman has no daemon, so nothing restarts containers when the machine reboots or a program crashes. Use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.
+Bloodman has no daemon, so nothing starts containers again when the machine reboots. When only the program ends, `--restart always` or `--restart on-failure` starts it again. After a reboot, use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.

@@ -15,8 +15,10 @@ priv const SANDBOX_HELP: str = """
              --key NAME             anthropic, openai, or NAME=HOST,HEADER,VARIABLE: the key stays out here,
                                     and is added to what the sandbox sends to that API
              --memory 4g, --cpus N, --kernel FILE
+             --file FILE            takes these from a YAML or JSON file; options here go before it
            bloodman sandbox allow NAME HOST ...   lets a sandbox reach more, at once
-           bloodman sandbox log [--json] NAME     what it reached, and what it was refused
+           bloodman sandbox log [--json|--yaml] NAME
+                                    what it reached, and what it was refused
 
     ps, logs, exec, stop, start, rm and inspect work for sandboxes as they do for containers.
     """
@@ -26,23 +28,24 @@ pub fn sandbox_command(e: Engine, args: Vec<str>) -> i32 needs { System } fails 
     match if args.is_empty() || (!more.is_empty() && more[0] == "--help") { "help" } else { args[0].clone() } {
         "run" => run_sandbox(e, more)?,
         "allow" => {
-            if more.len() < 2 { fail trouble("sandbox allow: give the sandbox's name and a host") }
+            if more.len() < 2 { fail misuse("sandbox allow: give the sandbox's name and a host") }
             let c = find_container(e, more[0])?
-            let .Some(s) = c.wishes.sandbox.clone() else { fail trouble("${more[0]} is not a sandbox") }
+            let .Some(s) = c.wishes.sandbox.clone() else { fail about(e, c, "not_a_sandbox", "${more[0]} is not a sandbox", []) }
             for r in parse_allow(more.slice(1, more.len()))? { if !s.allow.contains(r) { s.allow.push(r.clone()) } }
             c.wishes.sandbox = .Some(s.clone())
             save_container(e, c)?
             save_text("${box_of(e, c.id)}/allow", std.text.join(s.allow, "\n"))?
+            if e.voice.json { answer_with(e, "", c) }
             0
         }
         "log" => {
-            let w = split_words(more, "json", "", "", 99)?
+            let w = split_words(more, "json yaml", "", "", 99)?
             let text = std.sys.Fs.read_text("${box_of(e, find_container(e, w.id()?)?.id)}/proxy.log") ?? ""
-            out(if w.has("json") { "${std.json.encode(reach_rows(text))}\n" } else { text })
+            if as_data(w) { print_data(w, std.json.encode(reach_rows(text)))? } else { out(text) }
             0
         }
         "help" | "--help" | "-h" => { out("$SANDBOX_HELP\n"); 0 }
-        _ => fail trouble("unknown command \"sandbox ${args[0]}\"; see bloodman sandbox help"),
+        _ => fail unknown_word("unknown_command", "unknown command \"sandbox ${args[0]}\"; see bloodman sandbox help", args[0], ["run", "allow", "log"]),
     }
 }
 
@@ -58,20 +61,20 @@ pub fn read_workspace(word: str) -> (str, bool) needs { System } fails { Trouble
     let given = if read_only { word[..word.len() - 3].clone() } else { word.clone() }
     let full = std.sys.Fs.resolve(given) catch { std.sys.IoError { .. } => fail trouble("there is no directory $given to share") }
     // Inside, these belong to the image or the system of the sandbox.
-    if on_mac() && "/Users /Volumes /private /opt /Applications /Library /System ${std.sys.Env.var("HOME") ?? "/"}".split(" ").contains(full) { fail trouble("$full is too much to share; choose a directory for the work, or --workspace none") }
-    if "/ /bin /boot /dev /etc /lib /lib64 /proc /run /sbin /sys /tmp /usr /var".split(" ").contains(full) { fail trouble("$full cannot be shared as a whole; choose a directory for the work, or --workspace none") }
-    for bad in ["/proc/", "/sys/", "/dev/"] { if full.starts_with(bad) { fail trouble("$full cannot be shared") } }
+    if on_mac() && "/Users /Volumes /private /opt /Applications /Library /System ${std.sys.Env.var("HOME") ?? "/"}".split(" ").contains(full) { fail misuse("$full is too much to share; choose a directory for the work, or --workspace none") }
+    if "/ /bin /boot /dev /etc /lib /lib64 /proc /run /sbin /sys /tmp /usr /var".split(" ").contains(full) { fail misuse("$full cannot be shared as a whole; choose a directory for the work, or --workspace none") }
+    for bad in ["/proc/", "/sys/", "/dev/"] { if full.starts_with(bad) { fail misuse("$full cannot be shared") } }
     (full, read_only)
 }
 
 priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
-    let w = split_words(
-        args, "detach rm interactive tty share-git public", "name env workspace allow key workdir user memory cpus kernel label owner",
-        "d=detach i=interactive t=tty e=env w=workdir u=user m=memory l=label", 1,
+    let w = words_of_run(
+        args, "detach rm interactive tty share-git public", "name env workspace allow key workdir user memory cpus kernel label owner file",
+        "d=detach i=interactive t=tty e=env w=workdir u=user m=memory l=label", true,
     )?
-    if w.rest.is_empty() { fail trouble("sandbox run: which image?") }
+    if w.rest.is_empty() { fail misuse("sandbox run: which image?") }
     if !(std.os.target() is .MacOs) { for tool in [qemu_name(), "qemu-img", "mkfs.ext4"] {
-        let _ = find_program(tool, ["PATH=${std.sys.Env.var("PATH") ?? ""}:/usr/sbin:/sbin"]) catch { Trouble { .. } => fail trouble("sandboxes need $tool; install the packages for QEMU, qemu-utils and e2fsprogs") }
+        let _ = find_program(tool, ["PATH=${std.sys.Env.var("PATH") ?? ""}:/usr/sbin:/sbin"]) catch { Trouble { .. } => fail problem("program_missing", "sandboxes need $tool; install the packages for QEMU, qemu-utils and e2fsprogs") }
     } } else {
         let _ = mac_tool("qemu-system-aarch64")?
         let _ = mac_tool("qemu-img")?
@@ -89,7 +92,7 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         (std.num.min<i64>((fact("/proc/meminfo", "MemTotal") * 512).to_i64(), 4 << 30), std.num.min<u64>((std.sys.Fs.read_text("/proc/cpuinfo") ?? "").split("\nprocessor").len(), 4))
     }
     let s = SandboxWishes {
-        workspace: workspace.clone(), read_only, share_git: w.has("share-git"), allow: parse_allow(w.all("allow"))?, keys, kernel,
+        workspace: workspace.clone(), read_only, share_git: w.has("share-git"), file: if read_only { "" } else { file_of_sandbox(w.get("file"), workspace)? }, allow: parse_allow(w.all("allow"))?, keys, kernel,
         memory: if w.get("memory") != "" { parse_size(w.get("memory"))? } else { usual_memory },
         cpus: if w.get("cpus") != "" { number(w.get("cpus"), "CPU")? } else { usual_cpus },
     }
@@ -123,10 +126,11 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         s.uid = NOBODY
         s.gid = NOBODY
     }
-    if std.os.target() is .MacOs { if container_named(e, w.get("name")) { fail trouble("there is a container ${w.get("name")} already; remove it with bloodman rm ${w.get("name")}") } }
+    if std.os.target() is .MacOs { if container_named(e, w.get("name")) { fail problem("name_taken", "there is a container ${w.get("name")} already; remove it with bloodman rm ${w.get("name")}") } }
     // Set by `bloodman mcp` for an image that the person did not name.
     let public = w.has("public")
     let image = if std.os.target() is .MacOs { image_on_mac(e, w.rest[0], public)? } else if public { public_image(e, w.rest[0])? } else { need_image(e, w.rest[0])? }
+    only_own_kind(image)?
     let id = new_id()?
     let c = Container {
         id: id.clone(), name: w.get("name"), image: image.name.clone(), image_id: image.id.clone(), layers: image.layers.clone(), defaults: image.defaults.clone(), created: now_text(),
@@ -137,9 +141,12 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     }
     save_new(e, mut c)?
     save_text("${box_of(e, id)}/allow", std.text.join(s.allow, "\n"))?
-    keep_apart(e, mut c) catch { Trouble { what } => { remove_box(e, id); fail trouble(what) } }
-    wait_ready(e, c)?
-    if w.has("detach") { out("$id\n"); return 0 }
+    start_sandbox(e, mut c) catch { t => {
+        // One that ran stays, for a look at its log.
+        if c.started == "" || w.has("rm") { remove_box(e, id) }
+        fail t
+    } }
+    if w.has("detach") { answer_with(e, id, c); return 0 }
     let command = if c.wishes.command.is_empty() { joined(c.defaults.entrypoint, c.defaults.cmd) } else { c.wishes.command.clone() }
     let tty = terminal_size(0) is .Some(_) && terminal_size(1) is .Some(_)
     let old_git = known_git(e, c)
@@ -150,19 +157,33 @@ priv fn run_sandbox(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
     code?
 }
 
-/// Waits until the sandbox answers. When it ends instead, its last words say why.
-pub fn wait_ready(e: Engine, c: Container) needs { System } fails { Trouble } {
-    if answers_soon(e, place_of(e, c)) { return }
+/// Starts a sandbox and waits until it answers. When it ends instead, its last words say why.
+pub fn start_sandbox(e: Engine, mut c: Container) needs { System } fails { Trouble } {
+    let box = box_of(e, c.id)
+    for left in [2u64, 1, 0] {
+        keep_apart(e, mut c)?
+        if read_container(e, c.id) is .Some(now) { c = now.clone() }
+        if answers_soon(e, place_of(e, c)) { let _ = try save_text("$box/answered", ""); return }
+        // It may still be there without an answer.
+        stop_container(e, c, 0)?
+        let _ = gone_within(e, c, 10_000)
+        if !fault_at_start(e, c) { break }
+        let fault = std.sys.Fs.read_text("$box/fault") ?? ""
+        if left == 0 { fail about(e, c, "sandbox_failed", "the sandbox did not start: this machine's processor gave up on its virtual machine three times ($fault); a newer kernel for this machine may help", if c.wishes.remove { [] } else { ["bloodman start ${called(c)}", "bloodman logs ${called(c)}"] }) }
+        // Nothing but the system's own start has run in it, so it can start anew.
+        std.sys.Stdio.eprintln("bloodman: the processor gave up on the virtual machine ($fault); starting it again")
+        clean_up(e, c)
+    }
     let text = std.sys.Fs.read_text("${box_of(e, c.id)}/log") ?? ""
     let last = ""
     for l in text.split("\n") { if l.contains("qemu") || l.contains("sandbox: ") || l.contains("Kernel panic") { last = l.trim().clone() } }
-    fail trouble("the sandbox did not start: ${if last == "" { "see bloodman logs ${c.id[..12]}" } else { last }}")
+    fail about(e, c, "sandbox_failed", "the sandbox did not start: ${if last == "" { "see bloodman logs ${c.id[..12]}" } else { last }}", ["bloodman logs ${called(c)}"])
 }
 
 /// `bloodman exec` for a sandbox.
 pub fn exec_sandbox(e: Engine, c: Container, s: SandboxWishes, args: Vec<str>) -> i32 needs { System } fails { Trouble } {
     let w = split_words(args, "interactive tty", "env workdir user", "i=interactive t=tty e=env w=workdir u=user", 1)?
-    if w.rest.len() < 2 { fail trouble("exec: which command?") }
+    if w.rest.len() < 2 { fail misuse("exec: which command?") }
     let env: Vec<str> = []
     for v in w.all("env") { pass_on(mut env, v) }
     let r = request_for(c, s, w.rest.slice(1, w.rest.len()), env, w.get("workdir"), w.get("user"), w.has("tty"))

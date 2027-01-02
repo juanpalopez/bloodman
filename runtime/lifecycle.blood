@@ -158,7 +158,7 @@ priv fn enter_running(r: Record, spec: Spec, p: Process, o: ExecOptions, line: i
     }
     if hear(line) != "ok" { exit_now(1) }
     new_session()
-    new_keyring()
+    leave_keyring(spec.linux.seccomp)?
     chdir("/")?
     if p.terminal { attach_terminal(p, console, false)? }
     become_program(p, spec.linux.seccomp, r.user_ns, o.keep_fds)?

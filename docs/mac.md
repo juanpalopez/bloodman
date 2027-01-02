@@ -32,6 +32,8 @@ You rarely need to think about it. It starts with the first command that needs i
 
 A new size counts from the next start, so stop a running machine first.
 
+After [an upgrade](install.md#upgrade) of Bloodman, the next command starts the machine again with the new version. While a container runs, it leaves the machine alone. Run `bloodman machine stop` when its containers may end.
+
 The first start downloads Alpine Linux, checks the kernel's files against digests in Bloodman's source, and installs the rest from Alpine's signed packages.
 
 ### Your files
@@ -61,9 +63,22 @@ Published ports answer on the Mac, as in `-p 8080:80` and `http://localhost:8080
 
 The machine for containers is only needed once for each image, to turn it into a disk. You can stop it while sandboxes run.
 
+## Images for Intel processors
+
+Most images are also made for ARM, and Bloodman takes that one. An image that is only made for Intel and AMD processors runs too, and Bloodman says so. To choose it yourself, use `--platform`:
+
+```console
+$ bloodman run --rm --platform linux/amd64 alpine uname -m
+x86_64
+```
+
+The first time, Bloodman installs QEMU's emulator from Alpine's packages in the machine for containers. It doesn't use Apple's Rosetta. Emulated programs are much slower: heavy computing took ten times as long in a test on an M2 Pro. So choose ARM images where there are any. [Images for another processor](containers.md#images-for-another-processor) has the details.
+
+Sandboxes run only ARM images.
+
 ## What is different from Linux
 
-- **Images must be for ARM** (`linux/arm64`). Most are. Those that are only made for Intel processors don't run.
+- **Images for Intel processors** (`linux/amd64`) run in an emulator, and only as containers. See [below](#images-for-intel-processors).
 - **`chown` has no effect in a shared directory.** Use a named volume for programs that insist on it, such as databases.
 - **`--network host`** is the network of the virtual machine, not of the Mac.
 - **`--device`**, `bloodman oci` and the use [under Docker](docker.md) are for Linux.

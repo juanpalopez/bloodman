@@ -1,0 +1,2128 @@
+/// The pages of docs/, for `bloodman guide`. Written by tools/guide.py: change the pages, not this file.
+namespace bloodman
+
+pub const TOPICS: str = "operate commands containers sandboxes agents build files compose docker kubernetes oci mac install how-it-works security troubleshooting"
+
+/// The page of docs/ with this name, as it is there.
+pub fn page_of(topic: str) -> str {
+    match topic {
+        "operate" => """
+            ---
+            title: Let an agent use Bloodman
+            description: "Sandboxes as tools for an agent on your machine, within limits that you set."
+            order: 45
+            group: Use Bloodman
+            ---
+
+            # Let an agent use Bloodman
+
+            [Run an AI agent](agents.md) puts the agent itself in a sandbox. This page is for an agent that runs on your machine, such as Claude Code in your terminal, and should start sandboxes for its own work: to run code it doesn't trust, to install things, or to test on another system.
+
+            `bloodman mcp` gives it that as tools, over the [Model Context Protocol](https://modelcontextprotocol.io). You set the limits when you start it, and the agent can't change them.
+
+            ## Set it up
+
+            On Linux, let the agent start Bloodman as root, through one `sudo` rule. The rule is what holds the agent to your limits, as [Without root](#without-root) explains. An agent can't type your password, so allow exactly one command without it. Run `sudo visudo -f /etc/sudoers.d/bloodman-agent` and write this line, with your own name and project:
+
+            ```text
+            ana ALL=(root) NOPASSWD: /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
+            ```
+
+            Then give Claude Code the same command, word for word:
+
+            ```bash
+            claude mcp add bloodman -- sudo -n /usr/local/bin/bloodman mcp --workspace /home/ana/my-project --allow dev
+            ```
+
+            On a Mac there is no root and no `sudo` rule, so the command is enough:
+
+            ```bash
+            claude mcp add bloodman -- bloodman mcp --workspace ~/my-project --allow dev
+            ```
+
+            There, the limits hold for these tools only. An agent that can also run commands as you can start `bloodman` itself with other ones, so let your agent's program ask you before it does.
+
+            Any other program that speaks the protocol works the same way: it starts that command and talks to its input and output.
+
+            > [!CAUTION]
+            > Don't allow `bloodman` as a whole without a password. Whoever can run any Bloodman command as root can share your whole disk with a container, and so has root on your machine.
+
+            ## What the agent can do
+
+            | Tool | What it does |
+            | --- | --- |
+            | `sandbox_start` | Make a sandbox from an image, or go on with a stopped one |
+            | `sandbox_exec` | Run a command in it, with a time limit. It answers the exit code, both outputs, and the hosts that were refused. |
+            | `sandbox_list` | List its sandboxes |
+            | `sandbox_remove` | Delete one |
+
+            The answers are text, and all but those of `sandbox_exec` come as `structuredContent` too. A failure has the fields `error`, `message` and `state`, with the sandboxes that there are. Its words are those of [the command line](commands.md#failures), and `sandbox_not_found`, `image_not_allowed`, `limit_reached` and `disk_full`.
+
+            The sandboxes are [the same as yours](sandboxes.md), with your Git data protected. They stop when the last session that uses them ends, and keep their files for the next one. If a sandbox left Git data behind that could run commands on your machine, the next session's agent is told to warn you, and so are you by `bloodman start`, `stop` and `rm`.
+
+            ## What only you can do
+
+            | Limit | Set with | By default |
+            | --- | --- | --- |
+            | The directory they share | `--workspace DIR`, `DIR:ro` or `none` | None: you have to say |
+            | The hosts they reach | `--allow`, as for `sandbox run` | No host |
+            | The images | `--image NAME`, or the start of one, as in `--image 'ghcr.io/me/*'`. `*` alone means all of Docker Hub that is public. | Any public image of Docker Hub |
+            | How many there may be | `--max N` | 4 |
+            | Memory and processors of each | `--memory`, `--cpus` | As for `sandbox run` |
+
+            The agent reaches only the sandboxes that were made under the same limits. It can't see your containers or other sandboxes. If you change a limit, it starts with none, and `sudo bloodman ps -a` still shows you the old ones.
+
+            Images that you built, tagged or pulled with a login are left out until you name them with `--image`, because they may hold something private. A pattern such as `--image 'docker.io/library/*'` names them too: an image that you build as `mine` is called `docker.io/library/mine`.
+
+            Through `sudo`, the directory has to belong to you, so that nobody can use the rule to get at files of others. Your extra groups don't count: a directory that you reach only through one of them is refused.
+
+            When the agent needs another host, it is told to ask you. Open it for one sandbox while it runs:
+
+            ```bash
+            sudo bloodman sandbox allow NAME docs.example.net
+            ```
+
+            ### Without root
+
+            On Linux, `bloodman mcp` also runs [without root](security.md#without-root), and then needs no `sudo` rule. But an agent that runs as you and has a shell of its own can call `bloodman` directly, and so get around every limit in the table. The limits hold only for an agent that reaches your machine through `bloodman mcp` alone. With the `sudo` rule, `sudo` is what makes them hold.
+
+            ## If the agent uses the command line
+
+            An agent that may run `bloodman` itself, for example as root in a virtual machine of its own, can do everything you can. Nothing holds it to a sandbox's limits but what you tell it. These help it to work well:
+
+            - `bloodman guide` prints an overview for agents, and has this documentation as topics: `bloodman guide sandboxes`, or only a part of one with `bloodman guide commands run`. It always fits the version that is installed, and needs no network.
+            - `bloodman --json COMMAND` prints answers and [failures](commands.md#failures) as JSON. A failure has a word for its kind, the state that was found and the commands that help. Without `--json`, the same stands below the message as text.
+            - `bloodman skill` prints a skill file with what to use, what to leave out, and what to ask you first. For Claude Code, save it in your project:
+
+              ```bash
+              mkdir -p .claude/skills/bloodman
+              bloodman skill > .claude/skills/bloodman/SKILL.md
+              ```
+
+            - On a Mac, `ps` and `images` start [the machine for containers](mac.md#the-machine-for-containers) first if it isn't running.
+            - No command asks a question, and [exit codes](commands.md#exit-codes) tell a failure of Bloodman from one of the program.
+
+            """,
+        "commands" => """
+            ---
+            title: Commands
+            description: "Every command and option."
+            order: 70
+            group: Use Bloodman
+            ---
+
+            # Commands
+
+            Every command and option of version 0.2.0. `NAME` is a container's name, its ID, or the start of its ID.
+
+            Options go before the image or the container's name. What comes after belongs to the program inside. An option with a value is written `--name web` or `--name=web`, and short flags can be joined, as in `-it`.
+
+            ## Global options
+
+            | Option | Meaning |
+            | --- | --- |
+            | `--data DIR` | Where images, containers and volumes are kept. By default `/var/lib/bloodman` for root, `~/.local/share/bloodman` for other users, and `~/.bloodman` on a Mac. |
+            | `--json` | Print [answers and failures as JSON](#json). `BLOODMAN_JSON=1` in the environment does the same. |
+            | `--version`, `-v` | Print the version |
+            | `--help`, `-h` | Print the list of commands |
+
+            Each data directory has its own images, containers and volumes.
+
+            ## Image commands
+
+            | Command | What it does |
+            | --- | --- |
+            | `pull IMAGE ...` | Download images, or newer versions of them |
+            | `images [-q] [--json or --yaml]` | List the images here. `-q` prints only their IDs. |
+            | `rmi [-f] IMAGE ...` | Delete images. Layers that a container or the build cache still uses stay. `-f` with an ID deletes all its names. |
+            | `build [OPTIONS] DIR` | Make an image from the `Dockerfile` in a directory. `-` reads the Dockerfile from the input. |
+            | `builder prune` | Delete what builds keep to be faster, and layers that nothing uses |
+            | `tag IMAGE NAME` | Give an image one more name |
+            | `push IMAGE ...` | Send images to their registry |
+            | `login [-u USER] [--password-stdin] [REGISTRY]` | Check and keep a login, by default for Docker Hub |
+            | `logout [REGISTRY]` | Forget it |
+
+            In place of a name, `run`, `create`, `inspect`, `rmi` and `tag` take an image's ID or the start of it.
+
+            ### build
+
+            [Build and push images](build.md) says which parts of Dockerfiles work.
+
+            | Option | Meaning |
+            | --- | --- |
+            | `-t`, `--tag NAME` | A name for the image. Can be given more than once. |
+            | `-f`, `--file FILE` | The Dockerfile. By default `Dockerfile` or `Containerfile` in the directory. |
+            | `--build-arg K=V` | The value of an `ARG`. `--build-arg K` alone passes on its value from your shell. |
+            | `--target STAGE` | Build only up to this stage |
+            | `--secret id=NAME,src=FILE` | A secret for `RUN --mount=type=secret`. `id=NAME,env=VARIABLE` takes it from a variable. |
+            | `--no-cache` | Do every step again |
+            | `--pull` | Look for newer versions of the images in `FROM` |
+            | `-q`, `--quiet` | Print only the ID, and the output of a step that fails |
+            | `--label K=V` | Add a label to the image |
+            | `--network default`, `none` or `host` | How each `RUN` is connected |
+            | `--add-host NAME:IP` | A name each `RUN` can look up |
+            | `--platform linux/amd64` or `linux/arm64` | The kind of processor to [build for](build.md#for-another-kind-of-processor) |
+
+            ## run and create
+
+            `run [OPTIONS] IMAGE [COMMAND ...]` makes a container and starts it. `create` takes the same options and only makes it.
+
+            | Option | Meaning |
+            | --- | --- |
+            | `-d`, `--detach` | Run in the background and print the ID |
+            | `-i`, `--interactive` | Pass on what you type |
+            | `-t`, `--tty` | Give the program a terminal |
+            | `--rm` | Delete the container when it ends |
+            | `--name NAME` | A name to call it by |
+            | `-e`, `--env K=V` | Set a variable. `-e K` alone passes on its value from your shell. |
+            | `-v`, `--volume HERE:THERE[:ro]` | Share a directory, whose path starts with `/` or `.`, or a named volume. A new volume starts with what the image has at that place. `THERE` alone makes a volume without a name. |
+            | `-p`, `--publish [ADDRESS:]HOST:INSIDE[/udp]` | Open a TCP port, or a UDP port with `/udp`. With the port inside alone, Bloodman picks a free one out here, and `ps` shows it. |
+            | `-w`, `--workdir DIR` | The directory to start in |
+            | `-u`, `--user USER[:GROUP]` | The user to run as, by name or number |
+            | `--entrypoint PROGRAM` | Replace the image's program. `""` removes it. |
+            | `-h`, `--hostname NAME` | The name of the machine inside. By default the start of the ID. |
+            | `--network bridge`, `none`, `host` or `NAME` | How it is connected. By default `bridge`. A network of your own can be given more than once. |
+            | `--network-alias NAME` | Another name for it in its networks |
+            | `-m`, `--memory SIZE` | The most memory, such as `512m` or `2g` |
+            | `--cpus N` | The most processor time, such as `1.5` |
+            | `--pids-limit N` | The most processes. By default 2048. |
+            | `--cap-add C`, `--cap-drop C` | Give or take a capability, such as `NET_ADMIN` or `ALL` |
+            | `--read-only` | Keep the image's files from being changed |
+            | `--env-file FILE` | Set the variables in a file, one `K=V` on each line |
+            | `--tmpfs DIR[:OPTIONS]` | A directory in memory, such as `/tmp:size=64m` |
+            | `--add-host NAME:IP` | A name the container can look up |
+            | `--dns IP` | The name server to use |
+            | `--ulimit NAME=SOFT[:HARD]` | A limit for each process, such as `nofile=1024:4096` |
+            | `--device HERE[:THERE[:rwm]]` | Give it a device, such as `/dev/fuse` |
+            | `--privileged` | Give it all capabilities and devices, without the system call filter |
+            | `--init` | Put a small first process before the program, which passes on signals and clears up ended processes |
+            | `--restart RULE` | When to start it again: `no`, `always`, `unless-stopped`, `on-failure` or `on-failure:N`. Not after the machine was restarted. |
+            | `--health-cmd LINE` | A shell command that tells whether the program works, in place of the image's own check |
+            | `--health-interval`, `--health-timeout`, `--health-start-period`, `--health-start-interval`, `--health-retries` | When and how often to check, such as `30s` |
+            | `--no-healthcheck` | Don't check |
+            | `--stop-signal S`, `--stop-timeout SECONDS` | How `stop` asks it to end, and how long it waits |
+            | `-l`, `--label K=V` | A note of your own, shown by `inspect` |
+            | `--platform linux/amd64` or `linux/arm64` | The kind of processor the image is for. Another than yours runs in an [emulator](containers.md#images-for-another-processor). |
+            | `--security-opt no-new-privileges` | Keep programs from gaining rights. The only value it takes. |
+            | `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md). `-` reads the input. |
+
+            ## Container commands
+
+            | Command | What it does |
+            | --- | --- |
+            | `ps [-a] [-q] [--json or --yaml]` | List what runs. `-a` adds what doesn't, `-q` prints only IDs. |
+            | `start [-a] NAME ...` | Start stopped containers again, in the background. `-a` stays with one and prints its output. |
+            | `restart [-t SECONDS] NAME ...` | Stop them and start them again |
+            | `stop [-t SECONDS] NAME ...` | Ask the program to end, and end it after 10 seconds or `-t` |
+            | `kill [-s SIGNAL] NAME ...` | Send a signal, by default `KILL` |
+            | `rm [-f] [-v] NAME ...` | Delete containers. `-f` stops them first, `-v` also deletes their volumes without a name. |
+            | `logs [-f] NAME` | Print the output so far. `-f` goes on with what follows. |
+            | `exec [OPTIONS] NAME COMMAND ...` | Run another command inside |
+            | `top NAME` | List the processes inside |
+            | `wait NAME ...` | Wait until they end, and print their exit codes |
+            | `inspect [--yaml] NAME` or `inspect [--yaml] IMAGE` | Print all that is known, as JSON or YAML |
+            | `pause NAME ...`, `unpause NAME ...` | Freeze the processes, and let them go on |
+            | `events [--since TIME] [--until TIME] [--filter KEY=VALUE] [--json]` | Print what happens to containers, sandboxes, images, networks and volumes, as it happens. See [Watch what happens](containers.md#watch-what-happens). |
+
+            `exec` takes `-i`, `-t`, `-e`, `-w` and `-u` as `run` does. For containers it also takes `-d`; for sandboxes it doesn't.
+
+            ## Networks and volumes
+
+            Containers in a network of your own find each other by name, and containers outside don't reach them.
+
+            | Command | What it does |
+            | --- | --- |
+            | `network ls [-q] [--json or --yaml]` | List your networks |
+            | `network create NAME ...`, `network rm NAME ...` | Make them, and delete those that no container uses |
+            | `volume ls [-q] [--json or --yaml]` | List the volumes, and who uses them |
+            | `volume create NAME ...`, `volume rm NAME ...` | Make them, and delete those that no container uses, with all in them |
+
+            ## Compose commands
+
+            [Run a Compose project](compose.md) explains them. Options of `compose` itself go before its command: `bloodman compose -p shop ps`.
+
+            | Option of `compose` | Meaning |
+            | --- | --- |
+            | `-f`, `--file FILE` | The Compose file. Can be given more than once. |
+            | `-p`, `--project-name NAME` | The project's name. By default that in the file, or the directory's. |
+            | `--profile NAME` | Take in the services with this profile too |
+            | `--env-file FILE`, `--project-directory DIR` | The variables in place of `.env`, and where relative paths start |
+
+            | Command | What it does |
+            | --- | --- |
+            | `up [-d] [SERVICE ...]` | Make and start what is missing or has changed. Also takes `--wait`, `--wait-timeout`, `--scale SERVICE=N`, `--build`, `--no-build`, `--force-recreate`, `--no-recreate`, `--no-deps`, `--no-start`, `--pull always`, `missing` or `never`, `--remove-orphans`, `-t`, `--abort-on-container-exit`, `--exit-code-from SERVICE` and `--no-log-prefix`. |
+            | `down [-v] [--rmi all or local] [--remove-orphans] [-t SECONDS] [SERVICE ...]` | End and delete the containers and networks, with `-v` the volumes too. `--rmi all` deletes the images, `local` only those that were built and have no name in the file. |
+            | `ps [-a] [-q] [--services] [--json or --yaml]` | List its containers |
+            | `logs [-f] [--tail N] [--no-log-prefix] [SERVICE ...]` | Print what they said |
+            | `exec [OPTIONS] SERVICE COMMAND ...` | Run another command in a service. `-T` goes without a terminal, `--index N` picks one of several. |
+            | `run [--rm] [-d] [OPTIONS] SERVICE [COMMAND ...]` | Run a command in a new container of the service, without its ports unless you give `--service-ports` |
+            | `create`, `start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `top` | As for containers, for all services or those you name |
+            | `build [--no-cache] [--pull] [-q] [--build-arg K=V] [SERVICE ...]` | Make the images of services that have `build:` |
+            | `push [SERVICE ...]` | Send those to their registry, if the file names them |
+            | `pull [SERVICE ...]` | Download the images of the others |
+            | `port SERVICE PORT[/udp]` | Print where a port of the service is open out here |
+            | `config [--json] [-q]` | Print the files put together. `--services`, `--volumes`, `--networks`, `--images` and `--profiles` list names. |
+            | `ls [-a] [-q] [--json or --yaml]` | List the projects on this machine |
+            | `version [--short]` | Print the version, which is that of Bloodman |
+
+            ## Sandbox commands
+
+            | Command | What it does |
+            | --- | --- |
+            | `sandbox run [OPTIONS] IMAGE [COMMAND ...]` | Make a sandbox and run a command in it |
+            | `sandbox allow NAME HOST ...` | Let it reach more hosts, at once |
+            | `sandbox log [--json or --yaml] NAME` | What it reached, and what it was refused |
+            | `sandbox help` | Print this list |
+
+            | Option of `sandbox run` | Meaning |
+            | --- | --- |
+            | `--name`, `--rm`, `-d`, `-e`, `-w`, `-u`, `-l` | As for `run` |
+            | `-i`, `-t` | Accepted, and not needed: a sandbox uses your terminal when there is one |
+            | `--workspace DIR[:ro]` | The directory to share, by default the current one. `none` shares nothing. |
+            | `--share-git` | Let it change the project's `.git`, which is read-only otherwise |
+            | `--allow HOST[:PORT]` | A host it may reach, `*.example.com`, or `dev`. Can be given more than once. |
+            | `--key NAME` | `anthropic`, `openai`, or `NAME=HOST,HEADER,VARIABLE`. Can be given more than once. |
+            | `--memory SIZE` | By default half of the machine's, and at most 4 GB. At least `256m`. |
+            | `--cpus N` | A whole number. By default all, and at most 4. |
+            | `--kernel FILE` | The kernel to boot. By default the newest in `/boot` that has modules. Without root, it has to be a file you can read. |
+            | `--file FILE` | Take the image, the command and these options from a [YAML or JSON file](files.md#sandboxes). `-` reads the input. |
+
+            `dev` stands for these hosts:
+
+            ```text
+            github.com  *.github.com  *.githubusercontent.com
+            registry.npmjs.org  registry.yarnpkg.com
+            pypi.org  files.pythonhosted.org
+            crates.io  index.crates.io  static.crates.io
+            proxy.golang.org  sum.golang.org  rubygems.org
+            deb.debian.org  security.debian.org
+            archive.ubuntu.com  security.ubuntu.com  ports.ubuntu.com
+            dl-cdn.alpinelinux.org  cdn.alpinelinux.org
+            ```
+
+            ## Commands for agents
+
+            [Let an agent use Bloodman](operate.md) explains them.
+
+            | Command | What it does |
+            | --- | --- |
+            | `mcp --workspace DIR[:ro] [OPTIONS]` | Offer sandboxes as tools, over the Model Context Protocol |
+            | `skill` | Print what an agent should know, as a skill file |
+            | `guide [TOPIC [SECTION]]` | Print this documentation, in the version that fits the program. Alone it is an overview for agents, and `guide list` has the topics. `guide commands run` prints one part of a page. |
+
+            | Option of `mcp` | Meaning |
+            | --- | --- |
+            | `--workspace DIR[:ro]` | The directory that every sandbox shares, or `none`. Has to be given. |
+            | `--allow`, `--key`, `--memory`, `--cpus`, `--kernel` | As for `sandbox run`, for every sandbox |
+            | `--image NAME` | An image the agent may use, or the start of one and a `*`. Can be given more than once. By default any image of Docker Hub. |
+            | `--max N` | How many sandboxes there may be. By default 4. |
+
+            ### JSON
+
+            `ps`, `images` and `sandbox log` print one JSON array with `--json`. `inspect` always prints JSON, unless you ask for YAML.
+
+            With `--json` before the command, as in `bloodman --json stop web`, other commands answer so too:
+
+            | Command | Prints |
+            | --- | --- |
+            | `ps`, `images`, `events`, `network ls`, `volume ls`, `sandbox log`, `compose ps`, `compose ls`, `compose config` | The same as with `--json` after them |
+            | `run -d`, `create`, `start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `wait`, `sandbox run -d`, `sandbox allow` | For each container one line, an object with the fields of `ps`: how it is now. After `rm`, `status` is `removed`. |
+            | `pull`, `push`, `tag` | For each image one line, an object with the fields of `images` |
+            | `rmi`, `network create`, `network rm`, `volume create`, `volume rm` | For each one line, an object with `kind`, `name` and `status`, which is `created` or `removed` |
+            | `guide`, `--version` | An object with the text, or the version |
+
+            `run` without `-d`, `exec` and `logs` print what the program prints, unchanged. Commands that are not in this table print their usual text.
+
+            With `--yaml`, all four print the same facts as YAML. `inspect --yaml` prints one document for each name.
+
+            | Command | Fields of each entry |
+            | --- | --- |
+            | `ps --json` | `id`, `name`, `kind` (`container` or `sandbox`), `image`, `command`, `status` (`created`, `running`, `paused` or `exited`), `exit_code`, `ports`, `labels`, `created` |
+            | `images --json` | `id`, `name`, `digest`, `layers`, `size_bytes`, `pulled` |
+            | `sandbox log --json` | `time`, `verdict` (`allow`, `deny` or `key`), `target` |
+
+            ### Failures
+
+            A failure says what happened, and where it helps, what was found and which command helps:
+
+            ```text
+            bloodman: the container web does not run
+              now:  web is exited (code 137), from docker.io/library/alpine:latest
+              next: bloodman start web
+              next: bloodman logs web
+            ```
+
+            With `--json` before the command, the last line of the error output is an object. Progress and warnings may stand before it.
+
+            | Field | Meaning |
+            | --- | --- |
+            | `ok` | Always `false` |
+            | `error` | The kind of failure, as a word from the list below |
+            | `message` | The sentence |
+            | `command`, `exit_code` | Which command failed, and the [code](#exit-codes) it ended with |
+            | `state` | What was found, where that helps: the container with the fields of `ps`, the containers that there are, or `similar` words |
+            | `next` | Commands that help. They may be none. |
+            | `guide` | The command that prints the part of this page to read |
+
+            If `run` or `exec` end with a code and no such line, it is the program's own.
+
+            | `error` | Meaning |
+            | --- | --- |
+            | `bad_usage`, `unknown_command`, `unknown_option`, `unknown_topic` | The command line is wrong |
+            | `bad_file`, `file_not_found` | The same for a YAML file, a Compose file or a Dockerfile |
+            | `container_not_found`, `image_not_found`, `network_not_found`, `volume_not_found` | There is none of that name here. For an image of a registry, it may also need a login. |
+            | `ambiguous_name` | The start of an ID fits more than one |
+            | `name_taken`, `port_taken`, `in_use`, `busy` | Something else has it or uses it now |
+            | `not_running`, `already_running`, `still_running`, `not_a_sandbox` | The container is not in the state that the command needs |
+            | `program_not_found`, `program_not_runnable` | The program for the container is not in it, or can't be run |
+            | `program_missing`, `setup_missing` | This machine lacks something that Bloodman needs, and the message names it |
+            | `login_needed`, `registry_failed`, `wrong_platform` | The registry wants a login, didn't answer as it should, or has no image for this processor |
+            | `sandbox_failed`, `machine_failed` | The virtual machine did not start |
+            | `download_failed`, `upgrade_failed`, `not_upgradable` | `upgrade` could not reach the releases, could not install the new one, or this program was installed in another way |
+            | `failed` | Anything else: read `message` |
+
+            The words stay the same from one version to the next, and there may be new ones. `message` may change. Under `bloodman oci`, failures look as those of `runc`.
+
+            ## Machine commands
+
+            Only [on a Mac](mac.md#the-machine-for-containers), for the virtual machine that containers run in.
+
+            | Command | Does |
+            | --- | --- |
+            | `bloodman machine status` | Shows its state, size and shared directories |
+            | `bloodman machine start [--cpus N] [--memory SIZE] [--share DIR]...` | Starts it, and keeps what you chose for the next time |
+            | `bloodman machine stop` | Ends its containers and switches it off |
+            | `bloodman machine shell [COMMAND]` | A shell or a command in it |
+            | `bloodman machine rm --force` | Deletes it, with its images, containers and volumes |
+
+            ## Upgrade
+
+            | Command | Does |
+            | --- | --- |
+            | `bloodman upgrade` | Gets the newest release in place of this program, as [Install](install.md#upgrade) explains. Never an older version. |
+            | `bloodman upgrade --check` | Only says whether there is a newer one |
+            | `bloodman upgrade --no-packages` | On Linux, installs no missing tools and leaves the AppArmor profile alone |
+
+            With `--json` before it, `bloodman upgrade` prints an object with `version`, which is the one installed now, `latest`, and `upgraded`.
+
+            ## OCI commands
+
+            Written `bloodman oci COMMAND`, or `bloodman-runc COMMAND` through a link of that name.
+
+            | Command | What it does |
+            | --- | --- |
+            | `create [--bundle DIR] [--pid-file FILE] [--console-socket PATH] ID` | Make a container, without starting its program |
+            | `start ID` | Start the program of a created container |
+            | `run [--bundle DIR] [--detach] ID` | Both at once, and delete it at the end |
+            | `exec [--process FILE] [--tty] [--detach] [--env K=V] [--cwd DIR] [--user UID[:GID]] ID COMMAND ...` | Run another command inside |
+            | `state ID` | Print its state, as JSON |
+            | `list [--format json] [--quiet]` | List containers |
+            | `kill [--all] ID [SIGNAL]` | Send a signal, by default `TERM` |
+            | `delete [--force] ID` | Delete a stopped container. `--force` ends it first. |
+            | `pause ID`, `resume ID` | Freeze the processes, and let them go on |
+            | `ps [--format json] ID` | List the processes inside |
+            | `update --resources FILE ID` | Change its limits |
+            | `spec [--bundle DIR]` | Write an example `config.json` |
+            | `features` | Print what the runtime can do, as JSON |
+
+            Before the command you can give `--root DIR` for its state (by default `/run/bloodman`), `--log FILE`, and `--log-format text` or `json`.
+
+            ## Environment variables
+
+            | Variable | Used for |
+            | --- | --- |
+            | `BLOODMAN_DATA` | The data directory, when there is no `--data` |
+            | `DOCKER_CONFIG` | Where to find `config.json` with the logins of `docker login`. By default `~/.docker`. |
+            | `HTTPS_PROXY`, `NO_PROXY` | Your own proxy, if your machine needs one. Used for downloads and for what sandboxes send. |
+            | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The keys for `--key anthropic` and `--key openai` |
+
+            If you use `sudo`, it drops most variables. `sudo -E` keeps them.
+
+            ## Exit codes
+
+            `run` and `exec` end with the exit code of the program inside. Bloodman adds these of its own:
+
+            | Code | Meaning |
+            | --- | --- |
+            | 1 | The command failed, or its command line was wrong |
+            | 125 | The same for `run` and `create` |
+            | 126 | The program is there but can't be run |
+            | 127 | The program was not found |
+            | 128 + N | The program was ended by signal N, such as 137 for `KILL` |
+
+            """,
+        "containers" => """
+            ---
+            title: Containers
+            description: "Run images, publish ports, keep data and look inside."
+            order: 20
+            group: Use Bloodman
+            ---
+
+            # Containers
+
+            If you know Docker's commands, you know most of these. They work with or without root, and [Install](install.md#without-root) says what the second needs.
+
+            On Linux, without root is the better choice where it works: a program that gets out of a container then has your rights, and [not root's](security.md#without-root). Root and each user have their own images and containers, and don't see each other's. So stay with one way, and if you choose root, put `sudo` before every command here.
+
+            ## Run a service
+
+            This starts nginx in the background and opens it on port 8080 of your machine:
+
+            ```console
+            $$ bloodman run -d --name web -p 8080:80 nginx
+            393a48157f066c241dba6caa6878892bbf1502502e939767beda18584ce0f719
+            $$ curl -s localhost:8080 | head -4
+            <!DOCTYPE html>
+            <html>
+            <head>
+            <title>Welcome to nginx!</title>
+            ```
+
+            See what runs, read its output, and run a command in it:
+
+            ```console
+            $$ bloodman ps
+            ID            IMAGE                                 COMMAND                   STATUS        KIND       PORTS                 NAME
+            393a48157f06  nginx:latest                          /docker-entrypoint.sh ng  running       container  8080:80               web
+            $$ bloodman logs -f web
+            $$ bloodman exec -it web sh
+            ```
+
+            Stop it and remove it:
+
+            ```bash
+            bloodman stop web
+            bloodman rm web
+            ```
+
+            `rm -f` does both at once. A stopped container keeps its files, and `bloodman start web` goes on with them.
+
+            ## Images for another processor
+
+            Bloodman takes the image for your own kind of processor. `--platform` asks for the other one:
+
+            ```bash
+            bloodman run --rm --platform linux/amd64 alpine uname -m
+            ```
+
+            There are `linux/amd64`, for Intel and AMD, and `linux/arm64`. If an image isn't made for your processor and the other kind runs on your machine, Bloodman takes that and says so.
+
+            - **An emulator runs these programs**, much slower than your own kind. On a Mac, Bloodman [installs it](mac.md#images-for-intel-processors). On Linux, install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
+            - **Both can be here under one name.** The name alone means the one for your processor.
+            - **An image you built** is only for the processor you built it for. `run --platform` with another one refuses, and doesn't look for the name in a registry, where it may be somebody else's.
+            - **On a Mac, `sudo` and other programs that change the user** gain no rights in such a container. Start it with `--user root` instead.
+            - **Some programs don't work in the emulator**, such as debuggers, and others that look closely at the system.
+            - **Sandboxes** run only images for your own processor.
+
+            ## Work in a container
+
+            Use `-it` for a shell, and `--rm` to delete the container when you leave:
+
+            ```bash
+            bloodman run --rm -it alpine sh
+            ```
+
+            Any command after the image replaces the image's own. The exit code of that command becomes the exit code of `bloodman run`.
+
+            ## Share files
+
+            `-v` shows a directory of your machine inside the container. Start its path with `/` or `.`, and add `:ro` to keep it from being changed:
+
+            ```console
+            $$ bloodman run --rm -v .:/work:ro -w /work alpine touch x
+            touch: x: Read-only file system
+            ```
+
+            A name in place of a path, such as `cache` rather than `./cache`, makes a volume that Bloodman keeps for you, in `volumes` in [its own directory](how-it-works.md#where-things-are). It outlives the containers that use it:
+
+            ```console
+            $$ bloodman run --rm -v cache:/c alpine sh -c 'echo hi > /c/f'
+            $$ bloodman run --rm -v cache:/c alpine cat /c/f
+            hi
+            ```
+
+            ## Connect to the network
+
+            | Option | The container gets |
+            | --- | --- |
+            | `--network bridge` | An address of its own in `10.213.0.0/16` and a way out to the internet. This is the default. |
+            | `--network none` | Only its own loopback |
+            | `--network host` | Your machine's network, unseparated |
+            | `--network NAME` | A network that you made, with names between its containers |
+
+            `-p 8080:80` opens port 80 of the container as port 8080 on every address of your machine. `-p 127.0.0.1:8080:80` opens it to programs on your machine only. Ports are TCP, and publishing needs the bridge or a network of your own. A container serves at most 1000 connections to its ports at a time, and more wait.
+
+            Without root, Linux lets you publish only ports from 1024 up. Bridge networks then need the program `pasta`, from the package `passt`. Without it, `none` and `host` still work.
+
+            Other machines reach only published ports. New connections from them to a container's own address are dropped.
+
+            In a network of your own, containers find each other by name, and containers outside don't reach them:
+
+            ```bash
+            bloodman network create shop
+            bloodman run -d --name db --network shop redis:alpine
+            bloodman run --rm --network shop redis:alpine redis-cli -h db ping
+            ```
+
+            Containers on the default bridge can reach each other by address. There is no lookup by name there. To find an address, look for `ip` in `bloodman inspect NAME`. To give another container a name for it, start that one with `--add-host db:10.213.0.5`.
+
+            ## Set limits
+
+            ```bash
+            bloodman run --rm --memory 512m --cpus 1.5 --pids-limit 200 alpine sh
+            ```
+
+            `--memory` takes `k`, `m` or `g`, and leaves no swap beyond it. Without `--pids-limit` a container can have 2048 processes. Without the others it can use what the machine has.
+
+            Without root, limits need cgroup v2 and your own systemd session, which most distributions have. If they are missing, Bloodman warns you and starts the container without limits.
+
+            ## Take privileges away
+
+            ```bash
+            bloodman run --rm -u 1000 --read-only --cap-drop ALL \\
+              --security-opt no-new-privileges alpine id
+            ```
+
+            Each container already starts with 14 of Linux's capabilities and a filter on system calls. These options narrow it further. `--cap-add` gives a single capability back, and `--device /dev/fuse` a single device.
+
+            > [!CAUTION]
+            > `--privileged` takes nearly all of these protections away and gives the container every device. Root in such a container can take over your machine.
+
+            ## Use images
+
+            ```console
+            $$ bloodman pull node:22 ghcr.io/owner/tool:1.2
+            $$ bloodman images
+            IMAGE                                         ID            LAYERS  SIZE
+            docker.io/library/alpine:latest               846446f1570e  1       4 MB
+            docker.io/library/node:22                     d20e0f18835b  8       390 MB
+            $$ bloodman rmi node:22
+            ```
+
+            A name without a registry means Docker Hub, and one without a tag means `latest`. `name@sha256:...` pins an exact image. Every download is checked against its digest.
+
+            `run` only downloads an image that isn't there yet. Use `pull` to get a newer one.
+
+            **Private registries** want a login: `bloodman login ghcr.io`. [Where logins are kept](build.md#where-logins-are-kept) also says how to use those of `docker login`.
+
+            [Build and push images](build.md) makes your own.
+
+            ## Keep the options in a file
+
+            A long command is easier to keep as a file, in the words that Compose uses for a service:
+
+            ```bash
+            bloodman run -d --file web.yaml
+            ```
+
+            [Describe it in a file](files.md) lists what can be in it. For several containers that belong together, see [Run a Compose project](compose.md).
+
+            ## Check that it works
+
+            Many images say how to find out whether their program works, and Bloodman does so. You can also give a check of your own:
+
+            ```bash
+            bloodman run -d --name web --health-cmd 'wget -q -O /dev/null http://127.0.0.1/' --health-interval 10s nginx:alpine
+            ```
+
+            `bloodman ps` shows `starting`, `healthy` or `unhealthy`. After three failures in a row, or `--health-retries`, a container counts as unhealthy. It goes on running, and `--restart` doesn't start it again for that. `--no-healthcheck` turns off the check of the image.
+
+            ## Watch what happens
+
+            `bloodman events` prints a line when a container is made, starts, ends, or changes its health, and when images, networks and volumes come and go. `--since` adds what was before, and `--until now` stops there:
+
+            ```console
+            $$ bloodman events --since 10m --until now --filter container=web
+            2027-01-01T13:40:02.101Z container create 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
+            2027-01-01T13:40:02.168Z container start 3f2a9c1be07d (image=docker.io/library/nginx:alpine, name=web)
+            2027-01-01T13:40:12.240Z container health 3f2a9c1be07d (health=healthy, image=docker.io/library/nginx:alpine, name=web)
+            ```
+
+            Filters are `container`, `event`, `kind`, `image` and `label`. The actions are `create`, `start`, `die`, `stop`, `kill`, `restart`, `pause`, `unpause`, `health` and `destroy`, and `pull` and `delete` for images. `--json` prints a JSON object on each line.
+
+            No daemon is needed for this: every command writes what it did into a file, which keeps the last 4 to 8 MB.
+
+            ## After a restart
+
+            Bloodman has no daemon, so nothing starts containers again when the machine reboots. When only the program ends, `--restart always` or `--restart on-failure` starts it again. After a reboot, use `bloodman start NAME` or `bloodman restart NAME`, or a systemd unit that runs `bloodman run` in the foreground.
+
+            """,
+        "sandboxes" => """
+            ---
+            title: Sandboxes
+            description: "A virtual machine for one project, with a list of hosts it may reach."
+            order: 30
+            group: Use Bloodman
+            ---
+
+            # Sandboxes
+
+            A sandbox is an image in a virtual machine of its own. It is made for programs such as AI agents, which choose for themselves what to install and run. The program can do anything it likes inside, and sees two things of yours: one directory, and the hosts you allow.
+
+            ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](images/sandbox.svg)
+
+            ## Start one
+
+            Sandboxes need a few more tools than containers. [Install](install.md) lists them. On Linux, sandboxes work with or without root, as [containers](containers.md) do. Without root:
+
+            - **The kernel has to be a file you can read.** Ubuntu, for one, keeps its kernels for root only. [Make a copy](install.md#sandboxes-without-root), and add `--kernel FILE` to the commands below that start with `bloodman sandbox run`.
+            - **You should be in the group [`kvm`](install.md#sandboxes-without-root).** Otherwise the sandbox runs on an emulated processor, which is slow.
+            - **You can share only directories that belong to you.**
+
+            Go to the project you want to share, and start a shell:
+
+            ```bash
+            cd ~/my-project
+            bloodman sandbox run -it --name work --allow dev node:22 bash
+            ```
+
+            You are root in a fresh Linux machine, in a directory with the same path as on yours. Files you write there appear on your machine at once, and belong to the owner of the directory.
+
+            When the command ends, the sandbox stops and keeps its files. Go on with it later, or delete it:
+
+            ```bash
+            bloodman start work
+            bloodman exec -it work bash
+            bloodman rm -f work
+            ```
+
+            `ps`, `logs`, `exec`, `stop`, `start`, `rm` and `inspect` work for sandboxes as they do for containers. Use `-d` to start one and leave it running, and `--rm` to delete it when its command ends.
+
+            ## Choose what it can reach
+
+            A new sandbox reaches nothing. Each `--allow` opens one thing:
+
+            | You write | It may reach |
+            | --- | --- |
+            | `--allow example.com` | That host, on ports 443 and 80 |
+            | `--allow example.com:8443` | That host, on that port only |
+            | `--allow '*.example.com'` | Every host below `example.com`, but not `example.com` itself |
+            | `--allow dev` | GitHub, and the registries of npm, Yarn, PyPI, crates.io, Go, RubyGems, Debian, Ubuntu and Alpine |
+
+            You can open more while the sandbox runs, with no restart:
+
+            ```bash
+            bloodman sandbox allow work docs.example.net
+            ```
+
+            The log shows every attempt, so you can see what a program wanted and didn't get:
+
+            ```console
+            $$ bloodman sandbox log work
+            2027-01-01T02:53:09.858088101Z deny example.org:80
+            2027-01-01T02:53:10.161756781Z deny cdn.alpinelinux.org:443
+            ```
+
+            There is no command to take a host away again. To do that, remove the sandbox and start a new one.
+
+            ### Programs must use the proxy
+
+            The only way out is a proxy on your machine, and Bloodman sets `HTTP_PROXY` and `HTTPS_PROXY` inside to point to it. curl, git, pip and npm follow those variables. A program that ignores them has no network at all, and the small `wget` in Alpine and BusyBox fails on `https` addresses. Use `curl` instead.
+
+            Names that lead to your machine or your local network are refused, even when they are on the list. To let a sandbox reach something there, allow its IP address: `--allow 192.168.1.20:8080`.
+
+            ## Keep API keys outside
+
+            With `--key`, a program can use an API without ever holding its key:
+
+            ```bash
+            export ANTHROPIC_API_KEY=...
+            bloodman sandbox run -it --name work --allow dev --key anthropic node:22 bash
+            ```
+
+            Inside, the program finds a placeholder and an address on the proxy:
+
+            ```console
+            $$ env | grep ANTHROPIC
+            ANTHROPIC_BASE_URL=http://bloodman.internal:3128/anthropic
+            ANTHROPIC_API_KEY=kept-outside-the-sandbox
+            ```
+
+            It sends its requests to that address, and the proxy adds the real key and passes them on. The API's host does not need an `--allow`.
+
+            | You write | Key is read from | Goes to |
+            | --- | --- | --- |
+            | `--key anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
+            | `--key openai` | `OPENAI_API_KEY` | `api.openai.com` |
+            | `--key NAME=HOST,HEADER,VARIABLE` | `VARIABLE` | `HOST`, with the key in `HEADER` |
+
+            For another API, name the three parts. An API that wants `Authorization: Bearer ...` is written like this:
+
+            ```bash
+            export ACME_KEY=...
+            bloodman sandbox run -it --key "acme=api.acme.dev,Authorization: Bearer,ACME_KEY" alpine sh
+            ```
+
+            The program inside then uses `ACME_BASE_URL`.
+
+            Bloodman saves the name of the variable and never the key, so the variable must be set again when you `start` the sandbox. If you use `sudo`, write `sudo -E`, or `sudo` drops it.
+
+            ## Choose what it shares
+
+            | Option | The sandbox sees |
+            | --- | --- |
+            | none | The current directory, and can change it |
+            | `--workspace DIR` | `DIR` instead |
+            | `--workspace DIR:ro` | `DIR`, without being able to change it |
+            | `--workspace none` | Nothing of yours |
+            | `--share-git` | The project's `.git` too, and can change it. See below. |
+
+            System directories such as `/`, `/etc` and `/usr` can't be shared as a whole.
+
+            ### Your Git data is protected
+
+            Git runs hooks, and commands named in its settings, even for `git status`. A program that could change them could run commands on your machine. So the project's `.git` is read-only for the sandbox, also when it has another name or is a bare repository, and so are the hook directories, included settings and submodules that it names inside the project.
+
+            Git still works inside. What it changes, such as new commits, goes to the sandbox's own disk and stays there when the sandbox stops. [Run an AI agent](agents.md#when-it-is-done) shows how to get the commits out.
+
+            `--share-git` turns the protection off. Use it only for programs you trust.
+
+            > [!CAUTION]
+            > Everything else in the directory can be changed, and runs with your rights if you run it later. Look at scripts, Makefiles, package files and editor settings before you use them.
+
+            Two cases are only reported, not prevented:
+
+            - **The sandbox makes a new Git repository in the project.** When it stops, Bloodman names it. Don't use Git there before you have looked at its `.git/config` and `.git/hooks`.
+            - **Your settings name a hook directory that doesn't exist.** Bloodman warns at the start, because the sandbox could create it. On a Mac this is prevented too.
+
+            ## Keep the settings in a file
+
+            `bloodman sandbox run --file agent.yaml` reads the image, the command, the directory to share and the allowed hosts from a file. See [Describe it in a file](files.md#sandboxes).
+
+            ## Size it
+
+            `--memory` is half of your machine's memory by default, and at most 4 GB. `--cpus` is all of them, and at most 4. The disk can grow to 64 GB and takes only the space it uses.
+
+            A sandbox takes the time from your machine, and puts its clock right within a few seconds after a laptop slept. A time that you set inside doesn't last.
+
+            Reading and writing many small files is slower in the shared directory than on the sandbox's own disk. Keep caches and build output outside the shared directory where you can.
+
+            """,
+        "agents" => """
+            ---
+            title: Run an AI agent
+            description: "Claude Code or another agent in a sandbox, with its API key kept outside."
+            order: 40
+            group: Use Bloodman
+            ---
+
+            # Run an AI agent
+
+            This page sets up Claude Code in a [sandbox](sandboxes.md). To let an agent outside start sandboxes itself, see [Let an agent use Bloodman](operate.md). Any agent works the same way if it runs on Linux, follows the proxy variables, and lets you set the address of its API.
+
+            > [!NOTE]
+            > Tested on a Mac just before version 0.1.0: Claude Code 2.1.358 fixed two bugs in a small project this way, ran its tests and committed. It used a Claude plan, as [below](#use-a-claude-plan). With an `ANTHROPIC_API_KEY` we only tested up to the API's answer that a made-up key is wrong.
+
+            ## Start the sandbox
+
+            From the project the agent should work on. On Linux without root, you may have to add [`--kernel FILE`](sandboxes.md#start-one). With `sudo`, write `sudo -E`, so that it passes on your key.
+
+            ```bash
+            cd ~/my-project
+            export ANTHROPIC_API_KEY=...
+            bloodman sandbox run -d --name agent --allow dev --key anthropic --memory 4g node:22
+            ```
+
+            `--allow dev` opens GitHub and the usual package registries. `--key anthropic` lets the agent use the API while the key stays on your machine.
+
+            ## Install and start the agent
+
+            ```bash
+            bloodman exec agent npm install -g @anthropic-ai/claude-code
+            bloodman exec -it agent claude
+            ```
+
+            The agent starts in your project. The installation stays in the sandbox, so you do this once for each one.
+
+            Don't log in with an account inside. That would put the login in the sandbox, where the agent can read it. Only `--key` keeps a secret outside.
+
+            ### Use a Claude plan
+
+            Without an API key, Claude Code can use your Claude plan. On your machine, `claude setup-token` makes a token for that. Keep it in a variable there, and give the sandbox only a placeholder:
+
+            ```bash
+            export CLAUDE_TOKEN=...
+            bloodman sandbox run -d --name agent --allow dev --key "anthropic=api.anthropic.com,Authorization: Bearer,CLAUDE_TOKEN" --memory 4g node:22
+            bloodman exec agent npm install -g @anthropic-ai/claude-code
+            bloodman exec -it -e CLAUDE_CODE_OAUTH_TOKEN=kept-outside agent claude -p "Fix the failing tests"
+            ```
+
+            The proxy puts the real token into the requests to the API, as it does with a key.
+
+            ## Watch what it reaches
+
+            ```console
+            $$ bloodman sandbox log agent
+            2027-01-01T02:55:18.93463707Z allow registry.npmjs.org:443
+            2027-01-01T02:56:27.342570817Z key POST api.anthropic.com/v1/messages
+            2027-01-01T02:56:31.603118793Z deny api.anthropic.com:443
+            ```
+
+            | Word | Means |
+            | --- | --- |
+            | `allow` | A connection to a host on the list |
+            | `key` | A request that the proxy added your key to |
+            | `deny` | A connection that was refused |
+
+            The `deny` above is normal. Claude Code also tries its API's host directly for side requests, and works without them.
+
+            If the agent needs a site, such as documentation, open it while it runs:
+
+            ```bash
+            bloodman sandbox allow agent docs.example.net
+            ```
+
+            ## When it is done
+
+            The agent's files are in your project already. Its commits are not, because [your Git data is protected](sandboxes.md#your-git-data-is-protected). Look at what it changed:
+
+            ```bash
+            git status
+            git diff
+            ```
+
+            Read scripts and package files with care, because they run when you build. If the sandbox's `bloodman stop` named a new repository, look at that one before you use Git in it.
+
+            Then commit the files yourself, or take the agent's own commits. For that, the sandbox must still run:
+
+            ```bash
+            bloodman exec agent git bundle create - HEAD > /tmp/agent.bundle
+            git fetch /tmp/agent.bundle HEAD
+            git log -p HEAD..FETCH_HEAD
+            git reset FETCH_HEAD
+            ```
+
+            `git reset` moves your branch to the agent's last commit and leaves the files as they are. Use it only if you made no commits of your own meanwhile. Otherwise, commit the files yourself.
+
+            Start a new sandbox for the next piece of work, so that it begins with your latest commits. Delete the old one with `bloodman rm -f agent`. Your project stays, and commits you didn't take are gone.
+
+            ## What can still go wrong
+
+            The sandbox limits what an agent can touch, not what it does with what it has.
+
+            - It can change or delete every file in the project except your Git data. Commit your work first, and you can get it back.
+            - It can send anything it can read to any host you allow. GitHub is in `dev`, and anyone can have an account there. For secret code, allow single hosts instead of `dev`.
+            - It can spend money on your API key. Use a key with a spending limit.
+
+            """,
+        "build" => """
+            ---
+            title: Build and push images
+            description: "Make an image from a Dockerfile and send it to a registry."
+            order: 25
+            group: Use Bloodman
+            ---
+
+            # Build and push images
+
+            Bloodman reads the Dockerfiles you have. If you run Bloodman as root on Linux, put `sudo` before every command here. Images belong to whoever builds them, so [stay with one way](containers.md).
+
+            ## Build
+
+            Here is a small web server in Go, built in one image and run from another that holds nothing else:
+
+            ```dockerfile
+            FROM golang:alpine AS build
+            WORKDIR /src
+            COPY go.mod main.go ./
+            RUN --mount=type=cache,target=/root/.cache CGO_ENABLED=0 go build -o /hello .
+
+            FROM scratch
+            COPY --from=build /hello /
+            EXPOSE 8080
+            ENTRYPOINT ["/hello"]
+            ```
+
+            Build it in its directory, and run it:
+
+            ```bash
+            bloodman build -t hello .
+            bloodman run --rm -p 8080:8080 hello
+            ```
+
+            What the steps print goes to the error output. The image's ID alone goes to the output, so a script can use `id=$$(bloodman build -q .)`.
+
+            **Steps are remembered.** A step that was done before is not done again, unless the files it copies, its arguments or a step above it changed. New times on files alone change nothing. `--no-cache` does everything again, and `bloodman builder prune` forgets it all.
+
+            **Leave files out** with a `.dockerignore`, which works as in Docker.
+
+            **A secret** for one step, such as a token to download private packages, stays out of the image:
+
+            ```dockerfile
+            RUN --mount=type=secret,id=token,env=TOKEN ./download.sh
+            ```
+
+            ```bash
+            bloodman build --secret id=token,src=token.txt -t app .
+            ```
+
+            Don't use `--build-arg` for that: its value can end up in the image.
+
+            ## Push
+
+            Log in once. Bloodman asks for the password without showing it, and checks it with the registry:
+
+            ```bash
+            bloodman login ghcr.io
+            ```
+
+            Without a name it logs in to Docker Hub. Use an access token rather than your password where the registry offers one. In a script, pass it with `--password-stdin`.
+
+            Give the image the name it should have there, and push it:
+
+            ```bash
+            bloodman tag hello ghcr.io/me/hello:1.0
+            bloodman push ghcr.io/me/hello:1.0
+            ```
+
+            Layers that the registry already has are not sent again. `push` prints the digest at the end, with which others can pull exactly this image.
+
+            ### Where logins are kept
+
+            In `logins.json` in Bloodman's data directory, `/var/lib/bloodman` or `~/.bloodman` on a Mac. Only its owner can read the file, but it is **not encrypted**, as with Docker when no keychain is set up. `bloodman logout ghcr.io` removes a login.
+
+            Logins that `docker login` saved in `~/.docker/config.json` work too, for the user Bloodman runs as. With `sudo` that is usually root, so point it at yours with `sudo DOCKER_CONFIG=$$HOME/.docker bloodman push ...`. Logins in a keychain or another credential helper are not read.
+
+            ## What a build may do
+
+            Each `RUN` is a container with the same limits as `bloodman run` gives it. It sees the image so far, and not your machine's files. `COPY` and `ADD` read only the directory you name, and links that lead out of it are not followed out. The same holds for the `Dockerfile` in it; one that you name with `--file` can be anywhere.
+
+            A `RUN` can reach the network, as in Docker. `--network none` turns that off. A Dockerfile can only ask for less: `RUN --network=none` always works, and `RUN --network=host` only when you build with `--network host`.
+
+            `ADD` of a web address is fetched by Bloodman itself, so from your machine's network, as Docker does. It can reach what your machine can reach, such as a server on `localhost`. With `--network none` it is refused.
+
+            [Security and limits](security.md) applies to builds as well: don't build Dockerfiles you don't trust on a machine that matters.
+
+            ## What is supported
+
+            All instructions, several stages, `ARG` before `FROM`, here-documents (`RUN <<EOF`), `ADD` of downloads and of tar archives, and these options:
+
+            | Instruction | Options |
+            | --- | --- |
+            | `COPY` | `--from`, `--chown`, `--chmod` with a number, `--exclude`, `--link` |
+            | `ADD` | `--chown`, `--chmod` with a number, `--exclude`, `--link`, `--checksum` |
+            | `RUN` | `--network`, and `--mount` with the types `cache`, `bind`, `tmpfs` and `secret` |
+
+            The tests build the same Dockerfiles with Docker and compare the images file by file, with owners, permissions and times.
+
+            ### For another kind of processor
+
+            `--platform linux/amd64` builds for x86-64 processors, and `--platform linux/arm64` for ARM:
+
+            ```bash
+            bloodman build --platform linux/amd64 -t me/tool .
+            ```
+
+            Each `RUN` then goes through an [emulator](containers.md#images-for-another-processor), which is slow for compilers. If yours can build for other processors, let it run on your own and copy the result:
+
+            ```dockerfile
+            FROM --platform=$$BUILDPLATFORM golang:alpine AS build
+            ARG TARGETARCH
+            COPY . .
+            RUN GOARCH=$$TARGETARCH go build -o /tool .
+
+            FROM alpine
+            COPY --from=build /tool /tool
+            ```
+
+            The name of an image you build belongs to the last build, whatever it was for.
+
+            ### What is not
+
+            - Images for several kinds of processors at once
+            - Building from a Git address, and `ADD` of one
+            - `RUN --mount=type=ssh`, `--security` and `--device`
+            - `COPY --parents`, and `--chmod` in letters such as `u+x`
+            - Other languages than that of Dockerfiles. A `# syntax=` line is read over.
+            - Sharing the memory of steps between machines (`--cache-from`, `--cache-to`), attestations, and `buildx bake`
+            - `ADD` of archives packed with `xz`, `bzip2` or `zstd` needs that program on your machine
+            - Saving an image to a file, and loading it from one
+
+            """,
+        "files" => """
+            ---
+            title: Describe it in a file
+            description: "Start a container or a sandbox from a YAML or JSON file, and print what runs as YAML."
+            order: 35
+            group: Use Bloodman
+            ---
+
+            # Describe it in a file
+
+            `--file` takes the options of `run`, `create` and `sandbox run` from a YAML or JSON file. The file uses the words that [Compose](https://docs.docker.com/reference/compose-file/services/) has for one service.
+
+            ```yaml
+            image: nginx:$${TAG:-latest}
+            container_name: web
+            ports: ["8080:80"]
+            volumes: ["./site:/usr/share/nginx/html:ro"]
+            environment:
+              LANG: C.UTF-8
+            mem_limit: 256m
+            ```
+
+            ```bash
+            bloodman run -d --file web.yaml
+            ```
+
+            Paths in the file start from the directory the file is in. `--file -` reads the input.
+
+            ## The command line comes first
+
+            Options and a command that you type go before those of the file. Options that can be given more than once, such as `-e` and `-v`, are added to the file's.
+
+            ```bash
+            bloodman run --rm --file web.yaml --name try -m 1g nginx -t
+            ```
+
+            When the file names an image, the words after the options are the command. Otherwise the first of them is the image.
+
+            ## What can be in it
+
+            | Setting | The option it stands for |
+            | --- | --- |
+            | `image`, `command`, `entrypoint` | The image, the command, and `--entrypoint` with its arguments |
+            | `container_name`, `hostname`, `user`, `working_dir` | `--name`, `--hostname`, `--user`, `--workdir` |
+            | `environment`, `env_file`, `labels` | `--env`, `--env-file`, `--label` |
+            | `ports`, `volumes`, `tmpfs`, `devices` | `--publish`, `--volume`, `--tmpfs`, `--device`. The long forms of ports and volumes work too. |
+            | `network_mode`, `extra_hosts`, `dns` | `--network`, `--add-host`, `--dns` |
+            | `mem_limit`, `cpus`, `pids_limit`, `ulimits` | `--memory`, `--cpus`, `--pids-limit`, `--ulimit`. `deploy.resources.limits` works too. |
+            | `restart`, `healthcheck`, `stop_signal`, `stop_grace_period` | `--restart`, the `--health-...` options, `--stop-signal`, `--stop-timeout` |
+            | `cap_add`, `cap_drop`, `security_opt`, `privileged`, `read_only`, `init` | The options of the same names |
+            | `platform` | `--platform` |
+            | `tty`, `stdin_open` | `--tty`, `--interactive` |
+
+            Bloodman refuses a setting it doesn't know or can't do yet, so a misspelled limit doesn't pass unnoticed. Settings that start with `x-` are yours and are left alone, and so is `expose`.
+
+            A whole Compose file, with `services:`, is for [`bloodman compose`](compose.md).
+
+            ## Variables
+
+            `$$NAME` and `$${NAME}` become the value of a variable. Write `$$$$` for a dollar.
+
+            | Form | Meaning |
+            | --- | --- |
+            | `$${NAME:-word}` | `word` when the variable is missing or empty |
+            | `$${NAME:?why}` | Stop with the message `why` when it is missing or empty |
+            | `$${NAME:+word}` | `word` when it has a value, and nothing otherwise |
+
+            Without the colon, an empty variable counts as one that is there. If you use `sudo`, it removes most variables, so pass them on with `sudo NAME=value bloodman ...`. A `.env` file is read only for [projects](compose.md).
+
+            ## Sandboxes
+
+            What only a sandbox has stands under `x-bloodman`:
+
+            ```yaml
+            image: node:24-alpine
+            command: npm test
+            x-bloodman:
+              workspace: .
+              allow: [dev, api.example.com]
+              keys: [anthropic]
+            ```
+
+            ```bash
+            bloodman sandbox run --file agent.yaml
+            ```
+
+            | Setting | The option it stands for |
+            | --- | --- |
+            | `workspace` | `--workspace`. Without it, a sandbox shares the directory you are in, not the file's. |
+            | `allow`, `keys` | `--allow`, `--key` |
+            | `share_git`, `kernel` | `--share-git`, `--kernel` |
+
+            If the file is in the directory that the sandbox shares, as in the example, the sandbox can read it but not change it. Otherwise it could open more hosts for itself the next time. This holds only for a sandbox started from that file. Another one that shares the same directory can change it, so read the file again after that, or keep it elsewhere.
+
+            Of the other settings, a sandbox takes `image`, `command`, `container_name`, `environment`, `labels`, `user`, `working_dir`, `mem_limit`, `cpus`, `tty` and `stdin_open`. `bloodman run` refuses a file with `x-bloodman`, so what you meant for a sandbox never runs as an ordinary container.
+
+            > [!WARNING]
+            > The file decides which directory is shared, which hosts are open and which keys are used. Read a file from someone else before you start it, as you would a script.
+
+            ## Print YAML
+
+            `ps`, `images`, `inspect` and `sandbox log` print YAML with `--yaml`. It says the same as [their JSON](commands.md#json). The start of an answer:
+
+            ```console
+            $$ bloodman images --yaml
+            ---
+            - id: sha256:4b7ce07002c6...
+              name: docker.io/library/alpine:latest
+            ```
+
+            """,
+        "compose" => """
+            ---
+            title: Run a Compose project
+            description: "Start several containers that belong together from a Compose file, with names between them."
+            order: 37
+            group: Use Bloodman
+            ---
+
+            # Run a Compose project
+
+            `bloodman compose` starts the services of a [Compose file](https://docs.docker.com/reference/compose-file/), each in containers of its own, and ends them together. Most files made for Docker Compose work as they are.
+
+            ```yaml
+            # compose.yaml
+            services:
+              site:
+                image: wordpress
+                ports: ["8080:80"]
+                environment: {WORDPRESS_DB_HOST: db, WORDPRESS_DB_USER: wp, WORDPRESS_DB_PASSWORD: "$${PASSWORD}", WORDPRESS_DB_NAME: wp}
+                depends_on:
+                  db: {condition: service_healthy}
+              db:
+                image: mariadb:11
+                environment: {MARIADB_RANDOM_ROOT_PASSWORD: 1, MARIADB_DATABASE: wp, MARIADB_USER: wp, MARIADB_PASSWORD: "$${PASSWORD}"}
+                volumes: ["db:/var/lib/mysql"]
+                healthcheck: {test: [CMD, healthcheck.sh, --connect, --innodb_initialized], interval: 2s, retries: 30}
+            volumes:
+              db:
+            ```
+
+            ```bash
+            echo PASSWORD=change-me > .env
+            bloodman compose up -d
+            bloodman compose ps
+            bloodman compose logs -f site
+            bloodman compose down
+            ```
+
+            `up` without `-d` stays and shows what the containers print. Ctrl-C ends them, and a second Ctrl-C ends them at once. `up` again makes only those containers anew whose settings or image have changed. `down` keeps the volumes, unless you give `-v`. It never deletes volumes or networks that were made for another project or by hand.
+
+            All commands are listed under [Commands](commands.md#compose-commands).
+
+            ## Services you build yourself
+
+            With `build:`, Bloodman makes the image of a service from a [Dockerfile](build.md):
+
+            ```yaml
+            services:
+              app:
+                build: ./app
+                ports: ["3000:3000"]
+            ```
+
+            `up` builds the image when it is missing. After a change to the code, use `up --build`, or `compose build` to build without starting. Only services whose image came out different are made anew.
+
+            If such a service also has `image:`, that becomes the name of what is built, and `compose push` sends it to its registry. Docker looks for that name in the registry first. Bloodman always builds it, so that you don't get somebody else's image of the same name.
+
+            `build:` takes `context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `tags`, `labels`, `network`, `extra_hosts`, `no_cache`, `pull`, and one of `platforms`. Without `platforms`, it builds for the `platform` of the service.
+
+            ## Names between services
+
+            Each project has a network of its own, in which a service is found under its name, such as `db` above. Containers outside that network can't reach it. With `networks:` you can divide a project further, and give a service more names with `aliases`.
+
+            Docker answers names with a server of its own. Bloodman writes them into `/etc/hosts` of each container and keeps them up to date. A program that asks a name server directly, past `/etc/hosts`, doesn't find them. nginx does so when it has a `resolver` setting.
+
+            ## Files and variables
+
+            - Bloodman looks for `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml` here, and then in the directories above. A `compose.override.yaml` beside it goes on top.
+            - `--file` names other files. With several, each goes on top of the one before.
+            - `.env` in the project's directory sets variables for the files. Those of your shell count more. If you use `sudo`, it removes most of them, so write `sudo NAME=value bloodman compose up`.
+            - `bloodman compose config` prints what it all comes to, with passwords in clear text.
+
+            ## What a service can have
+
+            Everything in [Describe it in a file](files.md#what-can-be-in-it), and for a project also:
+
+            | Setting | What works |
+            | --- | --- |
+            | `depends_on` | With `condition`: started, healthy, or completed successfully, and `required` |
+            | `networks` | Several for one service, with `aliases` |
+            | `volumes` | Named volumes, which start with what the image has there, directories, and volumes without a name |
+            | `secrets`, `configs` | From a `file:`. They are mounted read-only and keep the file's owner and mode. |
+            | `build` | See [Services you build yourself](#services-you-build-yourself) |
+            | `profiles`, `extends`, `scale`, `deploy.replicas`, `pull_policy` | As in Docker Compose |
+            | `logging` | Left out, with a note. Bloodman keeps the output in its own log. |
+
+            A service can't yet have fixed addresses, `shm_size`, `sysctls`, or the network of another container. At the top of a file, `include`, `internal` networks, IPv6 and other drivers don't work yet. Bloodman stops with a message when a file asks for one of these, and never skips it in silence.
+
+            ## After a reboot
+
+            Bloodman has no daemon. `restart: always` starts a container again when its program ends, but nothing does so after the machine itself was restarted. Run `bloodman compose up -d` then, for example from a systemd unit.
+
+            > [!WARNING]
+            > A Compose file can mount any directory and ask for all rights with `privileged`. Read a file from someone else before you start it, as you would a script.
+
+            """,
+        "docker" => """
+            ---
+            title: Use it under Docker
+            description: "Bloodman in the place of runc, for Docker, Podman and containerd."
+            order: 50
+            group: Use Bloodman
+            ---
+
+            # Use it under Docker
+
+            Docker hands the work of starting a container to a smaller program, which is normally `runc`. Bloodman can take that place. You keep Docker's commands, images and networks, and Bloodman creates the containers.
+
+            ## Set it up
+
+            Bloodman takes `runc`'s command line when it is called `bloodman-runc`, so give it a link with that name:
+
+            ```bash
+            sudo ln -s /usr/local/bin/bloodman /usr/local/bin/bloodman-runc
+            ```
+
+            Add it to `/etc/docker/daemon.json`. If the file has other settings, keep them:
+
+            ```json
+            {
+              "runtimes": {
+                "bloodman": { "path": "/usr/local/bin/bloodman-runc" }
+              }
+            }
+            ```
+
+            Restart Docker:
+
+            ```bash
+            sudo systemctl restart docker
+            ```
+
+            > [!CAUTION]
+            > Restarting Docker stops your running containers, unless you have set up live restore.
+
+            ## Use it
+
+            Choose it for one container:
+
+            ```bash
+            docker run --rm --runtime bloodman alpine echo hello
+            ```
+
+            To use it for all of them, add `"default-runtime": "bloodman"` to the same file.
+
+            To go back, leave out `--runtime`, or remove the two settings and restart Docker.
+
+            ## What to know
+
+            - Both of Docker's cgroup drivers work, `systemd` and `cgroupfs`. We tested `systemd` on cgroup v2 only.
+            - `bloodman ps` does not list these containers. They are Docker's, so use `docker ps`.
+            - Sandboxes are not available through Docker. Use `bloodman sandbox`.
+            - User namespaces were tested under Podman only. Hooks are written but untested.
+
+            ## Podman and containerd
+
+            Both can use `bloodman-runc` too. For one container under Podman:
+
+            ```bash
+            podman --runtime /usr/local/bin/bloodman-runc run --rm docker.io/library/alpine echo hello
+            ```
+
+            This works with `sudo` and without. Without root we tested it on Ubuntu 24.04, where Bloodman also needs its [AppArmor profile](install.md#without-root).
+
+            On a machine with cgroup v1, add `--cgroup-manager cgroupfs` after `podman`, as our tests do there.
+
+            We ran our tests with Bloodman in the place of `runc` under all three, with cgroup v1 and v2. [How it compares](compare.md#in-the-place-of-runc) has the results. The scripts are in the source, so you can run them on your own: `e2e/docker.sh`, `e2e/podman.sh` and `e2e/containerd.sh`.
+
+            For the nodes of a cluster, see [Use it under Kubernetes and Nomad](kubernetes.md).
+
+            """,
+        "kubernetes" => """
+            ---
+            title: Use it under Kubernetes and Nomad
+            description: "Bloodman as the runtime of a cluster's containers, with K3s, containerd or Nomad."
+            order: 52
+            group: Use Bloodman
+            ---
+
+            # Use it under Kubernetes and Nomad
+
+            A cluster's nodes start containers through `runc`, as Docker does. Bloodman can take that place on every node, for all pods or for those you choose. Bloodman's sandboxes are not available this way. Pods stay ordinary containers.
+
+            On each node, [install Bloodman](install.md) and give it a link with the name that makes it take `runc`'s command line:
+
+            ```bash
+            sudo ln -s /usr/local/bin/bloodman /usr/local/bin/bloodman-runc
+            ```
+
+            ## K3s
+
+            Tell K3s's containerd about it in `/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/bloodman.toml`:
+
+            ```toml
+            version = 3
+
+            [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.bloodman]
+            runtime_type = "io.containerd.runc.v2"
+
+            [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.bloodman.options]
+            BinaryName = "/usr/local/bin/bloodman-runc"
+            SystemdCgroup = true
+            ```
+
+            `SystemdCgroup` must be what K3s uses for `runc`. Look in `config.toml`, which K3s writes one directory up. Then restart K3s on the node:
+
+            ```bash
+            sudo systemctl restart k3s
+            ```
+
+            With another containerd 2, the same lines go into `/etc/containerd/config.toml`.
+
+            ## Choose it for a pod
+
+            Give the runtime a name in the cluster, once:
+
+            ```yaml
+            apiVersion: node.k8s.io/v1
+            kind: RuntimeClass
+            metadata:
+              name: bloodman
+            handler: bloodman
+            ```
+
+            Then name it in a pod, or in the template of a deployment or job:
+
+            ```yaml
+            spec:
+              runtimeClassName: bloodman
+            ```
+
+            To use it for every pod that names no other, add this to `bloodman.toml`:
+
+            ```toml
+            [plugins.'io.containerd.cri.v1.runtime'.containerd]
+            default_runtime_name = "bloodman"
+            ```
+
+            ## Nomad
+
+            Nomad runs containers through Docker. First [add Bloodman to Docker](docker.md#set-it-up), and then allow it in the configuration of each Nomad client:
+
+            ```hcl
+            plugin "docker" {
+              config {
+                allow_runtimes = ["runc", "bloodman"]
+              }
+            }
+            ```
+
+            Name it in the `config` of a task:
+
+            ```hcl
+            config {
+              image   = "nginx:alpine"
+              runtime = "bloodman"
+            }
+            ```
+
+            ## What we tested
+
+            On 1 January 2027 we compared Bloodman with `runc` on a cluster of one node, with K3s 1.37.4 and cgroup v1:
+
+            - **Kubernetes' conformance tests:** with Bloodman for every container, 458 of the 462 tests passed. The other four failed in the same way with `runc`. Three of them need a second node or an image we could not download, and one is about how the cluster forwards UDP.
+            - **Our own 30 checks**, also with cgroup v2: services, probes, limits, volumes, `kubectl exec`, jobs and rolling updates gave the same answers.
+            - **Nomad 2.1.1**, also with cgroup v2: 23 checks of service and batch jobs, limits, `nomad alloc exec`, restarts and updates gave the same answers.
+
+            This is not a certified Kubernetes distribution, and we have not run a cluster for longer than these tests. Clusters of several nodes and without root are untested.
+
+            You can run the tests on your own. They start a cluster of one node and remove it again:
+
+            ```bash
+            sudo bash e2e/kubernetes.sh out/bloodman path/to/k3s
+            sudo bash e2e/nomad.sh out/bloodman path/to/nomad
+            ```
+
+            """,
+        "oci" => """
+            ---
+            title: OCI runtime
+            description: "Start a container from a bundle, with runc's command line."
+            order: 60
+            group: Use Bloodman
+            ---
+
+            # OCI runtime
+
+            `bloodman oci` starts a container from a bundle, which is a directory with a root file system and a `config.json`. This is the layer under `bloodman run`. You need it to build your own tools, or to look closely at one container.
+
+            It follows version 1.3.0 of the [OCI runtime specification](https://github.com/opencontainers/runtime-spec) and accepts any 1.x config.
+
+            ## Run a bundle
+
+            Make a root file system, here from the files of the Alpine image, and a config to go with it:
+
+            ```bash
+            mkdir -p demo/rootfs && cd demo
+            sudo bloodman run --rm -v "$$PWD/rootfs:/out" alpine cp -a /bin /lib /etc /usr /out
+            bloodman oci spec
+            sudo bloodman oci run demo
+            ```
+
+            These examples need root. Without it, use `bloodman run`, which prepares everything that a container of an ordinary user needs.
+
+            `oci spec` writes an example `config.json` that starts a shell. Leave the shell to end the container.
+
+            ## Step by step
+
+            `create` readies everything and stops just before the program starts. `start` runs it. For these steps, set `"terminal": false` in `config.json` and give `args` a command that needs no terminal, such as `["/bin/date"]`.
+
+            ```console
+            $$ sudo bloodman oci create demo
+            $$ sudo bloodman oci state demo
+            {
+              "ociVersion": "1.3.0",
+              "id": "demo",
+              "status": "created",
+              "pid": 23902,
+              ...
+            }
+            $$ sudo bloodman oci start demo
+            Fri Jan  1 02:57:00 UTC 2027
+            $$ sudo bloodman oci delete demo
+            ```
+
+            Between `create` and `start` you can set up what the container needs, such as its network. `bloodman oci` makes no network itself.
+
+            [Commands](commands.md#oci-commands) lists the rest. `bloodman oci features` prints, as JSON, what this runtime can do.
+
+            """,
+        "mac" => """
+            ---
+            title: On a Mac
+            description: "The same commands on macOS, and what is different there."
+            order: 15
+            group: Start
+            ---
+
+            # On a Mac
+
+            The commands are the same on a Mac with Apple silicon, without `sudo`:
+
+            ```console
+            $$ bloodman run --rm alpine uname -sm
+            Linux aarch64
+            ```
+
+            Containers need Linux, so they run in a small virtual machine that Bloodman makes at the first command. Each sandbox gets a virtual machine of its own, directly on the Mac.
+
+            [Install](install.md) says how to get Bloodman. It uses QEMU from Homebrew, and Apple's hypervisor. Sandboxes need Homebrew in its usual place, `/opt/homebrew`.
+
+            ## The machine for containers
+
+            You rarely need to think about it. It starts with the first command that needs it, and keeps images, containers and volumes on a disk in `~/.bloodman`.
+
+            | Command | Does |
+            | --- | --- |
+            | `bloodman machine status` | Shows whether it runs, its size, and what it sees |
+            | `bloodman machine start --cpus 4 --memory 6g` | Starts it with another size, which it keeps for the next time |
+            | `bloodman machine stop` | Ends its containers and switches it off |
+            | `bloodman machine shell` | Opens a shell in it |
+            | `bloodman machine rm --force` | Deletes it, with its images, containers and volumes. Sandboxes stay. |
+
+            A new size counts from the next start, so stop a running machine first.
+
+            After [an upgrade](install.md#upgrade) of Bloodman, the next command starts the machine again with the new version. While a container runs, it leaves the machine alone. Run `bloodman machine stop` when its containers may end.
+
+            The first start downloads Alpine Linux, checks the kernel's files against digests in Bloodman's source, and installs the rest from Alpine's signed packages.
+
+            ### Your files
+
+            Containers can use directories under `/Users`, `/Volumes`, `/tmp` and `/var/folders`, by the same paths as on the Mac:
+
+            ```bash
+            bloodman run --rm -v ~/my-project:/app -w /app node:22 npm test
+            ```
+
+            Files made there belong to you. To let the machine see less, name the directories:
+
+            ```bash
+            bloodman machine stop
+            bloodman machine start --share ~/code
+            ```
+
+            Shared directories are slower than the machine's own disk. Keep databases and `node_modules` in a named volume, as in `-v modules:/app/node_modules`.
+
+            ### Your network
+
+            Published ports answer on the Mac, as in `-p 8080:80` and `http://localhost:8080`. A container reaches a program on the Mac at `host.docker.internal`.
+
+            ## Sandboxes
+
+            [Sandboxes](sandboxes.md) work as on Linux, with the same lists of hosts, keys and protection of Git data. What differs is the wall around QEMU. On Linux that is a container. On a Mac it is macOS's own sandbox, `sandbox-exec`, with rules that let QEMU read its own files, use the workspace, and change nothing in the project's Git data.
+
+            The machine for containers is only needed once for each image, to turn it into a disk. You can stop it while sandboxes run.
+
+            ## Images for Intel processors
+
+            Most images are also made for ARM, and Bloodman takes that one. An image that is only made for Intel and AMD processors runs too, and Bloodman says so. To choose it yourself, use `--platform`:
+
+            ```console
+            $$ bloodman run --rm --platform linux/amd64 alpine uname -m
+            x86_64
+            ```
+
+            The first time, Bloodman installs QEMU's emulator from Alpine's packages in the machine for containers. It doesn't use Apple's Rosetta. Emulated programs are much slower: heavy computing took ten times as long in a test on an M2 Pro. So choose ARM images where there are any. [Images for another processor](containers.md#images-for-another-processor) has the details.
+
+            Sandboxes run only ARM images.
+
+            ## What is different from Linux
+
+            - **Images for Intel processors** (`linux/amd64`) run in an emulator, and only as containers. See [below](#images-for-intel-processors).
+            - **`chown` has no effect in a shared directory.** Use a named volume for programs that insist on it, such as databases.
+            - **`--network host`** is the network of the virtual machine, not of the Mac.
+            - **`--device`**, `bloodman oci` and the use [under Docker](docker.md) are for Linux.
+            - **Logins to registries** are kept on the Mac, in `~/.bloodman/logins.json`, and go to the virtual machine with the commands that pull, push or build. Docker Desktop keeps its own in the keychain, which Bloodman doesn't read.
+            - **`bloodman build`** needs a directory that the virtual machine [can see](#your-files).
+            - **Secrets on the command line** can be read by other users of the Mac while the command runs, as in `-e TOKEN=value`. Set the variable first and write `-e TOKEN`, which passes its value on without showing it.
+            - **File change events** don't cross from the Mac into a container. Tools that watch files need to look for changes themselves, which many call polling.
+
+            Macs with Intel processors are not supported.
+
+            ## Remove it
+
+            ```bash
+            bloodman machine rm --force
+            rm -rf ~/.bloodman
+            ```
+
+            """,
+        "install" => """
+            ---
+            title: Install
+            description: "Install Bloodman with one command, and what it needs."
+            order: 10
+            group: Start
+            ---
+
+            # Install
+
+            ## On Linux
+
+            One command installs Bloodman and the tools it calls:
+
+            ```bash
+            curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh
+            ```
+
+            If you want [sandboxes](sandboxes.md) for AI agents, this also installs QEMU and what goes with it:
+
+            ```bash
+            curl -fsSL https://github.com/juanpalopez/bloodman/releases/latest/download/install.sh | sh -s -- --sandboxes
+            ```
+
+            Then try it:
+
+            ```console
+            $$ bloodman run --rm alpine echo hello
+            docker.io/library/alpine:latest: getting 1 of 1 layers
+              192ef72f2d77 ready, 4 MB
+            hello
+            ```
+
+            Use `sudo bloodman` if the script says so at its end: on some systems, [running without root](#without-root) isn't possible or needs one more step.
+
+            ## On a Mac
+
+            On a Mac with Apple silicon, install it with [Homebrew](https://brew.sh), which brings QEMU along:
+
+            ```bash
+            brew install juanpalopez/tap/bloodman
+            ```
+
+            Containers and sandboxes both work then, without `sudo`:
+
+            ```bash
+            bloodman run --rm alpine echo hello
+            ```
+
+            The first command takes longer, because it sets up a small Linux machine. [On a Mac](mac.md) explains it.
+
+            ## Upgrade
+
+            From version 0.2.0 on, Bloodman gets its newest release itself, on Linux and on a Mac:
+
+            ```bash
+            bloodman upgrade
+            ```
+
+            `bloodman upgrade --check` only says whether there is one. Bloodman never looks for new versions unless you ask.
+
+            On Linux, this downloads the install script of the new release and runs it for the folder that your program is in. The script does [what it did the first time](#what-the-linux-script-does), and asks for your password through `sudo` if it needs root. If something fails before the new program is in place, you keep the old one. With `bloodman upgrade --no-packages`, it installs no tools and leaves the AppArmor profile alone. Give this option at every upgrade if you want that, because Bloodman doesn't remember how you installed it. On a Mac, it runs `brew update` and `brew upgrade juanpalopez/tap/bloodman`.
+
+            Containers keep running during an upgrade on Linux, and use the new version when you start them again. On a Mac, the next command starts the virtual machine for containers again with the new version, unless something runs in it. Then it keeps the old version until you run `bloodman machine stop`. This ends running containers, but keeps them and their files. `bloodman start NAME` starts one again.
+
+            Older versions don't have this command. There, run the install command again on Linux, or `brew upgrade bloodman` on a Mac. If you built Bloodman yourself, build it again.
+
+            ## What the Linux script does
+
+            It downloads the program for your processor, checks its SHA-256, and puts it in `/usr/local/bin`. It installs missing tools with `apt`, `dnf`, `pacman`, `zypper` or `apk`, and shows their names first. On Ubuntu 23.10 and newer, it adds a small AppArmor profile, `/etc/apparmor.d/bloodman`, because only programs with a profile may run without root there. It uses `sudo` for these steps, unless you are root. It starts no service.
+
+            [Read the script](install.sh) before you run it, if you like. These change what it does:
+
+            | Setting | Effect |
+            | --- | --- |
+            | `--sandboxes` | Also installs QEMU, `e2fsprogs` and `xz` |
+            | `--no-packages` | Installs only Bloodman, without tools or AppArmor profile, and names what is missing |
+            | `BLOODMAN_VERSION=0.1.0` | Installs that version instead of the latest |
+            | `BLOODMAN_INSTALL_DIR=/opt/bin` | Puts the program in another folder. On Ubuntu, only a folder that belongs to root lets it run without root. |
+
+            Settings in capitals go before `sh`, as in `curl … | BLOODMAN_VERSION=0.1.0 sh`.
+
+            The checksum catches a damaged download. To check that a file was built by this repository's release workflow, download it from the [releases](https://github.com/juanpalopez/bloodman/releases) and ask GitHub's command line tool:
+
+            ```bash
+            gh attestation verify bloodman-linux-x86_64.tar.gz -R juanpalopez/bloodman
+            ```
+
+            ## What you need on Linux
+
+            | For | You need |
+            | --- | --- |
+            | Everything | Linux 5.12 or newer on x86-64 or ARM64, and `curl` |
+            | Running without root | `newuidmap`, `newgidmap`, and `pasta` for the network |
+            | Container networks | `ip` and `iptables` |
+            | Sandboxes | QEMU for your processor, `qemu-img`, `mkfs.ext4`, `xz`, and a kernel with its modules |
+            | Fast sandboxes | `/dev/kvm`, which means a real machine or nested virtualization |
+            | Building | Blood 0.0.30 and musl |
+
+            On Windows, use a Linux virtual machine. On ARM64 Linux, Bloodman has had far less testing than on x86-64.
+
+            ## Without root
+
+            Bloodman runs as a normal user when these are in place. The script takes care of the first two:
+
+            - **The tools** `newuidmap`, `newgidmap` and `pasta`. Ubuntu 22.04 has no package for `pasta`, which comes from `passt`. There, use `sudo`, or `--network none` or `--network host`.
+            - **On Ubuntu 23.10 and newer, the AppArmor profile.** If you built Bloodman yourself, add it with `sudo install -m 644 tools/apparmor-profile /etc/apparmor.d/bloodman` and `sudo apparmor_parser -r /etc/apparmor.d/bloodman`. It names `/usr/local/bin/bloodman`, so change the path in it if your program is elsewhere. Only add it for a program and folders that nobody but root can change, because another program in its place would get the same right.
+            - **User IDs for your containers.** `/etc/subuid` and `/etc/subgid` each need a line with your name. Most systems write them when they create a user. If yours are missing, choose a range that no other line uses:
+
+              ```bash
+              sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$$USER"
+              ```
+
+            Limits on memory and processors also need cgroup v2 and your own systemd session. On Debian and Ubuntu, that is the package `dbus-user-session`.
+
+            Root and each user have their own images and containers. `sudo bloodman ps` doesn't show yours.
+
+            ### Sandboxes without root
+
+            A sandbox needs a kernel file that you can read, and Ubuntu keeps those in `/boot` for root only. Copy the one you want to use, and name it with `--kernel`:
+
+            ```bash
+            sudo install -m 644 "/boot/vmlinuz-$$(uname -r)" /usr/local/share/
+            bloodman sandbox run --kernel "/usr/local/share/vmlinuz-$$(uname -r)" alpine
+            ```
+
+            Sandboxes start much faster if you may use `/dev/kvm`. Join its group, then log out and in again:
+
+            ```bash
+            sudo usermod -aG kvm "$$USER"
+            ```
+
+            ## Build it yourself
+
+            On Linux, install musl (`sudo apt install musl-dev` on Debian or Ubuntu) and Blood, get the source, and build:
+
+            ```bash
+            curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
+            export PATH="$$HOME/.blood/bin:$$PATH"
+
+            git clone https://github.com/juanpalopez/bloodman
+            cd bloodman
+            blood build -o out/bloodman --target x86_64-unknown-linux-musl
+            sudo install -m 755 out/bloodman /usr/local/bin/bloodman
+            ```
+
+            Keep the `--target`. Sandboxes need a static build, because the same file is the first program to run inside the virtual machine. On ARM64, it is `aarch64-unknown-linux-musl`.
+
+            On a Mac you need two files in the same folder: the Mac program, and the Linux program for its virtual machines. Build the first with Xcode's command line tools:
+
+            ```bash
+            blood build -o out/bloodman --target aarch64-apple-macosx
+            ```
+
+            Build the second from the same source on ARM64 Linux, as above, and name it `bloodman-linux-arm64`.
+
+            ## A kernel for sandboxes
+
+            A sandbox boots a kernel of its own. By default Bloodman takes the newest one in `/boot` that has its modules in `/lib/modules`, so most machines have one already. If yours doesn't, as on some cloud images, install one:
+
+            ```bash
+            sudo apt install linux-image-virtual
+            ```
+
+            You can also point to a kernel with `--kernel FILE`. Its modules must be in `/lib/modules/VERSION`, or in `../lib/modules/VERSION` next to the file, as in an unpacked package. `VERSION` is what follows the first dash in the file's name: `vmlinuz-6.8.0-163-generic` needs `6.8.0-163-generic`.
+
+            On Arch Linux, Bloodman takes the kernel that lies beside its modules in `/lib/modules`. On Alpine, whose kernel file is named without its version, give it a second name that Bloodman recognizes:
+
+            ```bash
+            sudo cp /boot/vmlinuz-lts "/boot/vmlinuz-$$(uname -r)"
+            ```
+
+            ## Remove it
+
+            On a Mac, [delete the machine](mac.md#remove-it) and then run `brew uninstall bloodman`. On Linux:
+
+            Remove your containers first, so that nothing is still mounted. Then delete what Bloodman keeps, which is in `~/.local/share/bloodman` for what you ran without root:
+
+            ```bash
+            bloodman ps -a -q | xargs -r bloodman rm -f
+            sudo rm -r ~/.local/share/bloodman
+            ```
+
+            What you ran with `sudo` is in `/var/lib/bloodman`, and its state in `/run/bloodman`:
+
+            ```bash
+            sudo bloodman ps -a -q | xargs -r sudo bloodman rm -f
+            sudo rm -rf /var/lib/bloodman /run/bloodman
+            ```
+
+            > [!CAUTION]
+            > Both `rm` commands also delete your named volumes.
+
+            Last, delete the program and its AppArmor profile:
+
+            ```bash
+            sudo rm -f /usr/local/bin/bloodman /etc/apparmor.d/bloodman
+            ```
+
+            """,
+        "how-it-works" => """
+            ---
+            title: How it works
+            description: "The three layers, from an image to a running sandbox."
+            order: 110
+            group: Know it
+            ---
+
+            # How it works
+
+            Bloodman is one program in three layers. Each layer uses the one below it.
+
+            | Layer | Command | Does |
+            | --- | --- | --- |
+            | Sandbox | `bloodman sandbox` | Builds a virtual machine from an image and runs it in a container |
+            | Engine | `bloodman run`, `pull`, `ps` ... | Images, file systems, networks, ports and logs |
+            | Runtime | `bloodman oci` | Turns a `config.json` into isolated processes |
+
+            It has no C code of its own. Its one dependency is the `yaml` package of the Blood project, which can reach neither files nor the network. It calls Linux directly.
+
+            ## No daemon
+
+            Each container has a small process beside it, its keeper. The keeper writes the log, answers published ports, notices the end and cleans up. The commands find containers by reading files, so nothing else has to run.
+
+            If a keeper is killed, its container loses its log and ports, and other containers are not affected.
+
+            ## From image to container
+
+            1. **Download.** `curl` fetches the layers, four at a time. Bloodman checks each against its digest as it unpacks.
+            2. **Stack.** The layers are mounted read-only on top of each other with overlayfs, and the container's own changes go into a directory above them. Containers of the same image share its layers.
+            3. **Isolate.** The runtime makes new namespaces, applies the limits with cgroups (v1 or v2), moves into the new root, drops capabilities and loads the system call filter.
+            4. **Connect.** A virtual cable joins the container to a bridge called `bloodman0`.
+            5. **Start.** The program replaces the last piece of Bloodman in the container.
+
+            ## Without root
+
+            An ordinary user may not mount, make networks or change a process to another user. Linux allows it inside a user namespace, where you count as root and the other users are numbers from `/etc/subuid`.
+
+            Bloodman makes one such namespace for all your containers, with a small process that holds it, and the bridge is in there too. `pasta` takes the traffic from there to the outside. Limits are set through your own systemd. Everything else is the same as above, and [Security](security.md#without-root) says what it means for you.
+
+            ## Inside a sandbox
+
+            ![A sandbox reaches allowed hosts through a proxy that adds the API key, and is refused everything else](images/sandbox.svg)
+
+            The image is turned into a disk once, and all sandboxes of that image share it. Each writes its changes to a small disk of its own.
+
+            Bloodman then starts QEMU in a container with no network and no capabilities, as the user who owns the workspace, or as a user that owns nothing if none is shared. A program that broke out of the virtual machine would land there.
+
+            Inside, the same `bloodman` file runs as the first process. It mounts the disk and the workspace, then waits for commands. `bloodman exec` reaches it over serial lines, not over a network. Twelve commands can run at the same time.
+
+            The project's `.git` is mounted read-only around QEMU, so nothing in the virtual machine can change it. Inside, a layer on the sandbox's disk takes what Git writes.
+
+            The virtual network card leads to one address, `bloodman.internal`. Behind it is the proxy, which runs on your machine and handles each connection in this order:
+
+            1. Read which host is wanted. Nothing inside an encrypted connection is opened.
+            2. Compare it with the list, which is read anew each time.
+            3. Write the decision to the log.
+            4. Look up the name, and refuse addresses of your machine and local networks.
+            5. Connect, and pass the bytes on.
+
+            Requests to `/anthropic/...` and other keys take a second path. The proxy replaces the key header with the real key and sends the request on over HTTPS with `curl`. The key reaches `curl` through a pipe, so it doesn't show in the list of processes.
+
+            ## On a Mac
+
+            The Mac program reads the command and hands it to the same program built for Linux, which is the first process of a small virtual machine. Commands, their input and output, and signals go over serial lines, as in a sandbox. Directories are shared with 9p. When a container publishes a port, the machine asks the Mac side to open it.
+
+            A sandbox is a second QEMU beside that machine, started by the Mac program itself, with the proxy next to it. macOS's `sandbox-exec` takes the place of the container around it. [On a Mac](mac.md) says what this means for you.
+
+            ## Where things are
+
+            Bloodman's directory is `/var/lib/bloodman` for root, `~/.local/share/bloodman` for any other user, and `~/.bloodman` on a Mac.
+
+            | Path in it | Holds |
+            | --- | --- |
+            | `images/` | One file for each image name |
+            | `layers/` | Unpacked layers, shared by images |
+            | `configs/`, `blobs/` | What images say about themselves, and where each layer came from, for `push` |
+            | `cache/`, `cache-mounts/` | The steps of builds that were done, and directories of `RUN --mount=type=cache` |
+            | `logins.json` | Logins to registries, for its owner only |
+            | `disks/` | Images turned into disks for sandboxes |
+            | `containers/ID/` | The settings, log and changed files of each container. For sandboxes also `allow` and `proxy.log`. |
+            | `volumes/` | Named volumes |
+            | `machine/` | On a Mac, the virtual machine for containers, its settings and its log. Images, layers and volumes are on its disk. |
+
+            Only its owner can look into this directory, and root.
+
+            ## The source
+
+            | Folder | Part |
+            | --- | --- |
+            | `sys` | Linux calls |
+            | `oci` | Reading `config.json`, and compiling the system call filter |
+            | `runtime` | Creating, entering and ending containers, and cgroups |
+            | `image` | Names, registries, logins, and packing and unpacking layers |
+            | `build` | Reading Dockerfiles, copying files, and the steps of a build |
+            | `engine` | The commands people use, the keeper and the network |
+            | `sandbox` | The virtual machine, its disk, its first process and the proxy |
+            | `mac` | The machine for containers on a Mac, and sandboxes there |
+
+            ## Work on it
+
+            ```bash
+            blood check --all-errors
+            blood test
+            sudo bash e2e/engine.sh out/bloodman
+            sudo bash e2e/build.sh out/bloodman    # beside Docker, whose images it compares with
+            sudo bash e2e/docker.sh out/bloodman   # also podman.sh, containerd.sh and systemd.sh
+            sudo KERNEL=/boot/vmlinuz-... bash e2e/sandbox.sh out/bloodman
+            bash e2e/mac.sh out/bloodman-macos-arm64   # on a Mac, with bloodman-linux-arm64 beside it
+            ```
+
+            `blood test` needs nothing but the compiler. The others start real containers and sandboxes, and download images.
+
+            """,
+        "security" => """
+            ---
+            title: Security and limits
+            description: "What is meant to hold, and what is missing or untested."
+            order: 100
+            group: Know it
+            ---
+
+            # Security and limits
+
+            > [!WARNING]
+            > This code is new and has had no outside security audit. Don't rely on it yet to hold hostile programs.
+
+            ## What is meant to hold
+
+            **A container** shares your kernel. It has its own view of processes, files and network, 14 capabilities, a filter on system calls, and no access to devices beyond the usual harmless ones. Root inside is root outside, held back only by those limits.
+
+            **A sandbox** has its own kernel. To reach your machine, a program would have to break out of QEMU, and then out of the container around it, where it has no network, no capabilities and only the user ID of whoever owns the shared directory. That is root if root owns it. If nothing is shared, it is a user that owns nothing.
+
+            **A step of a build** is a container like any other. A Dockerfile can't read files outside the directory it is built from, or write outside the image.
+
+            **On a Mac** the container around QEMU is replaced by rules of macOS's `sandbox-exec`. QEMU runs as you, and can read its own files, the image and the workspace. It can also connect to ports on the Mac itself, which a container would not let it do. Containers share the kernel of one virtual machine, and that machine can read and change the directories it is given, by default all of `/Users`. [On a Mac](mac.md#your-files) shows how to give it less.
+
+            ## What a sandbox doesn't protect
+
+            - **The shared directory.** [Your Git data is protected](sandboxes.md#your-git-data-is-protected), but the program can change everything else in it, including scripts you may run later. Look at the changes first, or share it with `:ro`.
+            - **What it can read, it can send.** Any allowed host can receive it.
+            - **A host is a name.** The proxy trusts the name a program asks for, and doesn't look inside encrypted traffic. Through an allowed host that serves many sites, such as a CDN, a program may reach others.
+            - **Logins made inside.** Only `--key` keeps a secret out.
+            - **Use of the key.** The program can't read a key given with `--key`, but it can send the usual requests to that API with it, and you pay for them.
+
+            ## Logins to registries
+
+            `bloodman login` keeps them in a file that only its owner can read, and doesn't encrypt them. They are sent only over HTTPS, except to a registry on your own machine.
+
+            ## What an agent can do through `bloodman mcp`
+
+            On Linux, [it](operate.md) usually runs as root, and takes requests from an agent. The agent chooses an image, a name, and commands that run inside a sandbox. The directory, the hosts, the keys and the number of sandboxes come only from the command line that you wrote, and sandboxes made under other limits are refused.
+
+            - **Any public image of Docker Hub**, unless you name some with `--image`. Your logins are used only for images you name, and only then can the agent read what you built here. Your machine downloads and unpacks it as root.
+            - **Disk space.** A new sandbox needs 5 GB free, but those that run can fill the disk, up to 64 GB each. Images stay when a sandbox is removed, until you delete them with `bloodman rmi`.
+            - **The directory** is opened with your rights and has to belong to you, at every start.
+
+            ## What is missing
+
+            | Area | Not there yet |
+            | --- | --- |
+            | Commands | `save`, `load`, `cp` |
+            | Network | IPv6, published ports for sandboxes |
+            | Platforms | There is no version for Windows or for Macs with Intel processors. Sandboxes on ARM were only tested on a Mac. |
+            | Images | Layers packed with zstd, and file names that are not UTF-8 |
+            | Runtime | SELinux labels for mounts, ID-mapped mounts, 32-bit system calls |
+
+            ## Without root
+
+            On Linux, Bloodman also runs as an ordinary user. Root in a container is then you outside, and the container's other users are numbers that `/etc/subuid` sets aside for you. Who breaks out of a container has your rights, which means your files, but not root's.
+
+            - **Your containers are better separated from root than from each other.** All of them share one user namespace, and so does the process that looks after each. Use a sandbox for what you don't trust.
+            - **A container can't reach your machine's own `127.0.0.1`.** `pasta` carries its traffic, as you.
+            - **Limits need cgroup v2 and your own systemd**, which most distributions have. Without them, Bloodman warns and runs the container without limits.
+            - **A sandbox can share only directories that belong to you.**
+            - **Ubuntu keeps user namespaces from ordinary programs.** The installer adds an AppArmor profile that allows them for `/usr/local/bin/bloodman`. Any user of the machine can use them through Bloodman then.
+
+            ## What is untested
+
+            - OCI hooks, which have nothing to do with Git's.
+            - User namespaces under Docker and containerd.
+            - A Kubernetes cluster of more than one node. [One node was tested](kubernetes.md#what-we-tested).
+            - A full agent session with an API key. With a Claude plan it [works](agents.md#use-a-claude-plan).
+
+            ## Report a problem
+
+            [Report a security hole privately](https://github.com/juanpalopez/bloodman/security/advisories/new) on GitHub, so that only the people who look after Bloodman see it until there is a fix. You need a GitHub account. Please don't put its details in a public issue.
+
+            Everything else is welcome as [an issue](https://github.com/juanpalopez/bloodman/issues).
+
+            """,
+        "troubleshooting" => """
+            ---
+            title: Troubleshooting
+            description: "What messages mean, and what to do."
+            order: 80
+            group: Use Bloodman
+            ---
+
+            # Troubleshooting
+
+            Find the message you got. `bloodman logs NAME` shows what a container or a sandbox printed.
+
+            ## Any command
+
+            ### `without root, containers need ...`
+
+            Something that running without root depends on is missing, and the message names it: a package, or numbers for your user in `/etc/subuid` and `/etc/subgid`. Add it, or use `sudo`. What changes [without root](security.md#without-root) is on the page on security.
+
+            ### My images or containers are gone
+
+            Root and each user have their own. What you made with `sudo`, only `sudo bloodman ps -a` shows.
+
+            ### `unknown option --...`
+
+            The option doesn't exist here, or it stands after the image name. Options go before the image. [Commands](commands.md) lists them all.
+
+            ## On a Mac
+
+            ### `Bloodman needs QEMU on a Mac`
+
+            Install it with `brew install qemu`.
+
+            ### `the file bloodman-linux-arm64 is missing`
+
+            The Mac program needs its Linux half beside it. Install both again, from the same version.
+
+            ### `containers cannot see ...`
+
+            The directory is outside of what the virtual machine sees. [Your files](mac.md#your-files) shows how to share it.
+
+            ### A directory given with `--share` is empty or old inside
+
+            It was deleted and made again while the virtual machine ran. Run `bloodman machine stop`, and the next command finds the new one.
+
+            ### The machine does not start
+
+            `bloodman machine status` shows where its files are. The last lines of `log` in that directory say what went wrong. If the disk is damaged, `bloodman machine rm --force` makes a new one, and deletes its images, containers and volumes.
+
+            ## Images
+
+            ### `there is no such image, or it needs a login`
+
+            Check the name and the tag. For a private image, use [`bloodman login`](build.md#push) first.
+
+            ### `there is no image for linux/amd64`
+
+            The image was only made for other processors, and none of them can be emulated here. See [Images for another processor](containers.md#images-for-another-processor).
+
+            ### `this machine cannot run programs for linux/arm64`
+
+            It has no emulator for them. Install `qemu-user-static`, or `qemu-user-binfmt` on Debian 13, Ubuntu 25.04 and newer.
+
+            ### `download: curl: ...`
+
+            `curl` could not reach the registry. If your machine needs a proxy, set `HTTPS_PROXY`. With `sudo`, use `sudo -E`.
+
+            ## Containers
+
+            ### `exec: "...": executable file not found in $$PATH`
+
+            The image doesn't have that program. Small images often have `sh` but not `bash`.
+
+            ### `there is a container ... already`
+
+            The name is taken, maybe by a stopped container. See `bloodman ps -a`, then remove it with `bloodman rm NAME`.
+
+            ### `..., which should show as ..., does not exist`
+
+            The directory you gave to `-v` is not there. Bloodman doesn't create it.
+
+            ### A shared directory is empty inside
+
+            Without a `/` or `.` in front, `-v src:/app` means a volume called `src`, which starts empty. Write `-v ./src:/app`.
+
+            ### `listen on port ...`
+
+            Something else uses that port. Choose another, as in `-p 8081:80`.
+
+            ### No internet inside
+
+            Bloodman adds its `iptables` rules when a container starts. If a firewall was reloaded since, restart the container.
+
+            ## Sandboxes
+
+            ### `sandboxes need ...; install the packages for QEMU, qemu-utils and e2fsprogs`
+
+            See [what you need](install.md#what-you-need-on-linux).
+
+            ### `no kernel for sandboxes in /boot` or `the modules of the kernel ... are not in ...`
+
+            See [a kernel for sandboxes](install.md#a-kernel-for-sandboxes).
+
+            ### `this machine has no /dev/kvm, so the sandbox runs on a slow emulated processor`
+
+            It works, slowly. Use a real machine, or turn on nested virtualization for your virtual machine.
+
+            ### `the processor gave up on the virtual machine (KVM: entry failed, hardware error ...)`
+
+            Bloodman starts the sandbox again, up to two times. We have seen this on some Intel cloud machines with nested virtualization, where it seems to be a fault of the Linux kernel. If all three starts fail, try a newer kernel or another type of machine.
+
+            ### `--key ... takes its key from ..., which is not set here`
+
+            Export the variable. With `sudo`, use `sudo -E`. This is also needed for `bloodman start`.
+
+            ### `careful: the sandbox made ....git`
+
+            The sandbox made a new Git repository in your project. Look at its `config` and `hooks` before you use Git there, or delete it.
+
+            ### `... is a link, so the sandbox could change Git's data through it`
+
+            A `.git` in your project is a symbolic link, which Bloodman can't protect. Share the directory it leads to, or accept the risk with `--share-git`.
+
+            ### `... is a bare Git repository`
+
+            The directory you share is itself Git's data, so the sandbox could change Git's settings in it. Share a directory with a normal checkout, or give `--share-git` if you trust the program.
+
+            ### `403 Forbidden`, or `... is not on this sandbox's allowlist`
+
+            Open the host with `bloodman sandbox allow NAME HOST`. `bloodman sandbox log NAME` shows which one was refused.
+
+            ### `501 Not Implemented`
+
+            The program asks the proxy to do HTTPS for it, as the small `wget` in Alpine does. Use `curl`.
+
+            ### `... points into a private network, which a sandbox may reach only by its address`
+
+            Allow the IP address instead of the name, and use the address in the program.
+
+            ### A program has no network, and the log shows nothing
+
+            It ignores the proxy variables. Look for a proxy setting of its own, and give it `http://bloodman.internal:3128`.
+
+            ### `certificate verification failed`
+
+            Your own network replaces certificates, as some company proxies do. Put the company's certificate in the workspace and tell the program about it, for example with `-e NODE_EXTRA_CA_CERTS=FILE` or `-e GIT_SSL_CAINFO=FILE`.
+
+            ### `the sandbox has no free line`
+
+            Twelve commands run in it already. End one of them.
+
+            """,
+        _ => "",
+    }
+}

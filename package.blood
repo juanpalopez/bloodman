@@ -1,9 +1,9 @@
 Package {
     name: "bloodman"
-    version: "0.1.3"
+    version: "0.2.0"
     toolchain: "0.0.30"
     entry: "bloodman.main"
-    deps: []
+    deps: [Dep { name: "yaml", source: .Blood }]
     ffi: Ffi {
         // The calls a container is made of. They are declared in sys/linux.blood.
         symbols: [
@@ -13,7 +13,7 @@ Package {
             "setresuid", "setresgid", "setgroups", "capset", "prctl", "setrlimit",
             "mknod", "mkdirat", "rmdir", "chmod", "lchown", "fchown", "symlink", "link", "sync", "ftruncate", "reboot", "flock", "splice", "shutdown", "lsetxattr", "getcwd",
             "open", "openat", "close", "read", "write", "dup2", "pipe", "fcntl", "socketpair", "pipe2", "poll", "ioctl",
-            "memfd_create", "sendmsg", "recvmsg", "malloc", "free", "memcpy", "syscall"
+            "memfd_create", "sendmsg", "recvmsg", "bind", "connect", "setsockopt", "malloc", "free", "memcpy", "syscall"
         ]
     }
 }

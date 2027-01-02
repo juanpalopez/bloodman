@@ -1,0 +1,264 @@
+/// Brings a project up and down. This part runs where the containers are. What belongs to a project is known
+/// by the labels on its containers, which are those of Docker, so that other programs know them too.
+namespace bloodman
+
+priv const LABEL: str = "com.docker.compose"
+
+pub fn label_of(c: Container, key: str) -> str {
+    for l in c.wishes.labels { if l.starts_with("$LABEL.$key=") { return l[LABEL.len() + key.len() + 2..].clone() } }
+    ""
+}
+
+pub fn service_of(c: Container) -> str { label_of(c, "service") }
+pub fn number_of(c: Container) -> u64 { std.num.parse_u64(label_of(c, "container-number")) ?? 0 }
+
+/// Whether `compose run` made it, beside those that the file asks for.
+pub fn is_one_off(c: Container) -> bool { label_of(c, "oneoff") == "True" }
+
+/// The containers of a project, by service and number.
+pub fn project_containers(e: Engine, project: str) -> Vec<Container> needs { System } {
+    let out = [c.clone() for c in all_containers(e) if label_of(c, "project") == project]
+    out.sort_by { a, b => if service_of(a) == service_of(b) { number_of(a).cmp(number_of(b)) } else { service_of(a).cmp(service_of(b)) } }
+    out
+}
+
+pub fn tell(text: str) needs { System } { std.sys.Stdio.eprintln(safe_text(text)) }
+
+/// What to do with each container at the same time, and how deep the services are that go first.
+pub fn stop_together(e: Engine, plan: ProjectPlan, some: Vec<Container>, time: str) needs { System } fails { Trouble } {
+    let left = some.clone()
+    while !left.is_empty() {
+        // Nobody goes before those that depend on them.
+        let deepest: u64 = 0
+        for c in left { deepest = std.num.max<u64>(deepest, depth_of(plan, c)) }
+        let helpers: Vec<(i32, str)> = []
+        for c in left {
+            if depth_of(plan, c) != deepest || !(is_up(status_word(e, c)) || keeper_lives(c)) { continue }
+            let seconds = stop_time(c, time)?
+            let helper = fork_now()?
+            if helper == 0 {
+                let ended = try stop_container(e, c, seconds)
+                if ended is .Err(x) { tell("bloodman: ${x.what}") }
+                exit_now(if ended is .Ok(_) { 0 } else { 1 })
+            }
+            helpers.push((helper, c.name.clone()))
+        }
+        let failed = ""
+        for (helper, name) in helpers { if wait_for(helper)? == 0 { tell("$name: stopped") } else { failed = name.clone() } }
+        if failed != "" { fail trouble("$failed could not be stopped") }
+        left = [c.clone() for c in left if depth_of(plan, c) != deepest]
+    }
+}
+
+priv fn depth_of(plan: ProjectPlan, c: Container) -> u64 { if plan.services.find({ s => s.name == service_of(c) }) is .Some(s) { s.depth } else { 0 } }
+
+pub fn remove_quietly(e: Engine, c: Container) needs { System } {
+    for _ in 0..500 { if !keeper_lives(c) { break }; std.time.sleep(std.time.millis(10)) }
+    clean_up(e, c)
+    remove_box(e, c.id)
+}
+
+/// Makes what networks and volumes the services need and the project has to make.
+pub fn ready_ground(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>) needs { System } fails { Trouble } {
+    for n in plan.networks {
+        if !some.any({ s => s.networks.any({ w => w.starts_with("name=${n.name},") }) }) { continue }
+        if has_net(e, n.name) {
+            if !n.external && !find_net(e, n.name)?.labels.contains("$LABEL.project=${plan.name}") { tell("bloodman: careful: the network ${n.name} was not made for the project ${plan.name}; if it should be shared, write external: true") }
+            continue
+        }
+        if n.external { fail trouble("the network ${n.name} is external, and not there; make it with bloodman network create ${n.name}") }
+        let _ = create_net(e, n.name, ["$LABEL.project=${plan.name}", "$LABEL.network=${n.key}"])?
+        tell("network ${n.name}: made")
+    }
+    for v in plan.volumes {
+        let there = std.sys.Fs.exists(volume_dir(e, v.name)) ?? false
+        let used = some.any({ s => s.words.any({ w => w.starts_with("--volume=${v.name}:") }) })
+        if there && used && !v.external && project_of_volume(e, v.name) != plan.name { tell("bloodman: careful: the volume ${v.name} was not made for the project ${plan.name}; if it should be shared, write external: true") }
+        if v.external && !there { fail trouble("the volume ${v.name} is external, and not there; make it with bloodman volume create ${v.name}") }
+    }
+}
+
+/// The image of a service, downloaded or built as the file, `--pull` and `--build` say. `build` is `always`,
+/// `never` or nothing.
+pub fn image_for(e: Engine, s: PlannedService, pull_word: str, build: str) -> Image needs { System } fails { Trouble } {
+    let policy = if pull_word == "" { s.pull.clone() } else { pull_word.clone() }
+    let name = parse_image(s.image)?
+    let here = find_image(e.data, name, s.arch)
+    if s.context != "" {
+        // Never downloaded, even where the file names it: the name may be somebody else's in a registry.
+        if here is .Some(i) { if build == "never" || (build == "" && s.pull != "build") { return i } }
+        if build == "never" { fail trouble("the image ${s.image} of the service ${s.name} is not built yet; leave out --no-build") }
+        build_member(e, s)?
+        return find_image(e.data, name, s.arch) ?? fail trouble("the image ${s.image} is gone")
+    }
+    if policy == "always" { return pull(e.data, name, s.arch)? }
+    if here is .Some(i) { return i }
+    if policy == "never" { fail trouble("the image ${s.image} is not here, and is not to be downloaded") }
+    fetch_missing(e.data, name, s.arch)?
+}
+
+/// Builds the image of a service, in a process of its own because a build changes what its process sees.
+pub fn build_member(e: Engine, s: PlannedService) needs { System } fails { Trouble } {
+    tell("service ${s.name}: building ${s.image}")
+    let words = s.build.clone()
+    let box = ""
+    if s.dockerfile != "" {
+        box = work_dir(e.data, "build")?
+        save_text("$box/Dockerfile", s.dockerfile)?
+        words.push("--file=$box/Dockerfile")
+    }
+    defer { if box != "" { std.sys.Fs.remove_tree(box) ?? () } }
+    let helper = fork_now()?
+    if helper == 0 {
+        let code: i32 = 1
+        try {
+            // It would print the ID.
+            move_fd(open_fd("/dev/null", O_WRONLY)?, 1)?
+            build_command(e, joined(words, ["--", s.context.clone()]))?
+            code = 0
+        } catch { Trouble { what } => tell("bloodman: $what") }
+        exit_now(code)
+    }
+    if wait_for(helper)? != 0 { fail trouble("the image of the service ${s.name} could not be built") }
+}
+
+/// What tells whether a container is still as the file wants it.
+priv fn service_mark(s: PlannedService) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("${quoted_list(s.words)}${quoted_list(s.networks)}${s.container_name}")))
+}
+
+/// Makes a container for `s`. The words of `more` come after those of the service.
+pub fn make_member(e: Engine, plan: ProjectPlan, s: PlannedService, name: str, labels: Vec<str>, old: Option<Container>, edit: Option<Words>) -> Container needs { System } fails { Trouble } {
+    let w = edit ?? split_words(s.words, RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+    w.options.insert("name", name.clone())
+    w.given.push(("name", name.clone()))
+    for n in s.networks { w.given.push(("network", n.clone())); w.options.insert("network", n.clone()) }
+    for l in joined(["project=${plan.name}", "service=${s.name}"], labels) { w.given.push(("label", "$LABEL.$l")) }
+    // A volume without a name goes from the old container to the one that takes its place.
+    if old is .Some(o) {
+        for i in 0..w.given.len() {
+            if w.given[i].0 != "volume" || w.given[i].1.contains(":") { continue }
+            for v in o.wishes.volumes { if v.ends_with(":${w.given[i].1}") && o.wishes.own_volumes.contains(v.split(":")[0]) { w.given[i] = ("volume", v.clone()) } }
+        }
+    }
+    make_container(e, w, if old is .Some(o) { o.wishes.own_volumes.clone() } else { [] })?
+}
+
+/// How `up` was asked to go about it.
+pub struct UpWishes {
+    pub pull: str = ""
+    /// `always`, `never` or nothing, which is where the image is missing.
+    pub build: str = ""
+    pub force: bool = false
+    pub keep: bool = false
+    pub start: bool = true
+    pub time: str = ""
+    pub scales: Map<str, u64> = Map.new()
+    /// The services that `force` is about.
+    pub named: Vec<str> = []
+}
+
+/// Brings up `some` services of the plan, in their order.
+pub fn bring_up(e: Engine, plan: ProjectPlan, some: Vec<PlannedService>, how: UpWishes) needs { System } fails { Trouble } {
+    ready_ground(e, plan, some)?
+    // All images first, so that nothing stands still half way for a download.
+    let images = [image_for(e, s, how.pull, how.build)? for s in some]
+    for i in 0..some.len() {
+        let s = some[i]
+        if how.start { wait_for_others(e, plan, s)? }
+        let scale = how.scales.lookup(s.name) ?? s.scale
+        if s.container_name != "" && scale > 1 { fail trouble("with a container_name there can be only one of ${s.name}") }
+        let mine = [c.clone() for c in project_containers(e, plan.name) if service_of(c) == s.name && !is_one_off(c)]
+        let extra = [c.clone() for c in mine if number_of(c) > scale || number_of(c) == 0]
+        stop_together(e, plan, extra, how.time)?
+        for c in extra { remove_quietly(e, c); tell("${c.name}: removed") }
+        for n in 1..=scale {
+            let mark = service_mark(s)
+            let old = mine.find({ c => number_of(c) == n })
+            let fresh = old is .None
+            if old is .Some(c) {
+                let other = label_of(c, "config-hash") != mark || c.image_id != images[i].id
+                fresh = (other && !how.keep) || (how.force && (how.named.is_empty() || how.named.contains(s.name)))
+            }
+            let name = if s.container_name != "" { s.container_name.clone() } else { "${plan.name}-${s.name}-$n" }
+            if fresh {
+                if old is .Some(c) { stop_together(e, plan, [c.clone()], how.time)?; remove_quietly(e, c) }
+                let made = make_member(e, plan, s, name, ["container-number=$n", "oneoff=False", "config-hash=$mark"], old, .None)?
+                if !how.start { tell("$name: made"); continue }
+                keep_apart(e, mut made)?
+                tell("$name: started")
+                continue
+            }
+            let .Some(c) = old else { continue }
+            if !how.start { continue }
+            if is_up(status_word(e, c)) { tell("$name: runs already"); continue }
+            clean_up(e, c)
+            keep_apart(e, mut c)?
+            tell("$name: started")
+        }
+    }
+}
+
+/// Waits until everyone that `s` depends on is as far as `s` wants it.
+pub fn wait_for_others(e: Engine, plan: ProjectPlan, s: PlannedService) needs { System } fails { Trouble } {
+    for b in s.after {
+        if b.condition == "service_started" { continue }
+        let others = [c.clone() for c in project_containers(e, plan.name) if service_of(c) == b.service && !is_one_off(c)]
+        let bad = ""
+        if others.is_empty() { bad = "it has no container" }
+        for c in others {
+            bad = if b.condition == "service_healthy" { wait_healthy(e, c, 0) } else { wait_done(e, c) }
+            if bad != "" { bad = "${c.name} $bad"; break }
+        }
+        if bad == "" { continue }
+        if b.required { fail trouble("${s.name} cannot start, because it depends on ${b.service}: $bad") }
+        tell("${s.name}: goes on without ${b.service}: $bad")
+    }
+}
+
+/// Waits until a container is healthy, for `ms` milliseconds or without end for zero. Answers why it is not.
+pub fn wait_healthy(e: Engine, c: Container, ms: u64) -> str needs { System } {
+    if check_of(c) is .None { return "has no health check" }
+    let clock = std.time.Timer.start()
+    loop {
+        let .Some(now) = read_container(e, c.id) else { return "is gone" }
+        let status = status_word(e, now)
+        if !is_up(status) && !keeper_lives(now) { return "has ended" }
+        match health_of(e, now) { "healthy" => { if status == "running" { return "" } }, "unhealthy" => return "is unhealthy", _ => {} }
+        if ms > 0 && clock.elapsed_ms() > ms { return "is not healthy yet" }
+        std.time.sleep(std.time.millis(50))
+    }
+}
+
+priv fn wait_done(e: Engine, c: Container) -> str needs { System } {
+    loop {
+        let .Some(now) = read_container(e, c.id) else { return "is gone" }
+        if !is_up(status_word(e, now)) && !keeper_lives(now) {
+            let code = now.exit ?? 1
+            return if code == 0 { "" } else { "ended with code $code" }
+        }
+        std.time.sleep(std.time.millis(50))
+    }
+}
+
+/// Removes the project's containers and networks, and with `volumes` what it has kept.
+pub fn bring_down(e: Engine, plan: ProjectPlan, some: Vec<Container>, whole: bool, volumes: bool, time: str) needs { System } fails { Trouble } {
+    stop_together(e, plan, some, time)?
+    for c in some {
+        remove_quietly(e, c)
+        if volumes { remove_own_volumes(e, c) }
+        tell("${c.name}: removed")
+    }
+    if volumes && whole {
+        for v in plan.volumes {
+            if v.external || !(std.sys.Fs.exists(volume_dir(e, v.name)) ?? false) { continue }
+            if project_of_volume(e, v.name) != plan.name { tell("volume ${v.name}: stays; it was not made for this project"); continue }
+            match try remove_volume(e, v.name) { .Ok(_) => tell("volume ${v.name}: removed"), .Err(x) => tell("volume ${v.name}: stays; ${x.what}") }
+        }
+    }
+    if !whole { return }
+    for n in all_nets(e) {
+        if !n.labels.contains("$LABEL.project=${plan.name}") { continue }
+        match try remove_net(e, n.name) { .Ok(_) => tell("network ${n.name}: removed"), .Err(x) => tell("network ${n.name}: stays; ${x.what}") }
+    }
+}

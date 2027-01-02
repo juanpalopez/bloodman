@@ -1,7 +1,7 @@
 /// Bloodman: an OCI container runtime. This file reads the command line.
 namespace bloodman
 
-pub const VERSION: str = "0.1.3"
+pub const VERSION: str = "0.2.0"
 
 pub const HELP: str = """
     Bloodman runs containers and sandboxes for AI agents.
@@ -9,11 +9,13 @@ pub const HELP: str = """
     usage: bloodman [--data DIR] COMMAND ...
 
     Images:
-      pull IMAGE ...           download from Docker Hub or another registry
+      pull [--platform P] IMAGE ...
+                               download from Docker Hub or another registry
       images, rmi IMAGE ...
       build [OPTIONS] DIR      make an image from the Dockerfile in a directory
           -t NAME, -f FILE, --build-arg K=V, --target STAGE, --no-cache, --pull, -q, --label K=V
           --secret id=NAME,src=FILE, --network default|none|host, --add-host NAME:IP
+          --platform linux/amd64|linux/arm64
       builder prune            delete what builds keep to be faster, and layers that nothing uses
       tag IMAGE NAME           give an image one more name
       push IMAGE ...           send to Docker Hub or another registry
@@ -23,24 +25,39 @@ pub const HELP: str = """
       run [OPTIONS] IMAGE [COMMAND ...]
           -d, -i, -t, --rm, --name NAME, -e K=V, -v HERE:THERE[:ro], -p HOST:INSIDE
           -w DIR, -u USER[:GROUP], --entrypoint PROGRAM, --hostname NAME
-          --network bridge|none|host, --memory 512m, --cpus 1.5, --pids-limit N
+          --network bridge|none|host|NAME, --memory 512m, --cpus 1.5, --pids-limit N
           --cap-add C, --cap-drop C, --read-only, --security-opt no-new-privileges
           --env-file FILE, --tmpfs DIR, --add-host NAME:IP, --dns IP, --ulimit nofile=N:M
           --device /dev/X, --privileged, --init, --label K=V
+          --restart no|always|unless-stopped|on-failure[:N], --health-cmd LINE, --no-healthcheck
+          --platform linux/amd64|linux/arm64   for another kind of processor, in an emulator
+          --network-alias NAME, --stop-signal S, --stop-timeout SECONDS
+          --file FILE              takes these from a YAML or JSON file; options here go before it
       create (the same, without starting it), start [-a] NAME ...
       ps [-a] [-q], logs [-f] NAME, inspect NAME, top NAME, wait NAME ...
       exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME COMMAND ...
       stop [-t SECONDS] NAME ..., kill [-s SIGNAL] NAME ..., rm [-f] NAME ...
       restart [-t SECONDS] NAME ...
+      network ls|create|rm, volume ls|create|rm
       pause NAME ..., unpause NAME ...
+      events [--since 10m] [--until now] [--filter container=NAME] [--json]
+
+    Several containers that belong together, from a Compose file:
+      compose up [-d], down [-v], ps, logs [-f] and more; see bloodman compose help
 
     Sandboxes for AI agents, each in a virtual machine of its own:
       sandbox run [OPTIONS] IMAGE [COMMAND ...], sandbox allow, sandbox log; see bloodman sandbox help
 
     For agents that use Bloodman themselves:
       mcp --workspace DIR ...  sandboxes as tools, within limits that you set; see bloodman mcp --help
-      skill                    what an agent should know, as a skill file
-      ps, images and sandbox log print JSON with --json, as inspect always does
+      guide [TOPIC [SECTION]]  how Bloodman works and what you can ask of it; bloodman guide list has all topics
+      skill                    the shortest form of that, as a skill file
+      --json COMMAND ...       answers and failures as JSON, with the kind of failure, the state and what helps;
+                               BLOODMAN_JSON=1 in the environment does the same
+      ps, images and sandbox log also take --json after them, as inspect always prints, and all four --yaml
+
+    Bloodman itself:
+      upgrade [--check]        get the newest release; --check only says whether there is one
 
     For Docker, containerd and Podman:
       oci COMMAND ...          the command line of runc; see bloodman oci --help
@@ -106,21 +123,21 @@ pub fn split_words(args: Vec<str>, flags: str, values: str, short: str, stop_at:
                 // Several flags in one, such as -it, where the last may want a value, such as -itv.
                 for c in 0..name.len() - 1 {
                     let one = long_name(short, name[c..c + 1])
-                    if !flags.split(" ").contains(one) { fail trouble("unknown option $a") }
+                    if !flags.split(" ").contains(one) { fail unknown_option(a, flags, values) }
                     w.options.insert(move one, "true")
                 }
                 long = long_name(short, name[name.len() - 1..])
             }
-            if long == "" { fail trouble("unknown option $a") }
+            if long == "" { fail unknown_option(a, flags, values) }
             name = long
         }
         if flags.split(" ").contains(name) {
             w.options.insert(move name, value ?? "true")
             continue
         }
-        if !values.split(" ").contains(name) { fail trouble("unknown option $a") }
+        if !values.split(" ").contains(name) { fail unknown_option(a, flags, values) }
         if value is .None {
-            if i >= args.len() { fail trouble("the option $a needs a value") }
+            if i >= args.len() { fail misuse("the option $a needs a value") }
             value = .Some(args[i].clone())
             i += 1
         }
@@ -128,6 +145,11 @@ pub fn split_words(args: Vec<str>, flags: str, values: str, short: str, stop_at:
         w.options.insert(move name, value ?? "")
     }
     w
+}
+
+priv fn unknown_option(word: str, flags: str, values: str) -> Trouble {
+    let name = if word.starts_with("--") { word.split("=")[0].clone() } else { "" }
+    unknown_word("unknown_option", "unknown option $word", name, ["--$o" for o in joined(flags.split(" "), values.split(" ")) if o != ""])
 }
 
 /// What `-x` stands for, from pairs such as `d=detach`.
@@ -143,7 +165,7 @@ pub fn Words.has(w: Words, name: str) -> bool { (w.options.lookup(name) ?? "fals
 pub fn Words.get(w: Words, name: str, fallback: str = "") -> str { w.options.lookup(name) ?? fallback.clone() }
 
 pub fn Words.id(w: Words) -> str fails { Trouble } {
-    if w.rest.is_empty() { fail trouble("which container? its ID is missing") }
+    if w.rest.is_empty() { fail misuse("which container? its ID is missing") }
     w.rest[0].clone()
 }
 
@@ -160,11 +182,11 @@ pub fn main() -> u8 {
         }
         if my_pid() == 1 && args.len() > 1 && args[0] == "--" { exit_now(first_process(args.slice(1, args.len()))) }
         let s = Setup {}
-        let code = try { command(args, mut s)? } catch {
-            Trouble { what } => {
-                log_error(s, what)
-                std.sys.Stdio.eprintln("bloodman: $what")
-                1
+        let voice = here_voice(args)
+        let code = try { command(args, mut s, voice)? } catch {
+            t => {
+                log_error(s, t.what)
+                tell_trouble(voice, t, 1)
             }
         }
         code.to_u8()
@@ -188,16 +210,17 @@ priv fn log_error(s: Setup, what: str) needs { System } {
     close_fd(fd)
 }
 
-priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Trouble } {
+priv fn command(args: Vec<str>, mut s: Setup, voice: Voice) -> i32 needs { System } fails { Trouble } {
     let called = last_part(std.text.from_utf8_lossy(std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()))
     if called == "bloodman-runc" { return oci_command(args, joined([called.clone()], args), mut s)? }
     if !args.is_empty() && args[0] == "oci" { return oci_command(args.slice(1, args.len()), all_args(args), mut s)? }
     if args.len() == 2 && args[0] == "join-proxy" { join_proxy(args[1])?; return 0 }
     if args.len() == 1 && args[0] == "ready" { return 0 }
     if mac_request(args)? is .Some(code) { return code }
-    let top = split_words(args, "help version", "data", "h=help v=version", 1)?
-    if top.has("version") {
-        out("bloodman version $VERSION\n")
+    let top = split_words(args, "help version json", "data", "h=help v=version", 1)?
+    top.rest = listed_as_json(voice, top.rest)
+    if top.has("version") || (top.rest.len() == 1 && top.rest[0] == "version") {
+        out(if voice.json { "{\"version\":\"$VERSION\"}\n" } else { "bloodman version $VERSION\n" })
         return 0
     }
     if top.has("help") || top.rest.is_empty() || top.rest[0] == "help" {
@@ -205,11 +228,29 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         return if top.rest.is_empty() && !top.has("help") { 1 } else { 0 }
     }
     let more = top.rest.slice(1, top.rest.len())
-    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "mcp" {
+    if !more.is_empty() && more[0] == "--help" && top.rest[0] != "sandbox" && top.rest[0] != "mcp" && top.rest[0] != "compose" {
         out("$HELP\n")
         return 0
     }
     if top.rest[0] == "skill" { out("$SKILL\n"); return 0 }
+    if top.rest[0] == "guide" { guide_command(voice, more)?; return 0 }
+    if top.rest[0] == "upgrade" { upgrade_command(voice, more)?; return 0 }
+    if top.rest[0] == "compose" {
+        // This starts the program anew, so it comes before the files are read, which may be the input.
+        let group = ""
+        if "up create start restart run exec build".split(" ").contains(compose_word(more)?) {
+            if is_root() { run_sealed(all_args(args))? } else {
+                group = own_group()
+                let e = open_engine(top.get("data"), group)?
+                run_sealed(all_args(args), ["$INSIDE=${e.data}", "$INSIDE_GROUP=$group"])?
+            }
+        }
+        let call = read_compose(more)?
+        if call.done { return 0 }
+        // A plan from a Mac is on the command line, and may hold passwords.
+        show_as("bloodman compose ${call.what}")
+        return compose_here(Engine { voice: voice.clone(), ..open_engine(top.get("data"), group)? }, call)?
+    }
     if top.rest[0] == "mcp" && more.contains("--help") { return mcp_help() }
     let group = ""
     if !is_root() && "run start restart exec build sandbox mcp".split(" ").contains(top.rest[0]) {
@@ -219,7 +260,7 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         // first processes, as the machine's, and keep their files in /proc from it.
         run_sealed(all_args(args), ["$INSIDE=${e.data}", "$INSIDE_GROUP=$group"])?
     }
-    let e = open_engine(top.get("data"), group)?
+    let e = Engine { voice: voice.clone(), ..open_engine(top.get("data"), group)? }
     match top.rest[0] {
         "pull" => { pull_command(e, more)?; 0 }
         "images" => { images_command(e, more)?; 0 }
@@ -230,8 +271,8 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "push" => { push_command(e, more)?; 0 }
         "login" => { login_command(e, more)?; 0 }
         "logout" => { logout_command(e, more)?; 0 }
-        "run" => { run_sealed(all_args(args))?; show_as("bloodman run"); told_as_shell(try run_command(e, more, false)) }
-        "create" => { show_as("bloodman create"); told_as_shell(try run_command(e, more, true)) }
+        "run" => { run_sealed(all_args(args))?; show_as("bloodman run"); told_as_shell(voice, try run_command(e, more, false)) }
+        "create" => { show_as("bloodman create"); told_as_shell(voice, try run_command(e, more, true)) }
         "start" => { run_sealed(all_args(args))?; start_command(e, more)? }
         "restart" => { run_sealed(all_args(args))?; restart_command(e, more)?; 0 }
         "wait" => { wait_command(e, more)?; 0 }
@@ -239,15 +280,15 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
             let w = split_words(more, "", "", "", 1)?
             processes(e.setup, [find_container(e, w.id()?)?.id])?
         }
+        "network" => { network_command(e, more)?; 0 }
+        "events" => { events_command(e, more)?; 0 }
+        "volume" => { volume_command(e, more)?; 0 }
         "ps" => { ps_command(e, more)?; 0 }
         "logs" => { logs_command(e, more)?; 0 }
         "exec" => {
             run_sealed(all_args(args))?
             show_as("bloodman exec")
-            exec_by_name(e, more) catch { Trouble { what } => {
-                std.sys.Stdio.eprintln("bloodman: $what")
-                if failure_code(what) == 125 { 1 } else { failure_code(what) }
-            } }
+            exec_by_name(e, more) catch { t => tell_trouble(voice, t, if failure_code(t.what) == 125 { 1 } else { failure_code(t.what) }) }
         }
         "stop" => { stop_command(e, more)?; 0 }
         "kill" => { kill_command(e, more)?; 0 }
@@ -255,15 +296,15 @@ priv fn command(args: Vec<str>, mut s: Setup) -> i32 needs { System } fails { Tr
         "inspect" => { inspect_command(e, more)?; 0 }
         "sandbox" => { run_sealed(all_args(args))?; if !more.is_empty() { show_as("bloodman sandbox ${more[0]}") }; sandbox_command(e, more)? }
         "mcp" => mcp_command(e, more)?,
-        "pause" => { for word in more { pause(e.setup, find_container(e, word)?.id, true)?; out("$word\n") }; 0 }
-        "unpause" => { for word in more { pause(e.setup, find_container(e, word)?.id, false)?; out("$word\n") }; 0 }
-        _ => fail trouble("unknown command \"${top.rest[0]}\"; see bloodman --help"),
+        "pause" => { for word in more { let c = find_container(e, word)?; pause_container(e, c, true)?; answer_with(e, word, c) }; 0 }
+        "unpause" => { for word in more { let c = find_container(e, word)?; pause_container(e, c, false)?; answer_with(e, word, c) }; 0 }
+        _ => fail unknown_command(top.rest[0]),
     }
 }
 
 /// Says what went wrong, and answers the code for a container that could not start.
-priv fn told_as_shell(done: Result<i32, Trouble>) -> i32 needs { System } {
-    match done { .Ok(n) => n, .Err(e) => { std.sys.Stdio.eprintln("bloodman: ${e.what}"); failure_code(e.what) } }
+priv fn told_as_shell(v: Voice, done: Result<i32, Trouble>) -> i32 needs { System } {
+    match done { .Ok(n) => n, .Err(t) => tell_trouble(v, t, failure_code(t.what)) }
 }
 
 /// `bloodman oci ...`, or any command when the program is called bloodman-runc: the command line of runc,
@@ -386,7 +427,7 @@ pub fn exec_by_name(e: Engine, args: Vec<str>) -> i32 needs { System } fails { T
         let before = i > 0 && "-e -u -w --env --user --workdir".split(" ").contains(all[i - 1])
         if all[i].starts_with("-") || before { continue }
         let c = find_container(e, all[i])?
-        if !runs_now(e, c) { fail trouble("the container ${all[i]} does not run") }
+        if !runs_now(e, c) { fail about(e, c, "not_running", "the container ${all[i]} does not run", ["bloodman start ${called(c)}", "bloodman logs ${called(c)}"]) }
         if c.wishes.sandbox is .Some(s) { return exec_sandbox(e, c, s, all)? }
         all[i] = c.id.clone()
         let early = all.slice(0, i)
@@ -435,7 +476,7 @@ pub fn exec_command(s: Setup, args: Vec<str>) -> i32 needs { System } fails { Tr
     }?
 }
 
-pub fn number(word: str, what: str) -> u64 fails { Trouble } { std.num.parse_u64(word) catch { _ => fail trouble("\"$word\" is not a $what number") } }
+pub fn number(word: str, what: str) -> u64 fails { Trouble } { std.num.parse_u64(word) catch { _ => fail misuse("\"$word\" is not a $what number") } }
 
 priv fn list(s: Setup, args: Vec<str>) needs { System } fails { Trouble } {
     let w = split_words(args, "quiet", "format", "q=quiet f=format", 99)?

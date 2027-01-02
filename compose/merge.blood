@@ -1,0 +1,139 @@
+/// Puts Compose files on top of each other, and a service on top of the one it extends.
+namespace bloodman
+
+/// What the map `t` has under `key`.
+pub fn Tree.at(t: Tree, key: str) -> Tree {
+    if t is .Map(all) { for (k, v) in all { if k == key { return v.clone() } } }
+    .Nothing
+}
+
+/// The same map with `key` set, or without it where the value is nothing.
+pub fn Tree.with(t: Tree, key: str, value: Tree) -> Tree {
+    let out: Vec<(str, Tree)> = []
+    let done = false
+    if t is .Map(all) {
+        for (k, v) in all {
+            if k != key { out.push((k.clone(), v.clone())); continue }
+            done = true
+            if !(value is .Nothing) { out.push((k.clone(), value.clone())) }
+        }
+    }
+    if !done && !(value is .Nothing) { out.push((key.clone(), value.clone())) }
+    .Map(out)
+}
+
+pub fn Tree.entries(t: Tree) -> Vec<(str, Tree)> { if t is .Map(all) { all.clone() } else { [] } }
+pub fn Tree.word(t: Tree) -> str { if t is .Word(w) { w.clone() } else { "" } }
+
+/// The lists of a service that can also be one word.
+priv const MAY_BE_WORD: str = "env_file dns dns_search tmpfs"
+
+/// A service in the one form of the several that Compose allows, and with full paths, so that two can be merged.
+pub fn same_form(service: Tree, dir: str, home: str) -> Tree fails { Trouble } {
+    let .Map(all) = service else { fail problem("bad_file", "a service should be a map, with image: and its settings") }
+    let out: Vec<(str, Tree)> = []
+    for (key, v) in all {
+        let bare = key.replace("!override ", "")
+        let t = v.clone()
+        if "environment labels sysctls annotations".split(" ").contains(bare) && v is .List(items) {
+            let pairs: Vec<(str, Tree)> = []
+            for x in items {
+                let w = word_of("each of $bare", x)?
+                let eq = w.find("=") ?? w.len()
+                let value: Tree = if eq < w.len() { .Word(w[eq + 1..].clone()) } else if bare == "environment" { .Nothing } else { .Word("") }
+                let name = w[..eq].clone()
+                pairs = [p.clone() for p in pairs if p.0 != name]
+                pairs.push((name, value))
+            }
+            t = .Map(pairs)
+        }
+        if bare == "extra_hosts" && v is .Map(_) { t = .List([.Word(w.clone()) for w in pairs_of(bare, v)?]) }
+        if (bare == "depends_on" || bare == "networks") && v is .List(items) { t = .Map([(word_of("each of $bare", x)?, .Nothing) for x in items]) }
+        if MAY_BE_WORD.split(" ").contains(bare) && v is .Word(_) { t = .List([v.clone()]) }
+        if bare == "env_file" && t is .List(items) {
+            t = .List([if x is .Map(_) { x.with("path", .Word(from_dir(x.at("path").word(), dir, home))) } else { .Word(from_dir(x.word(), dir, home)) } for x in items])
+        }
+        if bare == "build" { t = build_form(v, dir, home)? }
+        if bare == "volumes" && v is .List(items) { t = .List([full_source(x, dir, home) for x in items]) }
+        out.push((key.clone(), t))
+    }
+    .Map(out)
+}
+
+/// What `build:` says, as a map in which the directory has its full path.
+priv fn build_form(v: Tree, dir: str, home: str) -> Tree fails { Trouble } {
+    let t = if v is .Word(w) { Tree.Map([("context", .Word(w.clone()))]) } else { v.clone() }
+    if !(t is .Map(_)) { fail problem("bad_file", "build should be a directory, or a map with context:") }
+    for key in ["args", "labels"] {
+        let .List(_) = t.at(key) else { continue }
+        let pairs: Vec<(str, Tree)> = []
+        for w in words_of("build.$key", t.at(key))? {
+            let eq = w.find("=") ?? w.len()
+            pairs.push((w[..eq].clone(), if eq < w.len() { .Word(w[eq + 1..].clone()) } else if key == "args" { .Nothing } else { .Word("") }))
+        }
+        t = t.with(key, .Map(pairs))
+    }
+    if t.at("extra_hosts") is .Map(_) { t = t.with("extra_hosts", .List([.Word(w.clone()) for w in pairs_of("extra_hosts", t.at("extra_hosts"))?])) }
+    let place = t.at("context").word()
+    if place == "" || place.contains("://") || place.starts_with("git@") { return t }
+    t.with("context", .Word(from_dir(place, dir, home)))
+}
+
+priv fn full_source(v: Tree, dir: str, home: str) -> Tree {
+    if v is .Map(_) {
+        let source = v.at("source").word()
+        return if v.at("type").word() == "bind" && source != "" { v.with("source", .Word(from_dir(source, dir, home))) } else { v.clone() }
+    }
+    let w = v.word()
+    let source = w.split(":")[0].clone()
+    .Word(if source.starts_with(".") || source.starts_with("~") { "${from_dir(source, dir, home)}${w[source.len()..]}" } else { w })
+}
+
+/// `more` on top of `base`. Maps grow together, lists too except for commands, and of anything else `more` counts.
+pub fn merge(base: Tree, more: Tree, key: str) -> Tree {
+    if more is .Map(news) {
+        let out: Vec<(str, Tree)> = base.entries()
+        for (k, v) in news {
+            // `!reset` takes away what an earlier file says, and `!override` puts this in its place.
+            let bare = k.replace("!reset ", "").replace("!override ", "")
+            let at = out.len()
+            for i in 0..out.len() { if out[i].0 == bare { at = i } }
+            if k.starts_with("!reset ") { if at < out.len() { out = [out[i].clone() for i in 0..out.len() if i != at] }; continue }
+            if at == out.len() { out.push((bare, clean(v))); continue }
+            // A variable without a value is one to take from here, and not one that the file leaves as it was.
+            let fresh = if k != bare || ((key == "environment" || key == "args") && v is .Nothing) { clean(v) } else { merge(out[at].1, v, bare) }
+            out[at] = (bare, fresh)
+        }
+        return .Map(out)
+    }
+    if more is .Nothing { return base.clone() }
+    if more is .List(news) && base is .List(olds) && !"command entrypoint test".split(" ").contains(key) {
+        let out: Vec<Tree> = []
+        for x in olds { if !(key == "volumes" && news.any({ n => place_inside(n) == place_inside(x) })) { out.push(x.clone()) } }
+        for n in news { if !out.any({ x => same_tree(x, n) }) { out.push(n.clone()) } }
+        return .List(out)
+    }
+    more.clone()
+}
+
+/// Without the marks for merging, where there was nothing to merge with.
+priv fn clean(t: Tree) -> Tree { if t is .Map(_) { merge(.Nothing, t, "") } else { t.clone() } }
+
+/// Where a volume shows. There can be only one at each place.
+priv fn place_inside(v: Tree) -> str {
+    if v is .Map(_) { return v.at("target").word() }
+    let p = v.word().split(":")
+    if p.len() == 1 { p[0].clone() } else { p[1].clone() }
+}
+
+priv fn same_tree(a: Tree, b: Tree) -> bool { tree_json(a) == tree_json(b) }
+
+/// A tree as JSON, with every value as a word.
+pub fn tree_json(t: Tree) -> str {
+    match t {
+        .Nothing => "null",
+        .Word(w) => json_text(w),
+        .List(all) => "[${std.text.join([tree_json(x) for x in all], ",")}]",
+        .Map(all) => "{${std.text.join(["${json_text(k)}:${tree_json(v)}" for (k, v) in all], ",")}}",
+    }
+}

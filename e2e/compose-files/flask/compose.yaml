@@ -1,0 +1,18 @@
+services:
+  web:
+    build: .
+    image: me/flask:1
+    ports: ["8000:5000", "127.0.0.1:5001:5001/tcp", "6000"]
+    volumes: [".:/code:z", "/code/node_modules", "logs:/var/log", "~/x:/x"]
+    environment: {FLASK_DEBUG: "true", N: 1, EMPTY: "", HOSTV: }
+    depends_on: {redis: {condition: service_healthy, restart: true}}
+    user: "1000:1000"
+    working_dir: /code
+    entrypoint: python -m "my app"
+  redis:
+    image: "redis:alpine"
+    healthcheck: {test: redis-cli ping, interval: 1m30s, timeout: 3s, retries: 5, start_period: 10s}
+    read_only: true
+    cap_add: [NET_ADMIN]
+    labels: [com.x=1, flag]
+volumes: {logs: {name: my-logs}}

@@ -1,0 +1,134 @@
+namespace bloodman
+
+priv fn service(text: str) -> Service fails { Trouble } { read_service(parse_tree(text, "t.yaml")?, "/work", "/home/me")? }
+
+priv fn why_not(text: str) -> str { match try service(text) { .Ok(_) => "", .Err(e) => e.what.clone() } }
+
+test "a tree keeps the spelling of words, and takes over maps" {
+    let t = parse_tree("base: &b {a: 1.10, b: 2}\nit:\n  <<: *b\n  b: \"3\"\n  c:\n", "t")?
+    let .Map(all) = t else { assert false; return }
+    let .Map(it) = all[1].1 else { assert false; return }
+    assert it.len() == 3
+    for (k, v) in it {
+        let w = if v is .Word(x) { x.clone() } else { "nothing" }
+        assert w == (match k { "a" => "1.10", "b" => "3", _ => "nothing" })
+    }
+    assert parse_tree("{\"a\": [1, true]}", "t")? is .Map(_)
+    assert parse_tree("", "t")? is .Nothing
+}
+
+test "a file that is wrong or too much is refused" {
+    for bad in ["a: 1\na: 2", "a: [", "a: *none", "a: &x [*x]", "a: 1\n---\nb: 2", "? [a]\n: 1"] { assert (try parse_tree(bad, "t")).is_err() }
+    let bomb = "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n"
+    for i in 1..9u64 { bomb.push("a$i: &a$i [${std.text.join(["*a${i - 1}" for _ in 0..10u64], ", ")}]\n") }
+    assert (try parse_tree(bomb, "t")).is_err()
+}
+
+test "variables are filled in as Compose does" {
+    let v: Map<str, str> = Map.new()
+    v.insert("A", "one")
+    v.insert("E", "")
+    let d = "$$"
+    assert fill_text("${d}A-$d${d}A", v)? == "one-${d}A"
+    assert fill_text("$d{A}y$d{N}", v)? == "oney"
+    assert fill_text("$d{N:-d}$d{E:-e}$d{E-f}", v)? == "de"
+    assert fill_text("$d{N:-$d{A}}!", v)? == "one!"
+    assert fill_text("$d{A:+yes}$d{E:+no}$d{A:?gone}", v)? == "yesone"
+    for bad in ["$d{N:?say it}", "$d{E:?}", "$d{A", "$d{}", "$d 5", "$d{A!}"] { assert (try fill_text(bad, v)).is_err() }
+}
+
+test "variables that name each other do not grow without end" {
+    let d = "$$"
+    let text = "A0=0123456789\n"
+    for i in 1..30u64 { text.push("A$i=$d{A${i - 1}}$d{A${i - 1}}\n") }
+    assert (try read_env(text, "t", Map.new())).is_err()
+    let big: Map<str, str> = Map.new()
+    big.insert("B", std.text.join(["x" for _ in 0..600_000u64], ""))
+    assert fill_text("$d{B}", big)?.len() == 600_000
+    assert (try fill_text("$d{B}$d{B}", big)).is_err()
+    let missing: Vec<str> = []
+    assert (try fill_in(.List([.Word("$d{B}") for _ in 0..40u64]), big, mut missing)).is_err()
+}
+
+test "commands are split as in a shell" {
+    assert shell_words("sh -c 'echo \"a b\"' x\\ y \"q\\\"r\" ''")? == ["sh", "-c", "echo \"a b\"", "x y", "q\"r", ""]
+    assert shell_words("  ")?.is_empty()
+    assert (try shell_words("echo 'x")).is_err()
+}
+
+test "a service becomes options of run" {
+    let s = service("""
+        image: nginx:1.27
+        entrypoint: [/bin/sh, -c]
+        command: echo hi
+        environment: {A: 1, B: , C: "x=y"}
+        ports: ["8080:80", {target: 53, published: 5353, host_ip: 127.0.0.1}]
+        volumes: [./d:/d:ro, data:/v, ~/h:/h, {type: bind, source: e, target: /e, read_only: true}, {type: tmpfs, target: /t}]
+        extra_hosts: ["a=1.2.3.4", "b:5.6.7.8"]
+        ulimits: {nofile: {soft: 10, hard: 20}, nproc: 5}
+        deploy: {resources: {limits: {memory: 64m}}}
+        security_opt: ["no-new-privileges:true"]
+        read_only: true
+        x-note: anything
+        """)?
+    assert s.image == "nginx:1.27"
+    let want: Vec<(str, str)> = [
+        ("entrypoint", "/bin/sh"), ("env", "A=1"), ("env", "B"), ("env", "C=x=y"), ("publish", "8080:80"), ("publish", "127.0.0.1:5353:53/tcp"),
+        ("volume", "/work/d:/d:ro"), ("volume", "data:/v"), ("volume", "/home/me/h:/h"), ("volume", "/work/e:/e:ro"), ("tmpfs", "/t"),
+        ("add-host", "a:1.2.3.4"), ("add-host", "b:5.6.7.8"), ("ulimit", "nofile=10:20"), ("ulimit", "nproc=5"), ("memory", "64m"),
+        ("security-opt", "no-new-privileges"), ("read-only", "true"),
+    ]
+    assert s.given.len() == want.len()
+    for i in 0..want.len() { assert "${s.given[i].0} ${s.given[i].1}".replace("/./", "/") == "${want[i].0} ${want[i].1}" }
+    assert s.after_entrypoint == ["-c"]
+}
+
+test "the command line goes before the file" {
+    let s = service("{image: a, entrypoint: [e, f], command: [c], mem_limit: 1g, environment: [X=1], tty: true}")?
+    let none = with_service(split_words(["--file", "t"], RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?, s, RUN_FLAGS, RUN_VALUES)?
+    assert none.rest == ["a", "f", "c"]
+    assert none.get("memory") == "1g"
+    assert none.has("tty")
+    let w = split_words(["--file", "t", "-m", "2g", "-e", "X=2", "--tty=false", "own", "-x"], RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?
+    let both = with_service(w, s, RUN_FLAGS, RUN_VALUES)?
+    assert both.rest == ["a", "f", "own", "-x"]
+    assert both.get("memory") == "2g"
+    assert both.all("env") == ["X=1", "X=2"]
+    assert !both.has("tty")
+    assert both.all("file").is_empty()
+    let other = with_service(split_words(["--file", "t", "--entrypoint", "z"], RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?, s, RUN_FLAGS, RUN_VALUES)?
+    assert other.rest == ["a", "c"]
+    assert (try with_service(split_words(["--file", "t"], RUN_FLAGS, RUN_VALUES, RUN_SHORT, 1)?, s, "", "env")).is_err()
+}
+
+test "a setting that would be ignored is an error" {
+    assert why_not("{image: a, memory: 1g}").contains("does not know")
+    assert why_not("{image: a, build: .}").contains("cannot do")
+    assert why_not("{services: {a: {image: b}}}").contains("Compose file")
+    assert why_not("{image: a, x-bloodman: {alow: [dev]}}").contains("alow")
+    assert why_not("{image: a, volumes: [{type: bind, source: /a, target: /b, selinux: z}]}").contains("selinux")
+    assert why_not("{image: a, read_only: maybe}").contains("true or false")
+    assert why_not("[a]") != ""
+}
+
+test "a sandbox has its settings apart" {
+    let s = service("{image: a, x-bloodman: {workspace: ., allow: [dev, example.com], keys: anthropic, share_git: false}}")?
+    assert s.sandbox
+    let w = with_service(Words {}, s, "share-git", "workspace allow key")?
+    assert std.path.normalize(w.get("workspace")) == "/work"
+    assert w.all("allow") == ["dev", "example.com"]
+    assert w.get("key") == "anthropic"
+    assert !w.has("share-git")
+}
+
+test "JSON is written as YAML that reads back the same" {
+    let text = "[{\"id\":\"12ab\",\"name\":\"web\",\"ports\":[\"80:80\"],\"none\":[],\"m\":{},\"x\":null,\"size\":5,\"deep\":[[1,2],{\"a\":\"no\",\"b\":\"a: b\"}]}]"
+    assert yaml_of(text)? == "---\n- id: \"12ab\"\n  name: web\n  ports:\n    - \"80:80\"\n  none: []\n  m: {}\n  x: null\n  size: 5\n  deep:\n    - - 1\n      - 2\n    - a: \"no\"\n      b: \"a: b\"\n"
+    assert yaml_of("[]")? == "--- []\n"
+    for w in ["", " a", "a ", "a:", "-", "1", "yes", "Null", "a #b", "line\nend", "'", "\"", "*a", "&a", "!t", "%d", "@x", "é", "~", "\t"] {
+        assert yaml_word(w).starts_with("\"")
+        let .Word(back) = parse_tree(yaml_word(w), "t")? else { assert false; return }
+        assert back == w
+    }
+    for w in ["sha256:ab12", "docker.io/library/alpine:latest", "/bin/sh", "exited", "a b"] { assert yaml_word(w) == w }
+}

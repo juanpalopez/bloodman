@@ -1,0 +1,3 @@
+services:
+  s: {extends: {file: common/base.yaml, service: mid}, command: run, cap_add: [NET_RAW], env_file: [{path: ./none.env, required: false}]}
+  t: {extends: {service: s}, image: other}

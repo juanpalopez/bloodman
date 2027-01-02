@@ -1,0 +1,1 @@
+services: {a: {image: "a:${X:?need x}"}}

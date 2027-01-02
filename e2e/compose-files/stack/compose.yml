@@ -1,0 +1,30 @@
+name: my-stack
+x-log: &env
+  LOG: info
+  LEVEL: "3"
+x-base: &base
+  restart: on-failure:3
+  networks: [back]
+services:
+  api: &api
+    <<: *base
+    image: node:22-alpine
+    environment: {<<: *env, PORT: 3000}
+    command: ["node", "server.js"]
+    networks: {front: {aliases: [backend]}, back: }
+  worker:
+    <<: *api
+    command: node worker.js --queue "a b"
+    profiles: [jobs]
+  proxy:
+    image: nginx:1.27
+    network_mode: host
+    volumes:
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+      - {type: volume, source: cache, target: /cache}
+  debug: {image: busybox, profiles: [debug], network_mode: none, tty: true, stdin_open: true}
+networks: {front: {}, back: {driver: bridge}}
+volumes: {cache: }

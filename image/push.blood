@@ -46,7 +46,7 @@ priv fn Registry.ask(r: Registry, method: str, url: str, body: str, kind: str) -
 
 priv fn Registry.refused(r: Registry, what: str, code: str) -> Trouble needs { System } {
     let host = r.name.full.split("/")[0].clone()
-    if code == "401" || code == "403" { return trouble("${r.name.full}: $host does not let you push there; see bloodman login $host") }
+    if code == "401" || code == "403" { return problem("login_needed", "${r.name.full}: $host does not let you push there; see bloodman login $host") }
     let said = std.text.from_utf8_lossy(std.sys.Fs.read("${r.box}/answer") ?? []).replace("\n", " ")
     let end = said.floor_char_boundary(std.num.min<u64>(said.len(), 300))
     trouble("${r.name.full}: the registry answered $what with status $code ${one_line(said[..end].trim())}")
@@ -183,7 +183,7 @@ pub fn Registry.try_login(r: Registry, auth: str) -> bool needs { System } fails
     if code == "200" { return false }
     if code != "401" { fail trouble("$host does not answer as a registry does, but with status $code") }
     let asked = r.header("www-authenticate")
-    let bad = trouble("$host does not take this user name and password")
+    let bad = problem("login_needed", "$host does not take this user name and password")
     private_file("${r.box}/token", "Authorization: Basic $auth\n")?
     if asked.lower().starts_with("basic") {
         code = r.send("GET", "${r.base}/v2/", "", "")?
