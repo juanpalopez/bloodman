@@ -16,10 +16,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [crowd1, crowd2, crowd3, crowd4]
+        part: [crowd1, crowd2, crowd3, crowd4, crowd5, crowd6, crowd7, crowd8, crowd9, crowd10, crowd11, crowd12]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
+      # Most hangs were on this processor, so the others stop here.
+      - run: lscpu | grep 'Model name' | grep Intel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
