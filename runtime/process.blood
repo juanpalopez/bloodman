@@ -81,6 +81,28 @@ pub fn attach_terminal(p: Process, console: i32, on_console: bool) needs { Syste
     if slave > 2 { close_fd(slave) }
 }
 
+/// Whether a program under this filter can use kernel keys. In doubt it can.
+pub fn can_use_keys(seccomp: Option<Seccomp>) -> bool {
+    let .Some(s) = seccomp else { return true }
+    let refuses: Vec<str> = ["SCMP_ACT_ERRNO", "SCMP_ACT_KILL", "SCMP_ACT_KILL_PROCESS", "SCMP_ACT_KILL_THREAD", "SCMP_ACT_TRAP"]
+    for name in ["keyctl", "add_key", "request_key"] {
+        let refused = refuses.contains(s.default_action)
+        for rule in s.syscalls {
+            if !rule.names.contains(name) { continue }
+            if !refuses.contains(rule.action) { return true }
+            if rule.args.is_empty() { refused = true }
+        }
+        if !refused { return true }
+    }
+    false
+}
+
+/// Gives a container a key ring of its own. Without one it would have that of whoever started it, which
+/// matters only where its filter lets it use keys.
+pub fn leave_keyring(seccomp: Option<Seccomp>) needs { System } fails { Trouble } {
+    new_keyring() catch { Trouble { what } => if can_use_keys(seccomp) { fail trouble(what) } }
+}
+
 /// Does everything `p` and `seccomp` ask for and becomes the program. Comes back only on failure.
 pub fn become_program(p: Process, seccomp: Option<Seccomp>, own_user_ns: bool, keep_fds: i32) needs { System } fails { Trouble } {
     let caps = p.capabilities.clone() ?? Caps {}
