@@ -117,6 +117,9 @@ priv fn start_worker(line: str) -> i32 needs { System } fails { Trouble } {
 priv fn serve_line(line: str) needs { System } fails { Trouble } {
     let fd = open_fd(line, O_RDWR)?
     defer close_fd(fd)
+    // While nobody is at the other end, there seems to be something to read. A caller who comes just before the
+    // read would make it wait, and with it everything else this process has to do.
+    never_wait(fd)
     let f = Frames { fd }
     let changes = watch_changes(fd)?
     defer close_fd(changes)

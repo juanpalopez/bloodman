@@ -54,13 +54,13 @@ pub fn send_frame(fd: i32, letter: u8, body: [u8]) -> bool needs { System } {
     write_fd(fd, b.view_of())
 }
 
-/// Reads what is there. False when the other side is gone.
+/// Reads what is there, which can be nothing on a line that never waits. False when the other side is gone.
 pub fn Frames.fill(mut f: Frames) -> bool needs { System } {
     let part = [0u8; 32768]
-    let n = read_fd(f.fd, mut part)
+    let got = read_now(f.fd, mut part)
     if f.at > 0 { f.buf = f.buf[f.at..].to_vec(); f.at = 0 }
-    f.buf.push_bytes(part[..n])
-    n > 0
+    if got is .Some(n) { f.buf.push_bytes(part[..n]) }
+    got != .None
 }
 
 /// The next whole frame that has been read. A length nobody sends is given as an empty `F`.

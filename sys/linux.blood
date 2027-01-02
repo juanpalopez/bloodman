@@ -460,12 +460,28 @@ pub fn read_fd(fd: i32, mut into: [u8]) -> u64 needs { System } {
     }
 }
 
+/// Reads once from a descriptor that may never wait: how many bytes came, which is 0 when there are none yet.
+/// Nothing at the end, after a failure, or when the other side is gone.
+pub fn read_now(fd: i32, mut into: [u8]) -> Option<u64> needs { System } {
+    loop {
+        try {
+            let n = Linux.c_read(fd, mut into)?.to_u64()
+            return if n == 0 { .None } else { .Some(n) }
+        } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN { return .Some(0) } else if code != std.os.EINTR { return .None },
+        }
+    }
+}
+
 /// Writes all of it, or answers false when the other side is gone.
 pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { System } {
     let at: u64 = 0
     while at < bytes.len() {
         try { at += Linux.c_write(fd, bytes[at..])?.to_u64() } catch {
-            std.os.Errno { code } => if code == std.os.EAGAIN { let _ = wait_fd([fd], [4], -1) } else if code != std.os.EINTR { return false },
+            std.os.Errno { code } => if code == std.os.EAGAIN {
+                // A serial line that nobody is at takes nothing, and the wait for it returns at once.
+                if wait_fd([fd], [4], -1)[0] & 4 == 0 { std.time.sleep(std.time.millis(10)) }
+            } else if code != std.os.EINTR { return false },
         }
     }
     true
