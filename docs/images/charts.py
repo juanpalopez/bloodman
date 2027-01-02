@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 RED, GREY, TEXT, MUTED, LINE, PANEL, PAGE = "#d71c2a", "#77767d", "#f8f8f8", "#a1a1a3", "#36353a", "#18171c", "#100f14"
 WIDTH, LEFT, RIGHT = 640, 24, 616
 
-NAMES = {"bloodman": "Bloodman", "docker": "Docker", "podman with runc": "Podman", "containerd": "containerd"}
+NAMES = {"bloodman": "Bloodman", "docker": "Docker", "podman": "Podman", "podman with runc": "Podman", "containerd": "containerd"}
 
 
 def rows(test, names=None):
@@ -23,22 +23,15 @@ def rows(test, names=None):
     for program, name in (names or {n: NAMES[n] for n in ("bloodman", "docker", "podman with runc")}).items():
         d = found[program]
         m = d["median"]
-        shown = f"{m / 1000:.1f} s" if "20 " in test else f"{m:.1f} s" if d["unit"] == "s" else f"{m:.1f} {d['unit']}" if m < 10 and m % 1 else f"{m:.0f} {d['unit']}"
+        shown = f"{m / 1000:.1f} s" if "20 containers" in test else f"{m:.1f} s" if d["unit"] == "s" else f"{m:.1f} {d['unit']}" if m < 10 and m % 1 else f"{m:.0f} {d['unit']}"
         out.append((name, m, d["low"], d["high"], shown))
     return out
 
 
-# Podman's usual runtime, crun, didn't run on the first machine, so its times are from a second one, in a chart of their own.
-FAST = {n: NAMES[n] for n in ("bloodman", "docker", "containerd")}
-BOTH = {n: NAMES[n] for n in ("bloodman", "docker")}
-START_NET = rows("`run --rm alpine true`, usual", BOTH)
-START_ALONE = rows("`run --rm alpine true`, no", FAST)
-EXEC = rows("`exec", FAST)
-MANY = rows("20 containers", BOTH)
-PODMAN = [rows(f"Second machine: {t}", {"bloodman": "Bloodman", "podman with crun": "Podman"}) for t in ("start, usual", "start, no", "command", "20 ")]
-RACE = [rows(f"{n} containers", {"bloodman": "Bloodman", "docker": "Docker"}) for n in (196, 990)]
+# The starts are from the second machine, where Podman has its usual runtime, and the rest from the first. See compare.md.
+START = [rows(f"Second machine, as root: {t}", {n: NAMES[n] for n in ("bloodman", "docker", "podman")}) for t in ("start, usual", "start, no", "a command", "20 ", "196 ", "990 ")]
 PORT = rows("4 GB")
-MEMORY = rows("Engine memory, 10", NAMES)
+MEMORY = rows("Engine memory, 10", {n: NAMES[n] for n in ("bloodman", "docker", "podman with runc", "containerd")})
 UNDER = [(f"{command}", rows("`run --rm alpine true`, no", {with_it: "with Bloodman", without: "with runc"})) for command, with_it, without in (
     ("docker run", "docker with bloodman as runtime", "docker"),
     ("ctr run (containerd)", "containerd with bloodman", "containerd"))]
@@ -148,23 +141,15 @@ def chart(name, groups, names=116):
     print(f"![{label}](images/{name})\n")
 
 
-times = most(START_NET, START_ALONE, EXEC)
 chart("compare-start.svg", [
-    ("Start a container", "", START_NET, times),
-    ("Start one without a network", "", START_ALONE, times),
-    ("Run a command in a running container", "", EXEC, times),
+    ("Start a container", "", START[0], most(*START[:3])),
+    ("Start one without a network", "", START[1], most(*START[:3])),
+    ("Run a command in a running container", "", START[2], most(*START[:3])),
 ])
-chart("compare-many.svg", [("Start 20 containers at once", "", MANY, most(MANY))])
-times = most(*PODMAN[:3])
-chart("compare-podman.svg", [
-    ("Start a container", "", PODMAN[0], times),
-    ("Start one without a network", "", PODMAN[1], times),
-    ("Run a command in a running container", "", PODMAN[2], times),
-    ("Start 20 containers at once", "", PODMAN[3], most(PODMAN[3])),
-])
+chart("compare-many.svg", [("Start 20 containers at once", "", START[3], most(START[3]))])
 chart("compare-race.svg", [
-    ("196 containers, usual network", "", RACE[0], most(*RACE)),
-    ("990 containers, no network", "", RACE[1], most(*RACE)),
+    ("196 containers, usual network", "", START[4], most(*START[4:])),
+    ("990 containers, no network", "", START[5], most(*START[4:])),
 ])
 chart("compare-under.svg", [(title, "", found, most(*(u for _, u in UNDER))) for title, found in UNDER], names=160)
 chart("compare-ports-memory.svg", [
