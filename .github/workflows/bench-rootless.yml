@@ -28,7 +28,10 @@ jobs:
         env:
           BLOODMAN_VERSION: 0.1.2
           GH_TOKEN: ""
+        # These machines let their user write to /usr/local/bin, which others don't. The installer rightly gives a
+        # program there no right to run without root.
         run: |
+          sudo chown root:root /usr/local /usr/local/bin; sudo chmod 755 /usr/local /usr/local/bin
           curl -fsSL "https://github.com/juanpalopez/bloodman/releases/download/v$BLOODMAN_VERSION/install.sh" | sh -s -- --sandboxes
           sudo apt-get install -y -qq --no-install-recommends linux-image-virtual dbus-user-session uidmap
           k=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1); sudo install -m 644 "$k" /usr/local/share/
@@ -52,6 +55,10 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           lscpu | grep 'Model name'; uname -r; free -m | head -2; podman --version || true
-          python3 -I e2e/rootless/bench.py "$PART" --kernel "$KERNEL" --out numbers.json
+          bloodman run --rm alpine id
+          sleep 60  # what the installations left running
+          uptime
+          engines=bloodman,docker,podman; [ "$PART" != one ] || engines="$engines,podman with runc"
+          python3 -I e2e/rootless/bench.py "$PART" --engines "$engines" --kernel "$KERNEL" --out numbers.json
       - if: always()
         run: python3 -c 'import json; print(json.dumps(json.load(open("numbers.json"))))'

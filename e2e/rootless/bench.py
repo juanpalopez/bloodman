@@ -132,7 +132,9 @@ class Helper:
 who = {"user": Helper(), "root": Helper(*(["sudo", "-n"] if os.geteuid() else []))}
 user_docker = f"unix:///run/user/{os.getuid()}/docker.sock"
 EXE = {("bloodman", "user"): ["bloodman"], ("bloodman", "root"): ["bloodman"], ("podman", "user"): ["podman"], ("podman", "root"): ["podman"],
-       ("docker", "user"): ["docker", "-H", user_docker], ("docker", "root"): ["docker", "-H", "unix:///var/run/docker.sock"]}
+       ("docker", "user"): ["docker", "-H", user_docker], ("docker", "root"): ["docker", "-H", "unix:///var/run/docker.sock"],
+       # As in the published numbers. By itself Podman takes crun where it finds it.
+       ("podman with runc", "user"): ["podman", "--runtime", "runc"], ("podman with runc", "root"): ["podman", "--runtime", "runc"]}
 all_of = [(e, u) for e in o.engines.split(",") for u in o.users.split(",")]
 label = lambda c: f"{c[0]}, {'as root' if c[1] == 'root' else 'without root'}"
 found, failures, facts = {}, [], {}
@@ -180,7 +182,7 @@ for c in all_of if {"one", "many"} & set(o.parts) else []:
         if w: raise RuntimeError(w)
         facts[label(c)] = {"version": must(c, "--version").strip(), "first start, ms": round(t, 1)}
         if c[0] == "docker": facts[label(c)]["set up"] = must(c, "info", "-f", "{{.Driver}} {{.DefaultRuntime}} cgroup{{.CgroupVersion}} {{.CgroupDriver}} {{.SecurityOptions}}").strip()
-        if c[0] == "podman": facts[label(c)]["set up"] = must(c, "info", "-f", "{{.Store.GraphDriverName}} {{.Host.OCIRuntime.Name}} cgroup{{.Host.CgroupsVersion}} {{.Host.CgroupManager}} rootless={{.Host.Security.Rootless}}").strip()
+        if c[0].startswith("podman"): facts[label(c)]["set up"] = must(c, "info", "-f", "{{.Store.GraphDriverName}} {{.Host.OCIRuntime.Name}} cgroup{{.Host.CgroupsVersion}} {{.Host.CgroupManager}} rootless={{.Host.Security.Rootless}}").strip()
         if c[0] == "bloodman" and c[1] == "user":
             # Root in there has to be this user outside.
             facts[label(c)]["who root is"] = who["user"]("say", call(c, "run", "--rm", ALPINE, "cat", "/proc/self/uid_map"))[1].split()
@@ -188,15 +190,17 @@ for c in all_of if {"one", "many"} & set(o.parts) else []:
 for k, v in facts.items(): print(k, v, flush=True)
 
 if "one" in o.parts:
-    for c in all_of: must(c, "run", "-d", "--name", "stays", ALPINE, "sleep", "10000")
+    stays = lambda c: "stays-" + c[0].replace(" ", "-")
+    for c in all_of: must(c, "run", "-d", "--name", stays(c), ALPINE, "sleep", "10000")
     for test, words in (("`run --rm alpine true`, usual network", ["run", "--rm", ALPINE, "true"]),
                         ("`run --rm alpine true`, no network", ["run", "--rm", "--network", "none", ALPINE, "true"]),
-                        ("`exec ... true` in a running container", ["exec", "stays", "true"])):
+                        ("`exec ... true` in a running container", ["exec", None, "true"])):
         def one(c, i):
-            who[c[1]]("times", [call(c, *words)], 2)
-            timed(test, c, [call(c, *words)], o.runs)
+            command = call(c, *(w or stays(c) for w in words))
+            who[c[1]]("times", [command], 2)
+            timed(test, c, [command], o.runs)
         rounds(o.rounds, one, all_of)
-    for c in all_of: must(c, "rm", "-f", "stays")
+    for c in all_of: must(c, "rm", "-f", stays(c))
     def twenty(c, i):
         t, w, n = who[c[1]]("together", [[call(c, "run", "--rm", ALPINE, "true")]] * 20, 20)
         if w: wrong(f"20 at once, {label(c)}: {n} failed, such as {w}")
@@ -220,7 +224,7 @@ if "many" in o.parts:
                 if w or up != count: wrong(f"{test}, {label(c)}: {up} run, {n} failed, such as {w}")
                 else: add(test, "ms", c, [t])
             finally:
-                end = ["rm", "-f", *(["-t", "0"] if c[0] == "podman" else [])]
+                end = ["rm", "-f", *(["-t", "0"] if c[0].startswith("podman") else [])]
                 who[c[1]]("together", [[call(c, *end, *names[k:k + 20])] for k in range(0, count, 20)], 4)
                 time.sleep(5)
         return run
