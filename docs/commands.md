@@ -7,7 +7,7 @@ group: Use Bloodman
 
 # Commands
 
-Every command and option of version 0.1.2. `NAME` is a container's name, its ID, or the start of its ID.
+Every command and option of version 0.1.3. `NAME` is a container's name, its ID, or the start of its ID.
 
 Options go before the image or the container's name. What comes after belongs to the program inside. An option with a value is written `--name web` or `--name=web`, and short flags can be joined, as in `-it`.
 

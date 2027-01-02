@@ -89,6 +89,7 @@ before=$(state)
 "$V" sandbox run -d --name repo --workspace "$W" ${KERNEL:+--kernel "$KERNEL"} --memory 1g alpine/git >/dev/null
 at_repo() { timeout 20 "$V" exec repo "$@"; }
 at_repo sh -c "echo two >>file; $G commit -qam two" >/dev/null 2>&1
+check "commands with much input, one after the other" "4 x" "$(for _ in 1 2 3 4; do head -c 3000000 /dev/zero | timeout 30 "$V" exec -i repo head -c 9 | wc -c; echo said | timeout 30 "$V" exec -i repo cat; done | sort | uniq -c | awk '{print $1, $2}' | xargs | sed 's/^4 9 4 said$/4 x/')"
 check "Git works in the sandbox" "two one" "$(at_repo git log --format=%s 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 check "its commits come out as a bundle" "two" "$(at_repo git bundle create - main 2>/dev/null >"$BOX/b"; git clone -q -b main "$BOX/b" "$BOX/clone" 2>/dev/null; git -C "$BOX/clone" log -1 --format=%s)"
 at_repo sh -c '
