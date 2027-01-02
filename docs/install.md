@@ -58,10 +58,10 @@ It downloads the program for your processor, checks its SHA-256, and puts it in 
 | --- | --- |
 | `--sandboxes` | Also installs QEMU, `e2fsprogs` and `xz` |
 | `--no-packages` | Installs only Bloodman, without tools or AppArmor profile, and names what is missing |
-| `BLOODMAN_VERSION=0.1.0` | Installs that version instead of the latest |
+| `BLOODMAN_VERSION=0.1.3` | Installs that version instead of the latest |
 | `BLOODMAN_INSTALL_DIR=/opt/bin` | Puts the program in another folder. On Ubuntu, only a folder that belongs to root lets it run without root. |
 
-Settings in capitals go before `sh`, as in `curl … | BLOODMAN_VERSION=0.1.0 sh`.
+Settings in capitals go before `sh`, as in `curl … | BLOODMAN_VERSION=0.1.3 sh`.
 
 The checksum catches a damaged download. To check that a file was built by this repository's release workflow, download it from the [releases](https://github.com/juanpalopez/bloodman/releases) and ask GitHub's command line tool:
 
