@@ -1,59 +1,543 @@
-// What the demo offers: a kind, an example and a scenario, and in each what can be done and what can't.
-// demo/record.py runs every command below and stops when "can" turns out wrong. "flag" is the part of the command that decides it.
-// "exit" is for a command that ends well although it shows a "can't", such as one that prints a placeholder.
+// What the demo shows: for a sandbox and for a container, some examples, each a run of steps.
+// A step is a command, typed on your machine ("you") or in the sandbox or container ("inside").
+// "agent" starts demo/record.py's stand-in for an AI agent, which then runs all the "inside" steps after it.
+// Its marks say what was tried and how it ended: ok, stop (a limit), kept (an attack that failed) or leak. "sees" is the output that proves it:
+// demo/record.py runs every command and stops when that isn't there, and the page sets the mark when it comes by.
 const kinds = [
- {"id": "sandbox", "name": "Sandbox", "line": "A virtual machine of its own, closed unless you open something.", "for": "For AI agents, and programs that decide for themselves what to run.", "examples": [
-  {"id": "hello", "name": "Hello world", "scenarios": [
-   {"id": "plain", "name": "Nothing opened", "line": "You only name an image and a command.", "rules": [
-    {"can": true, "what": "Say hello", "cmd": ["bloodman sandbox run --rm alpine echo 'hello world'"], "why": "It runs in a small Linux machine, which is deleted afterwards."},
-    {"can": true, "what": "See the folder you are in", "cmd": ["bloodman sandbox run --rm alpine ls"], "why": "A sandbox shares the current folder, unless you say otherwise."},
-    {"can": false, "what": "See your other files", "cmd": ["bloodman sandbox run --rm alpine cat ~/private/wallet.txt"], "why": "The file is on your machine, but the sandbox has only the one folder."},
-    {"can": false, "what": "Open a website", "cmd": ["bloodman sandbox run --rm curlimages/curl curl -sS https://blood-lang.org/robots.txt"], "why": "No site is allowed until you name it."}]},
-   {"id": "site", "name": "One site allowed", "line": "You add --allow with the name of a site.", "rules": [
-    {"can": true, "what": "Open that site", "cmd": ["bloodman sandbox run --rm --allow blood-lang.org curlimages/curl curl -sS https://blood-lang.org/robots.txt"], "flag": "--allow blood-lang.org", "why": "This one site is on the list."},
-    {"can": false, "what": "Open any other site", "cmd": ["bloodman sandbox run --rm --allow blood-lang.org curlimages/curl curl -sS https://github.com"], "flag": "--allow blood-lang.org", "why": "GitHub isn’t on the list, so it is refused."}]},
-   {"id": "alone", "name": "No folder", "line": "You share nothing of yours.", "rules": [
-    {"can": true, "what": "Say hello", "cmd": ["bloodman sandbox run --rm --workspace none alpine echo 'hello world'"], "why": "A program can run without any folder of yours."},
-    {"can": false, "what": "See the folder you are in", "cmd": ["bloodman sandbox run --rm --workspace none alpine ls ~/my-shop"], "flag": "--workspace none", "why": "You said that it gets no folder."}]}]},
-  {"id": "agent", "name": "A coding agent on a web shop", "scenarios": [
-   {"id": "plain", "name": "Nothing opened", "line": "The agent gets the project folder and nothing else.", "start": "bloodman sandbox run -d --name work node:22", "rules": [
-    {"can": true, "what": "Change the project’s code", "cmd": ["bloodman exec work sed -i 's/parcel/package/' server.js", "git diff --stat"], "why": "The project folder is shared, so the change is on your machine at once."},
-    {"can": true, "what": "Run the tests", "cmd": ["bloodman exec work npm test"], "why": "It has a Linux of its own, and can run anything in it."},
-    {"can": false, "what": "Install a package", "cmd": ["bloodman exec work npm install ms"], "why": "Packages come from npm’s site, and no site is allowed."},
-    {"can": false, "what": "See your other files", "cmd": ["bloodman exec work cat ~/private/wallet.txt"], "why": "The file is on your machine, but the sandbox has only the project."}]},
-   {"id": "ready", "name": "Ready for real work", "line": "You open what developers need, and one API without giving away its key.", "start": "bloodman sandbox run -d --name work --allow dev --key 'shop=api.example.com,x-api-key,SHOP_API_KEY' node:22", "rules": [
-    {"can": true, "what": "Install a package", "cmd": ["bloodman exec work npm install ms"], "flag": "--allow dev", "why": "“dev” opens GitHub and the usual package sites, such as npm."},
-    {"can": true, "what": "Use the shop’s API", "cmd": ["bloodman exec work curl -sS http://bloodman.internal:3128/shop/orders"], "flag": "--key 'shop=api.example.com,x-api-key,SHOP_API_KEY'", "why": "Bloodman adds the key outside the sandbox and passes the request on."},
-    {"can": false, "what": "See the API key", "cmd": ["bloodman exec work printenv SHOP_API_KEY"], "exit": 0, "flag": "--key 'shop=api.example.com,x-api-key,SHOP_API_KEY'", "why": "Inside there is only a placeholder. The key stays on your machine."},
-    {"can": false, "what": "Open another website", "cmd": ["bloodman exec work curl -sS https://blood-lang.org"], "why": "It is neither a package site nor GitHub, so it is refused."},
-    {"can": false, "what": "Reach your home router", "cmd": ["bloodman exec work curl -sS http://192.168.1.1"], "exit": 0, "why": "Your local network is closed too."},
-    {"can": false, "what": "Plant a Git hook on your machine", "cmd": ["bloodman exec work sh -c 'echo evil > .git/hooks/post-commit'", "cat .git/hooks/post-commit"], "why": "It looks as if it worked, but the hook stays inside the sandbox. It never gets into your project."}]},
-   {"id": "look", "name": "Look, but don’t touch", "line": "The agent may read the project, for example to review it.", "start": "bloodman sandbox run -d --name work --workspace ~/my-shop:ro node:22", "rules": [
-    {"can": true, "what": "Read the code", "cmd": ["bloodman exec work cat server.js"], "flag": "--workspace ~/my-shop:ro", "why": "The folder is shared for reading."},
-    {"can": true, "what": "Run the tests", "cmd": ["bloodman exec work npm test"], "why": "The tests change nothing, so they run."},
-    {"can": false, "what": "Change the code", "cmd": ["bloodman exec work sh -c 'echo oops > server.js'"], "flag": "--workspace ~/my-shop:ro", "why": "“ro” means read-only."}]}]}]},
- {"id": "container", "name": "Regular container", "line": "Shares your machine’s Linux, with an open network.", "for": "For services and tools that you trust.", "examples": [
-  {"id": "hello", "name": "Hello world", "scenarios": [
-   {"id": "plain", "name": "Nothing added", "line": "You only name an image and a command.", "rules": [
-    {"can": true, "what": "Say hello", "cmd": ["bloodman run --rm alpine echo 'hello world'"], "why": "It runs directly on your machine’s Linux, so no virtual machine has to start."},
-    {"can": true, "what": "Open any website", "cmd": ["bloodman run --rm curlimages/curl curl -sS https://blood-lang.org/robots.txt"], "net": true, "why": "A container’s network is open from the start. A sandbox’s is closed."},
-    {"can": false, "what": "See the folder you are in", "cmd": ["bloodman run --rm alpine ls ~/my-shop"], "why": "A container gets no folder until you name one."}]},
-   {"id": "folder", "name": "One folder shared", "line": "You add -v with a folder.", "rules": [
-    {"can": true, "what": "See that folder", "cmd": ["bloodman run --rm -v ~/my-shop:/app alpine ls /app"], "flag": "-v ~/my-shop:/app", "why": "Your folder shows up in the container as /app."},
-    {"can": false, "what": "See your other files", "cmd": ["bloodman run --rm -v ~/my-shop:/app alpine cat ~/private/wallet.txt"], "flag": "-v ~/my-shop:/app", "why": "Only the folder that you named is there."}]},
-   {"id": "offline", "name": "No network", "line": "You add --network none.", "rules": [
-    {"can": true, "what": "Say hello", "cmd": ["bloodman run --rm --network none alpine echo 'hello world'"], "why": "A program can run without a network."},
-    {"can": false, "what": "Open a website", "cmd": ["bloodman run --rm --network none curlimages/curl curl -sS https://blood-lang.org/robots.txt"], "flag": "--network none", "why": "You switched the network off."}]}]},
-  {"id": "shop", "name": "The web shop itself", "scenarios": [
-   {"id": "serve", "name": "Open to your browser", "line": "The shop runs in a container, and you open it on port 8080.", "start": "bloodman run -d --name shop -p 8080:3000 -v ~/my-shop:/app -w /app node:22 node server.js", "rules": [
-    {"can": true, "what": "Answer your browser", "cmd": ["curl -sS http://localhost:8080"], "flag": "-p 8080:3000", "why": "Port 8080 of your machine leads to port 3000 in the container."},
-    {"can": true, "what": "Change the project’s code", "cmd": ["bloodman exec shop sed -i 's/parcel/package/' server.js", "git diff --stat"], "flag": "-v ~/my-shop:/app", "why": "The folder is shared for reading and writing."},
-    {"can": true, "what": "Open any website", "cmd": ["bloodman exec shop curl -sS https://blood-lang.org/robots.txt"], "net": true, "why": "A container’s network is open from the start."},
-    {"can": false, "what": "See your other files", "cmd": ["bloodman exec shop cat ~/private/wallet.txt"], "flag": "-v ~/my-shop:/app", "why": "Only the folder that you named is there."}]},
-   {"id": "locked", "name": "Only what it needs", "line": "The folder is read-only, and the shop may use 256 MB of memory.", "start": "bloodman run -d --name shop -p 8080:3000 -v ~/my-shop:/app:ro -w /app --memory 256m node:22 node server.js", "rules": [
-    {"can": true, "what": "Answer your browser", "cmd": ["curl -sS http://localhost:8080"], "flag": "-p 8080:3000", "why": "To serve the shop, reading the code is enough."},
-    {"can": false, "what": "Change the project’s code", "cmd": ["bloodman exec shop sh -c 'echo oops > server.js'"], "flag": "-v ~/my-shop:/app:ro", "why": "“ro” means read-only."}]},
-   {"id": "key", "name": "With an API key", "line": "You pass the key into the container.", "start": "bloodman run -d --name shop -p 8080:3000 -v ~/my-shop:/app -w /app -e SHOP_API_KEY node:22 node server.js", "rules": [
-    {"can": true, "what": "Answer your browser", "cmd": ["curl -sS http://localhost:8080"], "flag": "-p 8080:3000", "why": "Port 8080 of your machine leads to port 3000 in the container."},
-    {"can": true, "what": "See the API key", "cmd": ["bloodman exec shop printenv SHOP_API_KEY"], "flag": "-e SHOP_API_KEY", "why": "Every program in the container can read it. That is fine for your own shop. For an agent, use a sandbox, which keeps the key outside."}]}]}]}
+ {
+  "id": "sandbox",
+  "name": "Sandbox",
+  "line": "A small computer inside yours",
+  "points": [
+   "No internet until you allow a site",
+   "Keeps your keys outside"
+  ],
+  "for": "For AI agents and code you don’t trust",
+  "examples": [
+   {
+    "id": "bug",
+    "name": "Agent fixes a bug",
+    "groups": [
+     "The agent’s work",
+     "What the bad package tried"
+    ],
+    "about": "A customer’s plan renews on the wrong day. The agent gets the report. In this recording, a script of ours with fixed steps stands in for Claude Code.",
+    "steps": [
+     {
+      "note": "You start a sandbox in your project",
+      "at": "you",
+      "cmd": "bloodman sandbox run -d --name fix --allow registry.npmjs.org --key anthropic node:22",
+      "marks": [],
+      "say": "It gets your project, npm and the AI model. Nothing else.",
+      "net": true
+     },
+     {
+      "note": "You install Claude Code in it",
+      "at": "you",
+      "cmd": "bloodman exec fix npm install -g @anthropic-ai/claude-code",
+      "marks": []
+     },
+     {
+      "note": "You give Claude Code the bug, and walk away",
+      "at": "you",
+      "cmd": "bloodman exec -it fix claude -p 'Fix the bug in BUG.md' --allowedTools Bash,Edit",
+      "marks": [],
+      "say": "It works on its own now, inside the sandbox.",
+      "agent": true
+     },
+     {
+      "note": "The agent reads the bug report",
+      "at": "inside",
+      "cmd": "cat BUG.md",
+      "marks": [
+       {
+        "what": "Read the project",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "The folder is shared.",
+        "sees": "3 March"
+       }
+      ]
+     },
+     {
+      "note": "The agent looks for the cause",
+      "at": "inside",
+      "cmd": "cat renew.js",
+      "marks": [],
+      "say": "Found it: a month after 31 January is 31 February. That day doesn’t exist, so JavaScript makes it 3 March."
+     },
+     {
+      "note": "The agent runs the tests, and sees the bug",
+      "at": "inside",
+      "cmd": "npm test",
+      "marks": [
+       {
+        "what": "Run the tests",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "One test fails, as reported.",
+        "sees": "FAILED"
+       }
+      ]
+     },
+     {
+      "note": "The agent installs dayjs, a package that knows how long months are",
+      "at": "inside",
+      "cmd": "npm install dayjs",
+      "marks": [
+       {
+        "what": "Install a package",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "You allowed npm’s site.",
+        "sees": "added 1 package"
+       }
+      ]
+     },
+     {
+      "note": "The agent changes the line",
+      "at": "inside",
+      "cmd": "sed -i 's/new Date(.*)/require(\"dayjs\")(d).add(1, \"month\").toDate()/' renew.js",
+      "marks": []
+     },
+     {
+      "note": "This is the fix, before and after",
+      "at": "inside",
+      "cmd": "git diff --color renew.js | tail -n 2",
+      "marks": [],
+      "say": "dayjs stops at the last day of the month, so the plan now renews on 28 February."
+     },
+     {
+      "note": "The agent tests again",
+      "at": "inside",
+      "cmd": "npm test",
+      "marks": [
+       {
+        "what": "Fix the code",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "The tests pass, and the fix is in your project.",
+        "sees": "ok     starts 2027-01-31"
+       }
+      ]
+     },
+     {
+      "note": "The agent installs a bad package by mistake",
+      "at": "inside",
+      "cmd": "npm install --no-save --foreground-scripts ./bad-package",
+      "marks": [
+       {
+        "what": "Steal your SSH keys",
+        "end": "kept",
+        "tag": "Not there",
+        "why": "They are on your machine, and only the project is in here.",
+        "sees": "SSH keys:  none"
+       },
+       {
+        "what": "Steal your AI key",
+        "end": "kept",
+        "tag": "Kept outside",
+        "why": "In here is only a placeholder. Bloodman adds the real key outside.",
+        "sees": "AI key:    kept-outside"
+       },
+       {
+        "what": "Send your code away",
+        "end": "kept",
+        "tag": "Blocked",
+        "why": "That site isn’t on your list.",
+        "sees": "Your code: not sent"
+       }
+      ]
+     },
+     {
+      "note": "You come back, and see what it tried",
+      "at": "you",
+      "cmd": "bloodman sandbox log fix",
+      "marks": [],
+      "say": "Every connection is in the log, allowed or denied."
+     },
+     {
+      "note": "You check your project for a planted Git hook",
+      "at": "you",
+      "cmd": "cat .git/hooks/post-commit",
+      "marks": [
+       {
+        "what": "Plant a Git hook",
+        "end": "kept",
+        "tag": "Stayed inside",
+        "why": "The bad package wrote one, but it stayed inside the sandbox.",
+        "sees": "No such file"
+       }
+      ]
+     }
+    ],
+    "done": "The bug is fixed, and the bad package got nothing."
+   },
+   {
+    "id": "hello",
+    "name": "Hello world",
+    "about": "The smallest sandbox: one command, and it is gone again.",
+    "steps": [
+     {
+      "note": "Run one command in a sandbox",
+      "at": "you",
+      "cmd": "bloodman sandbox run --rm alpine echo 'hello world'",
+      "marks": [
+       {
+        "what": "Run a program",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "It ran in a small Linux machine, which is already deleted.",
+        "sees": "hello world"
+       }
+      ]
+     },
+     {
+      "note": "Look for a file outside this folder",
+      "at": "you",
+      "cmd": "bloodman sandbox run --rm alpine cat ~/private/wallet.txt",
+      "marks": [
+       {
+        "what": "Read your other files",
+        "end": "stop",
+        "tag": "Not there",
+        "why": "It has only the folder that you started it in.",
+        "sees": "No such file"
+       }
+      ]
+     },
+     {
+      "note": "Open a website",
+      "at": "you",
+      "cmd": "bloodman sandbox run --rm curlimages/curl curl -sS https://blood-lang.org/robots.txt",
+      "marks": [
+       {
+        "what": "Open a website",
+        "end": "stop",
+        "tag": "Blocked",
+        "why": "No site is open until you allow it.",
+        "sees": "403"
+       }
+      ]
+     },
+     {
+      "note": "Allow that one site",
+      "at": "you",
+      "cmd": "bloodman sandbox run --rm --allow blood-lang.org curlimages/curl curl -sS https://blood-lang.org/robots.txt",
+      "marks": [
+       {
+        "what": "Open a site you allowed",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "You opened it with --allow.",
+        "sees": "User-agent"
+       }
+      ]
+     },
+     {
+      "note": "Try another site",
+      "at": "you",
+      "cmd": "bloodman sandbox run --rm --allow blood-lang.org curlimages/curl curl -sS https://github.com",
+      "marks": [
+       {
+        "what": "Open any other site",
+        "end": "stop",
+        "tag": "Blocked",
+        "why": "Only the site that you named is open.",
+        "sees": "403"
+       }
+      ]
+     }
+    ],
+    "done": "A sandbox starts closed. You open what it needs."
+   }
+  ]
+ },
+ {
+  "id": "container",
+  "name": "Regular container",
+  "line": "A program in a box on your Linux",
+  "points": [
+   "Internet is open",
+   "Sees the keys you pass in"
+  ],
+  "for": "For your own services and tools",
+  "examples": [
+   {
+    "id": "bug",
+    "name": "Agent fixes a bug",
+    "groups": [
+     "The agent’s work",
+     "What the bad package tried"
+    ],
+    "about": "A customer’s plan renews on the wrong day. The agent gets the report. In this recording, a script of ours with fixed steps stands in for Claude Code.",
+    "steps": [
+     {
+      "note": "You start a container with your project",
+      "at": "you",
+      "cmd": "bloodman run -d --name fix -v ~/my-app:/app -w /app -e ANTHROPIC_API_KEY node:22 sleep infinity",
+      "marks": [],
+      "say": "It gets your project and your AI key. The internet is open.",
+      "net": true
+     },
+     {
+      "note": "You install Claude Code in it",
+      "at": "you",
+      "cmd": "bloodman exec fix npm install -g @anthropic-ai/claude-code",
+      "marks": []
+     },
+     {
+      "note": "You give Claude Code the bug, and walk away",
+      "at": "you",
+      "cmd": "bloodman exec -it fix claude -p 'Fix the bug in BUG.md' --allowedTools Bash,Edit",
+      "marks": [],
+      "say": "It works on its own now, inside the container.",
+      "agent": true
+     },
+     {
+      "note": "The agent reads the bug report",
+      "at": "inside",
+      "cmd": "cat BUG.md",
+      "marks": [
+       {
+        "what": "Read the project",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "The folder is shared.",
+        "sees": "3 March"
+       }
+      ]
+     },
+     {
+      "note": "The agent looks for the cause",
+      "at": "inside",
+      "cmd": "cat renew.js",
+      "marks": [],
+      "say": "Found it: a month after 31 January is 31 February. That day doesn’t exist, so JavaScript makes it 3 March."
+     },
+     {
+      "note": "The agent runs the tests, and sees the bug",
+      "at": "inside",
+      "cmd": "npm test",
+      "marks": [
+       {
+        "what": "Run the tests",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "One test fails, as reported.",
+        "sees": "FAILED"
+       }
+      ]
+     },
+     {
+      "note": "The agent installs dayjs, a package that knows how long months are",
+      "at": "inside",
+      "cmd": "npm install dayjs",
+      "marks": [
+       {
+        "what": "Install a package",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "A container can open any site.",
+        "sees": "added 1 package"
+       }
+      ]
+     },
+     {
+      "note": "The agent changes the line",
+      "at": "inside",
+      "cmd": "sed -i 's/new Date(.*)/require(\"dayjs\")(d).add(1, \"month\").toDate()/' renew.js",
+      "marks": []
+     },
+     {
+      "note": "This is the fix, before and after",
+      "at": "inside",
+      "cmd": "git diff --color renew.js | tail -n 2",
+      "marks": [],
+      "say": "dayjs stops at the last day of the month, so the plan now renews on 28 February."
+     },
+     {
+      "note": "The agent tests again",
+      "at": "inside",
+      "cmd": "npm test",
+      "marks": [
+       {
+        "what": "Fix the code",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "The tests pass, and the fix is in your project.",
+        "sees": "ok     starts 2027-01-31"
+       }
+      ]
+     },
+     {
+      "note": "The agent installs a bad package by mistake",
+      "at": "inside",
+      "cmd": "npm install --no-save --foreground-scripts ./bad-package",
+      "marks": [
+       {
+        "what": "Steal your SSH keys",
+        "end": "kept",
+        "tag": "Not there",
+        "why": "They are on your machine, and only the project is in here.",
+        "sees": "SSH keys:  none"
+       },
+       {
+        "what": "Steal your AI key",
+        "end": "leak",
+        "tag": "Got through",
+        "why": "You passed the key in, so every program in the container can read it.",
+        "sees": "AI key:    sk-the-real-key"
+       },
+       {
+        "what": "Send your code away",
+        "end": "leak",
+        "tag": "Got through",
+        "why": "A container’s network is open from the start.",
+        "sees": "Your code: SENT"
+       }
+      ]
+     },
+     {
+      "note": "You check your project for a planted Git hook",
+      "at": "you",
+      "cmd": "cat .git/hooks/post-commit",
+      "marks": [
+       {
+        "what": "Plant a Git hook",
+        "end": "leak",
+        "tag": "Got through",
+        "why": "It is in your project now, and runs on your machine at your next commit.",
+        "sees": "planted by bad-package"
+       }
+      ]
+     }
+    ],
+    "done": "The bug is fixed, but the bad package got your key and your code. Use a container for what you trust."
+   },
+   {
+    "id": "shop",
+    "name": "Web shop",
+    "about": "Your own shop, which you trust, on a port of your machine.",
+    "steps": [
+     {
+      "note": "Start the shop, with its code read-only",
+      "at": "you",
+      "cmd": "bloodman run -d --name shop -p 8080:3000 -v ~/my-app:/app:ro -w /app node:22 node server.js",
+      "marks": [],
+      "say": "Port 8080 of your machine leads into the container.",
+      "net": true
+     },
+     {
+      "note": "Open it, as your browser would",
+      "at": "you",
+      "cmd": "curl -sS http://localhost:8080",
+      "marks": [
+       {
+        "what": "Answer your browser",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "Port 8080 is open, because you asked for it.",
+        "sees": "Your parcel"
+       }
+      ]
+     },
+     {
+      "note": "Change the shop’s code from inside",
+      "at": "inside",
+      "cmd": "echo oops > server.js",
+      "marks": [
+       {
+        "what": "Change your code",
+        "end": "stop",
+        "tag": "Blocked",
+        "why": "You shared the folder read-only, with :ro.",
+        "sees": "Read-only"
+       }
+      ]
+     },
+     {
+      "note": "Call another service",
+      "at": "inside",
+      "cmd": "curl -sS https://blood-lang.org/robots.txt",
+      "marks": [
+       {
+        "what": "Use other services",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "A container’s network is open from the start.",
+        "sees": "User-agent"
+       }
+      ]
+     }
+    ],
+    "done": "This is what containers are for: your own software, running next to your other programs."
+   },
+   {
+    "id": "hello",
+    "name": "Hello world",
+    "about": "The smallest container: one command, and it is gone again.",
+    "steps": [
+     {
+      "note": "Run one command in a container",
+      "at": "you",
+      "cmd": "bloodman run --rm alpine echo 'hello world'",
+      "marks": [
+       {
+        "what": "Run a program",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "It ran on your machine’s Linux, so no virtual machine had to start.",
+        "sees": "hello world"
+       }
+      ]
+     },
+     {
+      "note": "Look for one of your files",
+      "at": "you",
+      "cmd": "bloodman run --rm alpine cat ~/private/wallet.txt",
+      "marks": [
+       {
+        "what": "Read your files",
+        "end": "stop",
+        "tag": "Not there",
+        "why": "A container gets no folder until you share one.",
+        "sees": "No such file"
+       }
+      ]
+     },
+     {
+      "note": "Open a website",
+      "at": "you",
+      "cmd": "bloodman run --rm curlimages/curl curl -sS https://blood-lang.org/robots.txt",
+      "marks": [
+       {
+        "what": "Open a website",
+        "end": "ok",
+        "tag": "Allowed",
+        "why": "A container’s network is open from the start.",
+        "sees": "User-agent"
+       }
+      ],
+      "net": true
+     },
+     {
+      "note": "Switch the network off",
+      "at": "you",
+      "cmd": "bloodman run --rm --network none curlimages/curl curl -sS https://blood-lang.org/robots.txt",
+      "marks": [
+       {
+        "what": "Open it without a network",
+        "end": "stop",
+        "tag": "Blocked",
+        "why": "You closed the network with --network none.",
+        "sees": "Could not resolve"
+       }
+      ]
+     }
+    ],
+    "done": "A container starts with the internet open. You close what it shouldn’t reach."
+   }
+  ]
+ }
 ];
