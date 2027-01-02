@@ -3,7 +3,7 @@ Package {
     version: "0.2.0"
     toolchain: "0.0.30"
     entry: "bloodman.main"
-    deps: [Dep { name: "yaml", source: .Blood }]
+    deps: [Dep { name: "yaml", source: .Blood }, Dep { name: "cardio", source: .Git { url: "https://github.com/juanpalopez/cardio.git", rev: "3d84e9deddfa52fdcc4303928bbc4427181ba6d9" }, caps: [.Clock, .Net, .Scheduler] }]
     ffi: Ffi {
         // The calls a container is made of. They are declared in sys/linux.blood.
         symbols: [

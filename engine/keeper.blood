@@ -3,7 +3,7 @@
 namespace bloodman
 
 /// How many connections to its ports, or to its proxy, one container has at most at the same time.
-/// Each is a process.
+/// Those to the proxy, which may handle keys, are a process each. Carriers share those to ports.
 pub const MOST_VISITORS: u64 = 1000
 
 /// Mounts the file system of a container: its image's layers, and on top what it changes.
@@ -130,6 +130,37 @@ priv fn keep_running(e: Engine, mut c: Container, attached: bool, ready: i32) ->
     code?
 }
 
+/// How many processes carry the connections to one container's ports.
+priv const CARRIERS: u64 = 2
+/// Their user, which owns nothing. Not the one of sandboxes that share nothing.
+priv const CARRIER_USER: u32 = 65532
+
+/// Starts a process that carries the connections to all TCP ports.
+priv fn start_carrier(e: Engine, c: Container, doors: Vec<(i32, u16)>, most: u64) -> i32 needs { System } fails { Trouble } {
+    let keeper = my_pid()
+    let helper = fork_now()?
+    if helper > 0 { return helper }
+    let _ = try {
+        show_as("bloodman connections ${c.id[..12]}")
+        close_all_but([door for (door, _) in doors])?
+        if e.net != "" { join_net(e.net)? }
+        let _ = try set_limit(7, "open files", 8192 + doors.len(), 8192 + doors.len())
+        // It only needs the sockets it has and new ones, so it gives up every right of root first, and its user
+        // too, since root may signal and read what belongs to root. Nothing it starts could get them back.
+        let _ = control("set no_new_privs", 38, 1)?
+        let other = try become(CARRIER_USER, CARRIER_USER, .Some([]))
+        // Without root that user may not exist here.
+        if !in_user_ns() { other? }
+        set_caps(0, 0, 0)?
+        // After the change of user, which takes it back. The keeper may have ended before.
+        let _ = control("end with the container", 1, SIGKILL.to_u64())?
+        if parent_pid() != keeper { fail trouble("the keeper is gone") }
+        carry_streams(doors, address_bits(c.ip)?, most)?
+    }
+    exit_now(1)
+    0
+}
+
 /// `helpers` are the processes to end afterwards. Who ended before is not among them, since its number may by
 /// then belong to a stranger.
 priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i32, mut helpers: Vec<i32>) -> i32 needs { System } fails { Trouble } {
@@ -204,6 +235,12 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
     save_container(e, c)?
     note_event(e.data, about_container(c, "start"))
     let carriers: Vec<i32> = []
+    let carried = w.sandbox is .None && !doors.is_empty()
+    // How often carriers ended lately, and since when one is missing.
+    let falls: u64 = 0
+    let fallen = std.time.Timer.start()
+    let crew: Vec<i32> = []
+    if carried { for _ in 0..CARRIERS { let one = start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)?; crew.push(one); helpers.push(one) } }
     for i in 0..mailboxes.len() {
         let helper = fork_now()?
         if helper == 0 {
@@ -251,7 +288,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
         // After the end there may still be output in the pipes, but nothing to wait for.
         let fds: Vec<i32> = [out, err, if typing { 0 } else { -1 }]
         // A full house lets new visitors wait at the door, where the kernel keeps them.
-        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS { door } else { -1 }) }
+        for (door, _) in doors { fds.push(if visitors.len() < MOST_VISITORS && !carried { door } else { -1 }) }
         fds.push(life)
         let has = wait_fd(fds, [1u32 for _ in fds], if over is .None { 200 } else { 0 })
         if attached && w.tty {
@@ -280,15 +317,7 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
             if helper == 0 {
                 // A connection ends with the container: PR_SET_PDEATHSIG.
                 let _ = try control("end with the container", 1, SIGKILL.to_u64())
-                if w.sandbox is .Some(_) {
-                    serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: keys.clone() }, guest)
-                    exit_now(0)
-                }
-                try {
-                    if e.net != "" { join_net(e.net)? }
-                    let there = dial(address_bits(c.ip)?, doors[i].1)?
-                    relay(guest, guest, there)
-                } catch { Trouble { .. } => {} }
+                serve_proxy(ProxyRules { allow_file: "$box/allow", log_file: "$box/proxy.log", keys: keys.clone() }, guest)
                 exit_now(0)
             }
             close_fd(guest)
@@ -300,10 +329,20 @@ priv fn keep_with_helpers(e: Engine, mut c: Container, attached: bool, ready: i3
             if over is .None && number > 0 { let _ = try kill(e.setup, c.id, if c.step { SIGKILL } else { number }, c.step) }
         }
         if over is .Some(code) { if quiet { for fd in [out, err] { if fd >= 0 { close_fd(fd) } }; return code } else { continue } }
+        // The pause doubles each time, up to half a minute.
+        if carried && over is .None && crew.len() < CARRIERS && fallen.elapsed_ms() >= std.num.min<u64>(50 << std.num.min<u64>(falls, 10), 30_000) {
+            if (try start_carrier(e, c, doors, MOST_VISITORS / CARRIERS)) is .Ok(one) { crew.push(one); helpers.push(one) } else { falls += 1; fallen = std.time.Timer.start() }
+        }
         while reap_one(false) is .Some((who, code)) { 
             if who == pid { over = .Some(code); continue }
             visitors = [v for v in visitors if v != who]
             helpers = [h for h in helpers if h != who]
+            if crew.contains(who) {
+                crew = [p for p in crew if p != who]
+                falls = if fallen.elapsed_ms() > 60_000 { 1 } else { falls + 1 }
+                fallen = std.time.Timer.start()
+                if over is .None { write_log(log, 2, std.bytes.of_str("bloodman: a process that serves the container's ports ended, and its connections with it; another one follows\n")) }
+            }
             if over is .None && carriers.contains(who) { write_log(log, 2, std.bytes.of_str("bloodman: one of the container's UDP ports is closed, because the process that served it ended\n")) }
         }
     }

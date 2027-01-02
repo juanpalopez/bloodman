@@ -15,11 +15,11 @@ Bloodman is one program in three layers. Each layer uses the one below it.
 | Engine | `bloodman run`, `pull`, `ps` ... | Images, file systems, networks, ports and logs |
 | Runtime | `bloodman oci` | Turns a `config.json` into isolated processes |
 
-It has no C code of its own. Its one dependency is the `yaml` package of the Blood project, which can reach neither files nor the network. It calls Linux directly.
+It has no C code of its own. It has two dependencies: the `yaml` package of the Blood project, which can reach neither files nor the network, and [Cardio](https://github.com/juanpalopez/cardio), which waits for many connections at once. It calls Linux directly.
 
 ## No daemon
 
-Each container has a small process beside it, its keeper. The keeper writes the log, answers published ports, notices the end and cleans up. The commands find containers by reading files, so nothing else has to run.
+Each container has a small process beside it, its keeper. The keeper writes the log, notices the end and cleans up. The commands find containers by reading files, so nothing else has to run. If the container publishes ports, two more processes carry their connections. They run as a user that owns nothing and have no rights.
 
 If a keeper is killed, its container loses its log and ports, and other containers are not affected.
 

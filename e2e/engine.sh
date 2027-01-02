@@ -77,6 +77,38 @@ def one(slow):
     while b := s.recv(1 << 16): got.update(b)
     t.join(); return "same" if got.digest() == hashlib.sha256(data).digest() else "different"
 print(one(0), one(0))')"
+# Two processes serve all connections of a container, so none of them may be able to end or read the others.
+carriers() { pgrep -f "^bloodman connections $("$V" inspect echo | sed -n 's/.*"id": "\(.\{12\}\).*/\1/p' | head -1)"; }
+were=$(echo $(carriers))
+check "who hangs up does not disturb others, and nobody gets their bytes" "100 right" "$(python3 -I -c '
+import os, socket, struct, threading, time
+right = []
+def start():  # one after the other, because nc lets only a few wait, and Linux forgets the rest
+    s = socket.create_connection(("127.0.0.1", 18777), 20); s.sendall(b"x"); s.recv(1); return s
+def one(i, s):
+    if i % 2:  # sends without ever reading, and then breaks the connection
+        s.setblocking(False); end = time.time() + 1
+        while time.time() < end:
+            try: s.send(b"x" * 65536)
+            except BlockingIOError: time.sleep(0.01)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); s.close(); return
+    for _ in range(20):
+        part = os.urandom(5000); s.sendall(part); got = b""
+        while len(got) < 5000 and (b := s.recv(5000 - len(got))): got += b
+        if got != part: return
+        time.sleep(0.1)
+    right.append(i)
+all = [threading.Thread(target=one, args=(i, start())) for i in range(200)]
+for t in all: t.start()
+for t in all: t.join()
+print(len(right), "right")')"
+check "and the same two processes still serve" "$were 2" "$(echo $(carriers)) $(carriers | wc -l)"
+check "which have no rights" "0000000000000000 1 0000000000000000 1" "$(echo $(for p in $(carriers); do awk '/^CapPrm|^NoNewPrivs/ { print $2 }' "/proc/$p/status"; done))"
+# As root outside, which a user can't end.
+[ "$(id -u)" = 0 ] && { kill -9 $(carriers); sleep 1
+check "others follow when they end" "2 back" "$(carriers | wc -l) $(python3 -I -c '
+import socket
+s = socket.create_connection(("127.0.0.1", 18777), 5); s.settimeout(5); s.sendall(b"back"); print(s.recv(4).decode())')"; }
 "$V" rm -f echo >/dev/null
 check "the port is free again" 0 "$(ss -ltn | grep -c 127.0.0.1:18777)"
 check "nobody else may enter the data" 700 "$(stat -c %a "$BLOODMAN_DATA")"
